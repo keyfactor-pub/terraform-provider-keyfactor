@@ -100,12 +100,12 @@ func (d dataSourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.S
 				Description: "Bitmask of allowed enrollment types: 1=PFX enrollment, 2=CSR enrollment, 4=CSR generation. Add the values to combine them (0=none, 3=PFX and CSR enrollment, 7=all three). Command deprecates this template field in v25+ in favor of enrollment patterns.",
 			},
 			"use_allowed_requesters": {
-				Description: "Whether enrollment is restricted to specific requesters.",
+				Description: "Whether enrollment is restricted to specific requesters. Deprecated in Command v25+: only reflects the template's default enrollment pattern.",
 				Type:        types.BoolType,
 				Computed:    true,
 			},
 			"allowed_requesters": {
-				Description: "List of security roles allowed to enroll.",
+				Description: "Security roles allowed to enroll. Deprecated in Command v25+: only reflects the template's default enrollment pattern (use keyfactor_enrollment_pattern, provider v2.10.0+, for per-pattern roles).",
 				Type:        types.ListType{ElemType: types.StringType},
 				Computed:    true,
 			},

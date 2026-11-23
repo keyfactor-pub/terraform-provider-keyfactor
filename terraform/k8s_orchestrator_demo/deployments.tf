@@ -43,6 +43,8 @@ resource "keyfactor_certificate" "demo" {
 resource "keyfactor_certificate_deployment" "tls_secret" {
   certificate_id       = keyfactor_certificate.demo.certificate_id
   certificate_store_id = keyfactor_certificate_store.k8s_tls_secret.id
+  # Opt-in knob (null = attribute unset, provider default 60m); see the lab-timeout-* make targets.
+  deployment_timeout = var.tls_deployment_timeout
   # K8STLSSecr: no certificate_alias / overwrite here : see the CustomAliasAllowed
   # note above. This resource uses full inventory-based verification (the default
   # apply behavior): the resource waits for the deployed certificate to appear in

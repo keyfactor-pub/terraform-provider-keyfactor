@@ -90,6 +90,12 @@ variable "use_cn_as_friendly_name" {
 # regression checks). Both default to null, which leaves the attribute unset, so
 # the normal lifecycle is unchanged.
 # ---------------------------------------------------------------------------
+variable "tls_deployment_timeout" {
+  type        = string
+  default     = null
+  description = "deployment_timeout for keyfactor_certificate_deployment.tls_secret (Go duration string). null (default) leaves the attribute unset (provider default: 60m)."
+}
+
 variable "opaque_include_private_key" {
   type        = bool
   default     = null

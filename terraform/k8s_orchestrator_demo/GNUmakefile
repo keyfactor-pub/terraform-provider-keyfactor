@@ -364,6 +364,54 @@ lab-ipk-upgrade-check:
 	$(MAKE) --no-print-directory lab-ipk-upgrade-plan 2>&1 | tee $$L/s5e-plan.log; \
 	echo "==> lab-ipk-upgrade-check done; run lab-ipk-upgrade-destroy to clean up (logs in $$L)"
 
+# ---------------------------------------------------------------------------
+# deployment_timeout check (OPT-IN)
+#
+# NOT part of `lifecycle`. Creates ONLY keyfactor_certificate_deployment.tls_secret (plus its
+# certificate and store, via -target) with deployment_timeout = TIMEOUT_SHORT. The orchestrator job
+# takes minutes, so the wait expires: Create must succeed with a "not yet confirmed" WARNING and write
+# state. Then it waits for the job to land, expects `plan` to report No changes, and destroys.
+# Start from a clean state (run `make lab-destroy` first if the demo is applied).
+# Logs: TIMEOUT_LOG_DIR (default ./.timeout-logs).
+# ---------------------------------------------------------------------------
+
+TIMEOUT_SHORT    ?= 30s
+TIMEOUT_LOG_DIR  ?= $(CURDIR)/.timeout-logs
+TIMEOUT_MAX_WAIT ?= 1200
+TIMEOUT_INTERVAL ?= 20
+TIMEOUT_TARGET   := -target=keyfactor_certificate_deployment.tls_secret
+TIMEOUT_TFVARS    = TF_VAR_inventory_schedule="Daily at 12:00:00" TF_VAR_create_if_missing=true TF_VAR_tls_deployment_timeout=$(TIMEOUT_SHORT)
+
+## lab-timeout-check: short deployment_timeout -> Create warns + writes state -> job lands -> plan No changes -> destroy
+lab-timeout-check:
+	@mkdir -p $(TIMEOUT_LOG_DIR)
+	@set -o pipefail; L=$(TIMEOUT_LOG_DIR); \
+	echo "==> [t1] apply deployment.tls_secret with deployment_timeout=$(TIMEOUT_SHORT)"; \
+	$(LAB_ENV) $(TIMEOUT_TFVARS) $(TF) apply -auto-approve -no-color $(TIMEOUT_TARGET) 2>&1 | tee $$L/t1-apply.log; \
+	$(IPK_FLAT) < $$L/t1-apply.log | grep -q 'Deployment not yet confirmed in store inventory' || { echo "ASSERT FAILED: no 'not yet confirmed' warning"; exit 1; }; \
+	grep -q 'Apply complete' $$L/t1-apply.log || { echo "ASSERT FAILED: apply did not complete"; exit 1; }; \
+	echo "==> [t2] state holds the deployment with deployment_timeout=$(TIMEOUT_SHORT)"; \
+	$(LAB_ENV) $(TF) show -json > $$L/t2-state.json; \
+	jq -e --arg t "$(TIMEOUT_SHORT)" '[.values.root_module.resources[]|select(.address=="keyfactor_certificate_deployment.tls_secret")|.values.deployment_timeout]==[$$t]' $$L/t2-state.json >/dev/null || { echo "ASSERT FAILED: deployment missing from state or wrong deployment_timeout"; exit 1; }; \
+	CERT_ID=$$(jq -r '.values.root_module.resources[]|select(.address=="keyfactor_certificate_deployment.tls_secret")|.values.certificate_id' $$L/t2-state.json); \
+	STORE_ID=$$(jq -r '.values.root_module.resources[]|select(.address=="keyfactor_certificate_deployment.tls_secret")|.values.certificate_store_id' $$L/t2-state.json); \
+	echo "==> [t3] wait for the job to land (cert $$CERT_ID in store $$STORE_ID Locations)"; \
+	START=$$(date +%s); \
+	while :; do \
+	  LOC=$$($(LAB_ENV) $(KF_CURL_AUTH) $(IPK_API_CALL) "$(IPK_API_BASE)/Certificates/$$CERT_ID?includeLocations=true" | jq --arg s "$$STORE_ID" '[.Locations[]?|select(.CertStoreId==$$s)]|length'); \
+	  ELAPSED=$$(( $$(date +%s) - START )); \
+	  echo "    t+$${ELAPSED}s: locations entries for store=$$LOC"; \
+	  if [ "$$LOC" != "0" ] && [ -n "$$LOC" ]; then break; fi; \
+	  if [ $$ELAPSED -ge $(TIMEOUT_MAX_WAIT) ]; then echo "FAIL: not in Locations after $(TIMEOUT_MAX_WAIT)s"; exit 1; fi; \
+	  sleep $(TIMEOUT_INTERVAL); \
+	done; \
+	echo "==> [t4] plan (refresh reconciles): expect No changes"; \
+	$(LAB_ENV) $(TIMEOUT_TFVARS) $(TF) plan -no-color $(TIMEOUT_TARGET) 2>&1 | tee $$L/t4-plan.log; \
+	grep -q 'No changes' $$L/t4-plan.log || { echo "ASSERT FAILED: plan after the job landed is not No changes"; exit 1; }; \
+	echo "==> [t5] destroy"; \
+	$(MAKE) --no-print-directory lab-destroy 2>&1 | tee $$L/t5-destroy.log; \
+	echo "==> lab-timeout-check PASSED (logs in $$L)"
+
 ## lifecycle: Full lifecycle: apply → update → import-all → reconcile → drift-check → destroy
 lifecycle: lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab-destroy
 
@@ -371,4 +419,4 @@ lifecycle: lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab
         lab-plan lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab-destroy lifecycle \
         lab-ipk-plan lab-ipk-apply lab-ipk-secret-keys lab-ipk-check lab-ipk-oob-remove lab-ipk-oob-wait lab-ipk-oob-check \
         lab-ipk-upgrade-prepare lab-ipk-upgrade-baseline-apply lab-ipk-upgrade-use-current lab-ipk-upgrade-plan \
-        lab-ipk-upgrade-apply lab-ipk-upgrade-destroy lab-ipk-upgrade-check
+        lab-ipk-upgrade-apply lab-ipk-upgrade-destroy lab-ipk-upgrade-check lab-timeout-check

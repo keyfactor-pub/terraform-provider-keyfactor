@@ -408,9 +408,21 @@ lab-timeout-check:
 	echo "==> [t4] plan (refresh reconciles): expect No changes"; \
 	$(LAB_ENV) $(TIMEOUT_TFVARS) $(TF) plan -no-color $(TIMEOUT_TARGET) 2>&1 | tee $$L/t4-plan.log; \
 	grep -q 'No changes' $$L/t4-plan.log || { echo "ASSERT FAILED: plan after the job landed is not No changes"; exit 1; }; \
-	echo "==> [t5] destroy"; \
-	$(MAKE) --no-print-directory lab-destroy 2>&1 | tee $$L/t5-destroy.log; \
+	$(MAKE) --no-print-directory lab-timeout-destroy || exit 1; \
 	echo "==> lab-timeout-check PASSED (logs in $$L)"
+
+## lab-timeout-destroy: destroy after lab-timeout-check. The deployment's deployment_timeout (30s) is kept in
+## state and also bounds the destroy wait, so first drop it (unset var -> in-place update to the 60m default;
+## no job is submitted since the certificate is already deployed), then destroy.
+lab-timeout-destroy:
+	@mkdir -p $(TIMEOUT_LOG_DIR)
+	@set -o pipefail; L=$(TIMEOUT_LOG_DIR); \
+	echo "==> [t5a] drop deployment_timeout (in-place update, no job)"; \
+	$(LAB_ENV) TF_VAR_inventory_schedule="Daily at 12:00:00" TF_VAR_create_if_missing=true $(TF) apply -auto-approve -no-color $(TIMEOUT_TARGET) 2>&1 | tee $$L/t5a-apply.log || exit 1; \
+	grep -q 'Apply complete' $$L/t5a-apply.log || { echo "ASSERT FAILED: t5a apply did not complete"; exit 1; }; \
+	echo "==> [t5b] destroy"; \
+	$(MAKE) --no-print-directory lab-destroy 2>&1 | tee $$L/t5b-destroy.log || exit 1; \
+	grep -q 'Destroy complete' $$L/t5b-destroy.log || { echo "ASSERT FAILED: destroy did not complete"; exit 1; }
 
 ## lifecycle: Full lifecycle: apply → update → import-all → reconcile → drift-check → destroy
 lifecycle: lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab-destroy
@@ -419,4 +431,4 @@ lifecycle: lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab
         lab-plan lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab-destroy lifecycle \
         lab-ipk-plan lab-ipk-apply lab-ipk-secret-keys lab-ipk-check lab-ipk-oob-remove lab-ipk-oob-wait lab-ipk-oob-check \
         lab-ipk-upgrade-prepare lab-ipk-upgrade-baseline-apply lab-ipk-upgrade-use-current lab-ipk-upgrade-plan \
-        lab-ipk-upgrade-apply lab-ipk-upgrade-destroy lab-ipk-upgrade-check lab-timeout-check
+        lab-ipk-upgrade-apply lab-ipk-upgrade-destroy lab-ipk-upgrade-check lab-timeout-check lab-timeout-destroy

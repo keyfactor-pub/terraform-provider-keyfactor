@@ -95,6 +95,7 @@ func deploymentPlanFor() CommandCertificateDeployment {
 		Redeploy:          types.Bool{Null: true},
 		SkipRemoval:       types.Bool{Null: true},
 		IncludePrivateKey: types.Bool{Null: true},
+		DeploymentTimeout: types.String{Null: true},
 	}
 }
 

@@ -4,6 +4,7 @@
 
 - **`request_timeout` is now enforced.** It was previously accepted in config but ignored; the real timeout was always the `KEYFACTOR_CLIENT_TIMEOUT` env var, or 60s. If a small `request_timeout` seemed to work before, it may now time out for real on long operations like PFX enrollment. Raise it if `terraform apply` runs that used to succeed start timing out. A timed-out request now surfaces immediately as a Terraform error instead of retrying silently.
 - **Omitting an attribute from config now means "leave unmanaged," not "clear it."** Affects `keyfactor_certificate.owner_role_name`, `keyfactor_identity.roles`, `keyfactor_security_role.permissions`, `keyfactor_certificate_store.container_name`/`application_name`, and `keyfactor_certificate_template.allowed_requesters`/`template_regexes`/`template_defaults`/`enrollment_fields`/`metadata_fields`. If your config relied on simply omitting one of these to keep it cleared, set it explicitly to `""` or `[]` instead. Related: `keyfactor_certificate`'s `dns_sans`/`ip_sans`/`uri_sans` are now Optional+Computed, so omitting one is also a no-op rather than forcing a replace.
+- **`keyfactor_certificate_deployment` waits are now bounded (default 60m).** Create, Update and Delete no longer wait indefinitely for the store inventory; set `deployment_timeout` (for example `"2h"`) if your orchestrators need longer. See "Certificate Deployments" below.
 - **Refresh behavior changed for three resources.** `keyfactor_security_role` and `keyfactor_security_identity` now detect changes made outside Terraform on `Read` instead of always re-asserting state. `keyfactor_certificate_store_type` now correctly detects out-of-band deletion without misreading gateway/5xx errors as deletion. `keyfactor_certificate_deployment`'s `Delete` now succeeds with a warning if the certificate was already removed outside Terraform.
 
 ## Enrollment Patterns
@@ -43,6 +44,14 @@
 - fix: `Update` no longer disagrees with `ImportState` on `friendly_name`/`use_cn_as_friendly_name`, fixing "provider produced inconsistent result after apply" on the first apply right after `terraform import`
 
 ## Certificate Deployments
+
+### Behavior changes
+
+- **behavior change:** `keyfactor_certificate_deployment` waits are now bounded. Create, Update and Delete used to wait indefinitely for the store inventory to confirm the change (this reverses 140ea4e, "wait indefinitely"); they now stop after the new optional `deployment_timeout` (a Go duration string such as `"90m"`, default `"60m"`). Raise it if your orchestrators check in slowly. On Create/Update, a wait that expires (or is interrupted with Ctrl-C) now writes the deployment to state and shows a warning that the job was submitted but is not yet confirmed in the store inventory (run `terraform plan`/`refresh` later); on Delete it is an error and the deployment is kept in state, because the remove job may still complete (run the destroy again). `Ctrl-C` is now honored during the wait.
+
+### Features
+
+- feat: `keyfactor_certificate_deployment` accepts an optional `deployment_timeout` (see above). It is validated at plan time (must parse and be greater than zero) and changing it updates the deployment in place.
 
 ### Fixes
 

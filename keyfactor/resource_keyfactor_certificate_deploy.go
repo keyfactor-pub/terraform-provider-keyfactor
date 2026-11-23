@@ -277,11 +277,24 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 				Optional:    true,
 				Description: "If set to `true`, deleting the resource will not remove the certificate from the store. Defaults to `false`.",
 			},
+			"deployment_timeout": {
+				Type:     types.StringType,
+				Optional: true,
+				Validators: []tfsdk.AttributeValidator{
+					deploymentTimeoutValidator{},
+				},
+				Description: "Maximum time to wait for Keyfactor Command's store inventory to confirm a deployment or removal, as a Go duration string such as `\"90m\"` or `\"2h\"`; it must be greater than zero. " +
+					"It bounds the wait on create, update and destroy. Defaults to `\"" + defaultDeploymentTimeoutString + "\"` when not set. " +
+					"This replaces the previous behavior of waiting indefinitely. " +
+					"On create or update, if the wait expires (or Terraform is interrupted) the deployment is recorded in state and a warning is shown: the deployment job was submitted but is not yet confirmed in the store inventory, so run `terraform plan` or `terraform refresh` later to verify. " +
+					"On destroy, if the wait expires the destroy fails and the deployment is kept in state, because the removal job may still complete; run the destroy again. " +
+					"A deployment whose store has no inventory schedule is not waited on at all on create or update (see the resource description).",
+			},
 		},
 		Description: "Used to schedule a certificate deployment(" +
 			"/management) job on Keyfactor Command using the `/OrchestratorJobs/Custom` API to deploy certificates to" +
 			" `keyfactor_certificate_store` resources. " +
-			"*NOTE:* The jobs are run asynchronously, and depend on orchestrator agent check in schedules. The provider will wait for the job to complete successfully and may run for a long time. " +
+			"*NOTE:* The jobs are run asynchronously, and depend on orchestrator agent check in schedules. The provider waits for the store inventory to confirm the change, for at most `deployment_timeout` (default " + defaultDeploymentTimeoutString + "); this is a bounded wait, no longer an indefinite one. " +
 			"*NOTE:* `lifecycle { create_before_destroy = true }` is not supported for any replacement that keeps the same certificate and " +
 			"alias in the same store (for example a change to `include_private_key`, `redeploy` or `key_password`): creating the replacement " +
 			"adopts the existing store entry, and the old instance's delete then removes that entry, leaving the store without the certificate. " +
@@ -299,7 +312,8 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 			" The store inventory is only as current as the last inventory job the orchestrator ran, so a removal is not noticed until after the next inventory, and a deployment whose store has not been inventoried since it was deployed (or whose inventory is partial) can be reported as removed and redeployed on the next apply.",
 		MarkdownDescription: "\nUsed to schedule a certificate deployment(/management) job on Keyfactor Command using the `/OrchestratorJobs/Custom`\n" +
 			"API to deploy certificates to `keyfactor_certificate_store` resources.\n\n" +
-			"!> **Warning:** Orchestrator agent jobs are run asynchronously outside of Terraform, and depend on orchestrator agent check in schedules. A `keyfactor_certificate_deployment` *will not finish* successfully until the destination certificate store's certificate inventory has been updated to include the deployed certificate.\n\n" +
+			"!> **Warning:** Orchestrator agent jobs are run asynchronously outside of Terraform, and depend on orchestrator agent check in schedules. A `keyfactor_certificate_deployment` waits for the destination certificate store's certificate inventory to be updated to include the deployed certificate, for at most `deployment_timeout` (default `" + defaultDeploymentTimeoutString + "`). If the wait expires on create or update, the deployment is recorded in state with a warning that it is not yet confirmed; on destroy it fails and keeps the deployment in state.\n\n" +
+			"~> **Behavior change:** deployment waits are now bounded. Earlier provider versions waited indefinitely for the store inventory to confirm a deployment; they now give up after `deployment_timeout` (default `" + defaultDeploymentTimeoutString + "`). Set a longer `deployment_timeout` if your orchestrators check in slowly.\n\n" +
 			"~> **Note:** `lifecycle { create_before_destroy = true }` is not supported for any replacement that keeps the same certificate and alias in the same store (for example a change to `include_private_key`, `redeploy` or `key_password`). Creating the replacement adopts the existing store entry, and the old instance's delete then removes that entry, leaving the store without the certificate. Use the default replacement order (destroy, then create) for this resource.\n\n" +
 			"~> **Note:** `terraform apply -replace` (or `terraform taint`) on a deployment whose state has `skip_removal = true` and `include_private_key = false` is not supported: Terraform plans it without consulting the provider, the delete step does not remove the existing store entry, and the replacement's create step then refuses that entry because it may contain the private key. Set `skip_removal = false` and apply it first. Replacements the provider can see in the plan (a change to `certificate_id`, `certificate_store_id`, `certificate_alias`, `key_password`, `redeploy` or `include_private_key`) are rejected at plan time in that situation.\n\n" +
 			"~> **Note:** If the certificate is removed from the store outside Terraform, the next refresh removes the deployment from state (with a warning) and the next apply redeploys it. This is only detected when the store has an inventory schedule configured in Command, because the store inventory is what shows the removal; for a store without one the provider cannot tell a removed entry from one that has not been inventoried yet, so no drift is reported. The store inventory is only as current as the last inventory job the orchestrator ran, so a removal is not noticed until after the next inventory, and a deployment whose store has not been inventoried since it was deployed (or whose inventory is partial) can be reported as removed and redeployed on the next apply.\n",
@@ -373,6 +387,15 @@ func (r resourceCommandCertificateDeployment) Create(
 		Overwrite:         plan.Overwrite,
 		SkipRemoval:       plan.SkipRemoval,
 		IncludePrivateKey: plan.IncludePrivateKey,
+		DeploymentTimeout: plan.DeploymentTimeout,
+	}
+
+	// Resolve the wait bound before anything is submitted: an unusable value must not leave a job
+	// running in Command with no state. (The attribute validator rejects it at plan time too.)
+	deploymentTimeout, timeoutErr := parseDeploymentTimeout(plan.DeploymentTimeout)
+	if timeoutErr != nil {
+		response.Diagnostics.AddAttributeError(path.Root("deployment_timeout"), "Invalid deployment_timeout", timeoutErr.Error())
+		return
 	}
 
 	ctx = tflog.SetField(ctx, "certificate_id", certificateId)
@@ -381,6 +404,7 @@ func (r resourceCommandCertificateDeployment) Create(
 	//ctx = tflog.SetField(ctx, "key_password", keyPassword)
 	ctx = tflog.SetField(ctx, "overwrite", overwrite)
 	ctx = tflog.SetField(ctx, "redeploy", forceRedploy)
+	ctx = tflog.SetField(ctx, "deployment_timeout", deploymentTimeout.String())
 	tflog.Info(ctx, "Create called on certificate deployment resource")
 
 	//Read cert from Keyfactor Command
@@ -482,16 +506,20 @@ func (r resourceCommandCertificateDeployment) Create(
 				),
 			)
 		} else {
-			//vErr2 := validateCertificatesInStore(ctx, kfClient, certificateIdInt, storeId, 100000)
 			vErr2 := validateDeployment(
 				ctx,
 				kfClient,
 				storeId,
 				certificateAlias,
 				certificateData,
-				1000000,
+				deploymentTimeout,
 			)
-			if vErr2 != nil {
+			if isDeploymentWaitExpired(vErr2) {
+				// The job was submitted; only the confirmation is missing. Record the deployment in
+				// state (below) so it is not orphaned, and leave confirmation to a later refresh.
+				summary, detail := deploymentNotConfirmedWarning(certificateId, storeId, certificateAlias, deploymentTimeout, vErr2)
+				response.Diagnostics.AddWarning(summary, detail)
+			} else if vErr2 != nil {
 				response.Diagnostics.AddError(
 					"Deployment validation error.",
 					fmt.Sprintf(
@@ -507,8 +535,9 @@ func (r resourceCommandCertificateDeployment) Create(
 		}
 	}
 
-	// Set state
-	diags = response.State.Set(ctx, result)
+	// Set state. The wait may have ended because ctx was cancelled (Terraform was interrupted); the state
+	// write must still happen, so it does not use the cancelled ctx.
+	diags = response.State.Set(context.WithoutCancel(ctx), result)
 	response.Diagnostics.Append(diags...)
 	if response.Diagnostics.HasError() {
 		return
@@ -671,12 +700,20 @@ func (r resourceCommandCertificateDeployment) Update(
 	}
 	hid := fmt.Sprintf("%v-%s-%s", certificateId, storeId, certificateAlias)
 
+	// Resolve the wait bound before anything is submitted (see Create).
+	deploymentTimeout, timeoutErr := parseDeploymentTimeout(plan.DeploymentTimeout)
+	if timeoutErr != nil {
+		response.Diagnostics.AddAttributeError(path.Root("deployment_timeout"), "Invalid deployment_timeout", timeoutErr.Error())
+		return
+	}
+
 	ctx = tflog.SetField(ctx, "certificate_id", certificateId)
 	ctx = tflog.SetField(ctx, "certificate_store_id", storeId)
 	ctx = tflog.SetField(ctx, "certificate_alias", certificateAlias)
 	//ctx = tflog.SetField(ctx, "key_password", keyPassword)
 	ctx = tflog.SetField(ctx, "overwrite", overwrite)
 	ctx = tflog.SetField(ctx, "redeploy", forceRedploy)
+	ctx = tflog.SetField(ctx, "deployment_timeout", deploymentTimeout.String())
 	tflog.Info(ctx, "Update called on certificate deployment resource")
 
 	//Read cert from Keyfactor Command
@@ -740,9 +777,13 @@ func (r resourceCommandCertificateDeployment) Update(
 			storeId,
 			certificateAlias,
 			certificateData,
-			1000000,
+			deploymentTimeout,
 		) // Check if the cert is deployed
-		if vErr2 != nil {
+		if isDeploymentWaitExpired(vErr2) {
+			// As in Create: the job was submitted, so record the deployment and warn.
+			summary, detail := deploymentNotConfirmedWarning(certificateId, storeId, certificateAlias, deploymentTimeout, vErr2)
+			response.Diagnostics.AddWarning(summary, detail)
+		} else if vErr2 != nil {
 			response.Diagnostics.AddError(
 				"Deployment validation error.",
 				fmt.Sprintf(
@@ -770,9 +811,11 @@ func (r resourceCommandCertificateDeployment) Update(
 		Overwrite:         plan.Overwrite,
 		SkipRemoval:       plan.SkipRemoval,
 		IncludePrivateKey: plan.IncludePrivateKey,
+		DeploymentTimeout: plan.DeploymentTimeout,
 	}
 
-	diags = response.State.Set(ctx, result)
+	// ctx may have been cancelled during the wait (see Create); the state write must still happen.
+	diags = response.State.Set(context.WithoutCancel(ctx), result)
 	response.Diagnostics.Append(diags...)
 	if response.Diagnostics.HasError() {
 		return
@@ -907,16 +950,31 @@ func (r resourceCommandCertificateDeployment) Delete(
 		return
 	}
 
+	// The wait bound comes from state. It was validated at plan time, so a value that does not parse
+	// can only come from edited state; destroy must not be blocked by it, so fall back to the default.
+	deploymentTimeout, timeoutErr := parseDeploymentTimeout(state.DeploymentTimeout)
+	if timeoutErr != nil {
+		tflog.Warn(ctx, "Ignoring unusable deployment_timeout in state, using the default: "+timeoutErr.Error())
+		deploymentTimeout = DefaultDeploymentTimeout
+	}
+
 	for _, store := range diff {
 		validateErr := validateUndeployment(
 			ctx,
 			kfClient,
 			store.CertificateStoreId,
-			certId,
 			certificateAlias,
 			certificateData,
-			100000,
+			deploymentTimeout,
 		)
+		if isDeploymentWaitExpired(validateErr) {
+			// Timeout or interrupt: the remove job may still complete. This is an ERROR, not a warning,
+			// because the framework drops state on any Delete without an error, which could leave a
+			// certificate or key in the store untracked. State is kept.
+			summary, detail := deploymentRemovalNotConfirmedError(certificateId, storeId, certificateAlias, deploymentTimeout, validateErr)
+			response.Diagnostics.AddError(summary, detail)
+			break
+		}
 		if validateErr != nil {
 			response.Diagnostics.AddError(
 				"Certificate deployment error",
@@ -1139,54 +1197,34 @@ func undeploymentStillPresent(
 	return certificateInInventory(ctx, conn, storeId, certAlias, certObj, false)
 }
 
+// validateUndeployment waits, for at most timeout, until the store inventory no longer lists the
+// certificate under certAlias. Errors are as for validateDeployment.
 func validateUndeployment(
 	ctx context.Context,
 	conn *api.Client,
 	storeId string,
-	certificateId int,
 	certAlias string,
 	certObj *api.GetCertificateResponse,
-	maxIterations int,
+	timeout time.Duration,
 ) error {
-	deployed := false
+	LogFunctionEntry(ctx, "validateUndeployment")
+	defer LogFunctionExit(ctx, "validateUndeployment")
 	tflog.Debug(ctx, fmt.Sprintf("Validating Keyfactor Command store %v inventory has removed %s", storeId, certAlias))
-	retryDelay := 2
-	for i := 0; i < maxIterations; i++ {
-		stillPresent, invErr := undeploymentStillPresent(ctx, conn, storeId, certAlias, certObj)
-		if invErr != nil {
-			return invErr
-		}
-		deployed = stillPresent
-		if deployed {
-			tflog.Debug(
-				ctx,
-				fmt.Sprintf(
-					"Certificate '%s'(%v) found in Keyfactor Command store '%s'(%v). Retrying in %v seconds",
-					certObj.Thumbprint,
-					certObj.Id,
-					certAlias,
-					storeId,
-					retryDelay,
-				),
-			)
-			time.Sleep(time.Duration(retryDelay) * time.Second)
-			retryDelay *= 2
-			if retryDelay > MAX_WAIT_SECONDS {
-				retryDelay = MAX_WAIT_SECONDS
-			}
-		} else {
-			break
-		}
-	}
-	if deployed {
-		return fmt.Errorf(
-			"unable to remove certificate '%s'%s from Keyfactor Command store %v",
+	return waitUntil(
+		ctx,
+		timeout,
+		deploymentWaitPolicy(),
+		fmt.Sprintf(
+			"certificate '%s'%s is still in Keyfactor Command store %v",
 			certObj.Thumbprint,
 			aliasParenthetical(certAlias),
 			storeId,
-		)
-	}
-	return nil
+		),
+		func(ctx context.Context) (bool, error) {
+			stillPresent, err := undeploymentStillPresent(ctx, conn, storeId, certAlias, certObj)
+			return !stillPresent, err
+		},
+	)
 }
 
 // deploymentPresentInInventory performs a single inventory read and reports whether the
@@ -1287,105 +1325,33 @@ func deploymentInventoryPresence(
 	return inspectInventory(conn, storeId, certAlias, certObj, true)
 }
 
+// validateDeployment waits, for at most timeout, until the store inventory lists the certificate (see
+// deploymentPresentInInventory for the matching). It returns nil once present; an error wrapping
+// errDeploymentWaitTimedOut or errDeploymentWaitCancelled when the wait ended first (check
+// isDeploymentWaitExpired); and any inventory read error unchanged.
 func validateDeployment(
 	ctx context.Context,
 	conn *api.Client,
 	storeId string,
 	certAlias string,
 	certObj *api.GetCertificateResponse,
-	maxIterations int,
+	timeout time.Duration,
 ) error {
-	valid := false
+	LogFunctionEntry(ctx, "validateDeployment")
+	defer LogFunctionExit(ctx, "validateDeployment")
 	tflog.Debug(
 		ctx,
 		fmt.Sprintf("Validating Keyfactor Command store %v inventory has been updated with %s", storeId, certAlias),
 	)
-	retryDelay := 2
-	for i := 0; i < maxIterations; i++ {
-		present, invErr := deploymentPresentInInventory(ctx, conn, storeId, certAlias, certObj)
-		if invErr != nil {
-			return invErr
-		}
-		valid = present
-		if !valid {
-			tflog.Debug(
-				ctx,
-				fmt.Sprintf(
-					"Certificate %s not found in Keyfactor store %v. Retrying in %v seconds",
-					certAlias,
-					storeId,
-					retryDelay,
-				),
-			)
-			time.Sleep(time.Duration(retryDelay) * time.Second)
-			retryDelay = retryDelay * 2
-			if retryDelay > 60 {
-				retryDelay = 60
-			}
-		} else {
-			break
-		}
-	}
-	if !valid {
-		return fmt.Errorf("certificate %s not found in Keyfactor store %v", certAlias, storeId)
-	}
-	return nil
-}
-
-func validateCertificatesInStore(
-	ctx context.Context,
-	conn *api.Client,
-	certificateId int,
-	storeId string,
-	maxIterations int,
-) error {
-	valid := false
-	tflog.Debug(ctx, fmt.Sprintf("Validating certificate %v is in Keyfactor store %v", certificateId, storeId))
-	retryDelay := 2
-	for i := 0; i < maxIterations; i++ {
-		args := &api.GetCertificateContextArgs{
-			IncludeLocations: boolToPointer(true),
-			Id:               certificateId,
-		}
-		certificateData, err := conn.GetCertificateContext(args)
-		if err != nil {
-			return err
-		}
-
-		certLocs := certificateData.Locations
-		for _, loc := range certLocs {
-			if loc.CertStoreId == storeId {
-				valid = true
-				i = maxIterations + 1 //break outer loop
-				break
-			}
-		}
-
-		//if len(findStringDifference(certificateStores, storeList)) == 0 && len(findStringDifference(storeList, certificateStores)) == 0 {
-		//	valid = true
-		//	break
-		//}
-		if !valid && i+1 < maxIterations {
-			retryDelay = retryDelay * (i + 1)
-			if retryDelay > 30 {
-				retryDelay = 30
-			}
-			tflog.Debug(
-				ctx,
-				fmt.Sprintf(
-					"Certificate %v not found in Keyfactor store %v. Retrying in %v seconds",
-					certificateId,
-					storeId,
-					retryDelay,
-				),
-			)
-			time.Sleep(time.Duration(retryDelay) * time.Second)
-		}
-	}
-	if !valid {
-		return fmt.Errorf("validateCertificatesInStore timed out. certificate could deploy eventually, but terraform change operation will fail. run terraform plan later to verify that the certificate was deployed successfully")
-	}
-	return nil
+	return waitUntil(
+		ctx,
+		timeout,
+		deploymentWaitPolicy(),
+		fmt.Sprintf("certificate %s not found in Keyfactor store %v", certAlias, storeId),
+		func(ctx context.Context) (bool, error) {
+			return deploymentPresentInInventory(ctx, conn, storeId, certAlias, certObj)
+		},
+	)
 }
 
 // removeCertificateAliasFromStore schedules a job to remove certId from each of the given

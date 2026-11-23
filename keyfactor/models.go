@@ -289,6 +289,9 @@ type CommandCertificateDeployment struct {
 	Redeploy          types.Bool   `tfsdk:"redeploy"`             // Redeploy specifies whether a certificate should be redeployed to the store during the deployment process.
 	SkipRemoval       types.Bool   `tfsdk:"skip_removal"`         // SkipRemoval specifies whether the removal of the certificate from the store should be skipped during undeployment.
 	IncludePrivateKey types.Bool   `tfsdk:"include_private_key"`  // IncludePrivateKey specifies whether the private key is deployed with the certificate. Defaults to true.
+	// DeploymentTimeout bounds how long Create, Update and Delete wait for the store inventory to confirm the
+	// change (Go duration string). Null means DefaultDeploymentTimeout.
+	DeploymentTimeout types.String `tfsdk:"deployment_timeout"`
 }
 
 // CSRCertificate represents a certificate provisioned via a CSR in Keyfactor.

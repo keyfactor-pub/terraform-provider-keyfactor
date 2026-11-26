@@ -20,7 +20,7 @@ func (r resourcePAMProviderResourceType) GetSchema(_ context.Context) (tfsdk.Sch
 			"id": {
 				Type:          types.StringType,
 				Computed:      true,
-				Description:   "Integer ID of the PAM provider in Keyfactor Command.",
+				Description:   "ID of the PAM provider in Keyfactor Command (the integer ID, held as a string).",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"name": {

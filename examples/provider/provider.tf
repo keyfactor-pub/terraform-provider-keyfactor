@@ -1,3 +1,6 @@
+# Each provider block below is an alternative way to authenticate: use ONE of them
+# (a configuration may contain only one unaliased provider "keyfactor" block).
+
 # basic auth configuration example
 provider "keyfactor" {
   username = "COMMAND\\your_username"

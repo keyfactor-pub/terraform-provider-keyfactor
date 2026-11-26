@@ -3,7 +3,7 @@ data "keyfactor_pam_provider_type" "thycotic" {
   identifier = "Thycotic"
 }
 
-# PAM provider using a known provider type GUID and parameter IDs
+# PAM provider using the provider type ID looked up by name and parameter IDs
 resource "keyfactor_pam_provider" "example" {
   name             = "My Thycotic Provider"
   provider_type_id = data.keyfactor_pam_provider_type.thycotic.id

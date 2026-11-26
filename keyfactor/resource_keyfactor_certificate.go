@@ -223,7 +223,7 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				Optional: true,
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 				Sensitive:   true,
-				Description: "Password used to recover the private key from Keyfactor Command. NOTE: If no value is provided a random password will be generated for key recovery. This value is not stored and does not encrypt the private key in Terraform state. Also note that if a password is provided it must meet any password complexity requirements enforced by the CA template or creation will fail. Auto-generated passwords will be of length 32 and contain a minimum of 4 of the following: uppercase, lowercase, numeric, and special characters.",
+				Description: "Password used to recover the private key from Keyfactor Command. NOTE: If no value is provided a random password will be generated for key recovery. This value is not stored and does not encrypt the private key in Terraform state. Also note that if a password is provided it must meet any password complexity requirements enforced by the CA template or creation will fail. Auto-generated passwords follow the provider's `pfx_password_length`, `pfx_password_min_uppercases`, `pfx_password_min_digits` and `pfx_password_max_special_chars` settings (see the provider schema for the defaults).",
 			},
 			"common_name": {
 				Type:     types.StringType,
@@ -400,13 +400,10 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"identifier": {
-				Type:     types.StringType,
-				Required: false,
-				Computed: true,
-				Description: "Keyfactor certificate identifier. This can be any of the following values: thumbprint, CN, " +
-					"or Keyfactor Command Certificate ID. If using CN to lookup the last issued certificate, the CN must " +
-					"be an exact match and if multiple certificates are returned the certificate that was most recently " +
-					"issued will be returned. ",
+				Type:          types.StringType,
+				Required:      false,
+				Computed:      true,
+				Description:   "Read-only. Keyfactor Command identifier of the certificate managed by this resource: the Keyfactor Command certificate ID, as a string.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"collection_id": {

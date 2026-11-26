@@ -438,22 +438,26 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"subject_part": {
-							Type:     types.StringType,
-							Required: true,
+							Description: "Subject part the regex applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`).",
+							Type:        types.StringType,
+							Required:    true,
 						},
 						"regex": {
-							Type:     types.StringType,
-							Required: true,
+							Description: "Regular expression that the value of the subject part must match.",
+							Type:        types.StringType,
+							Required:    true,
 						},
 						"error": {
-							Type:     types.StringType,
-							Optional: true,
-							Computed: true,
+							Description: "Error message shown when the value does not match the regex.",
+							Type:        types.StringType,
+							Optional:    true,
+							Computed:    true,
 						},
 						"case_sensitive": {
-							Type:     types.BoolType,
-							Optional: true,
-							Computed: true,
+							Description: "Whether the regex match is case sensitive.",
+							Type:        types.BoolType,
+							Optional:    true,
+							Computed:    true,
 						},
 					},
 				),
@@ -466,12 +470,14 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"subject_part": {
-							Type:     types.StringType,
-							Required: true,
+							Description: "Subject part the default value applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`).",
+							Type:        types.StringType,
+							Required:    true,
 						},
 						"value": {
-							Type:     types.StringType,
-							Required: true,
+							Description: "Default value for the subject part.",
+							Type:        types.StringType,
+							Required:    true,
 						},
 					},
 				),
@@ -484,13 +490,15 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"id": {
+							Description:   "Keyfactor Command ID of the enrollment field.",
 							Type:          types.Int64Type,
 							Computed:      true,
 							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 						},
 						"name": {
-							Type:     types.StringType,
-							Required: true,
+							Description: "Name of the custom enrollment field.",
+							Type:        types.StringType,
+							Required:    true,
 						},
 						"data_type": {
 							Type:        types.Int64Type,
@@ -498,8 +506,9 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 							Description: "1=String, 2=MultiValue.",
 						},
 						"options": {
-							Type:     types.ListType{ElemType: types.StringType},
-							Optional: true,
+							Description: "Allowed values for the field when `data_type` is multi-value.",
+							Type:        types.ListType{ElemType: types.StringType},
+							Optional:    true,
 						},
 					},
 				),
@@ -512,6 +521,7 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"id": {
+							Description:   "Keyfactor Command ID of the template metadata field association.",
 							Type:          types.Int64Type,
 							Computed:      true,
 							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
@@ -522,14 +532,16 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 							Description: "ID of the metadata field definition.",
 						},
 						"default_value": {
-							Type:     types.StringType,
-							Optional: true,
-							Computed: true,
+							Description: "Default value for the metadata field.",
+							Type:        types.StringType,
+							Optional:    true,
+							Computed:    true,
 						},
 						"validation": {
-							Type:     types.StringType,
-							Optional: true,
-							Computed: true,
+							Description: "Regular expression used to validate values of the metadata field.",
+							Type:        types.StringType,
+							Optional:    true,
+							Computed:    true,
 						},
 						"enrollment": {
 							Type:          types.Int64Type,
@@ -539,14 +551,16 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 						},
 						"message": {
-							Type:     types.StringType,
-							Optional: true,
-							Computed: true,
+							Description: "Message shown when a value fails the validation regex.",
+							Type:        types.StringType,
+							Optional:    true,
+							Computed:    true,
 						},
 						"case_sensitive": {
-							Type:     types.BoolType,
-							Optional: true,
-							Computed: true,
+							Description: "Whether the validation regex is case sensitive.",
+							Type:        types.BoolType,
+							Optional:    true,
+							Computed:    true,
 						},
 					},
 				),
@@ -560,16 +574,19 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"id": {
-							Type:     types.Int64Type,
-							Computed: true,
+							Description: "Keyfactor Command ID of the extended key usage.",
+							Type:        types.Int64Type,
+							Computed:    true,
 						},
 						"oid": {
-							Type:     types.StringType,
-							Computed: true,
+							Description: "Object identifier (OID) of the extended key usage.",
+							Type:        types.StringType,
+							Computed:    true,
 						},
 						"display_name": {
-							Type:     types.StringType,
-							Computed: true,
+							Description: "Display name of the extended key usage.",
+							Type:        types.StringType,
+							Computed:    true,
 						},
 					},
 				),
@@ -581,16 +598,19 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"algorithm": {
-							Type:     types.StringType,
-							Computed: true,
+							Description: "Name of the key algorithm (for example `RSA` or `ECC`).",
+							Type:        types.StringType,
+							Computed:    true,
 						},
 						"bit_lengths": {
-							Type:     types.ListType{ElemType: types.Int64Type},
-							Computed: true,
+							Description: "Key bit lengths supported for the algorithm.",
+							Type:        types.ListType{ElemType: types.Int64Type},
+							Computed:    true,
 						},
 						"curves": {
-							Type:     types.ListType{ElemType: types.StringType},
-							Computed: true,
+							Description: "Curve names supported for the algorithm (ECC only).",
+							Type:        types.ListType{ElemType: types.StringType},
+							Computed:    true,
 						},
 					},
 				),

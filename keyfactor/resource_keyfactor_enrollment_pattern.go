@@ -207,16 +207,16 @@ For full information on enrollment patterns view the [product documentation](htt
 			"template": {
 				Optional:      true,
 				Computed:      true,
-				Description:   "The certificate template associated with the enrollment pattern (read-only, expanded from template_id).",
+				Description:   "The certificate template associated with the enrollment pattern (computed mirror of `template_id`; do not set this attribute).",
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 				Attributes: tfsdk.SingleNestedAttributes(
 					map[string]tfsdk.Attribute{
-						"id":                   {Type: types.Int64Type, Computed: true},
-						"template_name":        {Type: types.StringType, Computed: true},
-						"common_name":          {Type: types.StringType, Computed: true},
-						"configuration_tenant": {Type: types.StringType, Computed: true},
-						"requires_approval":    {Type: types.BoolType, Computed: true},
-						"friendly_name":        {Type: types.StringType, Computed: true},
+						"id":                   {Type: types.Int64Type, Computed: true, Description: "Keyfactor Command ID of the certificate template."},
+						"template_name":        {Type: types.StringType, Computed: true, Description: "Short name of the certificate template."},
+						"common_name":          {Type: types.StringType, Computed: true, Description: "Common name of the certificate template as defined in the CA."},
+						"configuration_tenant": {Type: types.StringType, Computed: true, Description: "Configuration tenant of the certificate template."},
+						"requires_approval":    {Type: types.BoolType, Computed: true, Description: "Whether certificate requests for the template require approval."},
+						"friendly_name":        {Type: types.StringType, Computed: true, Description: "Friendly name of the certificate template."},
 					},
 				),
 			},
@@ -263,7 +263,7 @@ For full information on enrollment patterns view the [product documentation](htt
 			"associated_roles": {
 				Optional:    true,
 				Computed:    true,
-				Description: "The security roles associated with the enrollment pattern (read-only, expanded from associated_role_names).",
+				Description: "The security roles associated with the enrollment pattern (computed mirror of `associated_role_names`; do not set this attribute).",
 				// followsDriverModifier, not
 				// useStateOrNullModifier: this mirror must NOT be pinned
 				// to its stale prior membership when associated_role_names
@@ -283,8 +283,8 @@ For full information on enrollment patterns view the [product documentation](htt
 				},
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
-						"id":   {Type: types.Int64Type, Computed: true},
-						"name": {Type: types.StringType, Computed: true},
+						"id":   {Type: types.Int64Type, Computed: true, Description: "Keyfactor Command ID of the security role."},
+						"name": {Type: types.StringType, Computed: true, Description: "Name of the security role."},
 					},
 				),
 			},
@@ -301,7 +301,7 @@ For full information on enrollment patterns view the [product documentation](htt
 			"certificate_authorities": {
 				Optional:    true,
 				Computed:    true,
-				Description: "The certificate authorities to which the enrollment pattern is restricted (read-only, expanded from certificate_authority_ids).",
+				Description: "The certificate authorities to which the enrollment pattern is restricted (computed mirror of `certificate_authority_ids`; do not set this attribute).",
 				// followsDriverModifier -- see
 				// the identical rationale on associated_roles above,
 				// mirrored here for certificate_authority_ids. T is
@@ -314,10 +314,10 @@ For full information on enrollment patterns view the [product documentation](htt
 				},
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
-						"id":                   {Type: types.Int64Type, Computed: true},
-						"logical_name":         {Type: types.StringType, Computed: true},
-						"host_name":            {Type: types.StringType, Computed: true},
-						"configuration_tenant": {Type: types.StringType, Computed: true},
+						"id":                   {Type: types.Int64Type, Computed: true, Description: "Keyfactor Command ID of the certificate authority."},
+						"logical_name":         {Type: types.StringType, Computed: true, Description: "Logical name of the certificate authority."},
+						"host_name":            {Type: types.StringType, Computed: true, Description: "Host name of the certificate authority."},
+						"configuration_tenant": {Type: types.StringType, Computed: true, Description: "Configuration tenant of the certificate authority."},
 					},
 				),
 			},
@@ -337,20 +337,23 @@ For full information on enrollment patterns view the [product documentation](htt
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
-						"subject_part": {Type: types.StringType, Required: true},
+						"subject_part": {Type: types.StringType, Required: true, Description: "Subject part the regex applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`)."},
 						"regex": {
+							Description:   "Regular expression that the value of the subject part must match.",
 							Type:          types.StringType,
 							Optional:      true,
 							Computed:      true,
 							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 						},
 						"error": {
+							Description:   "Error message shown when the value does not match the regex.",
 							Type:          types.StringType,
 							Optional:      true,
 							Computed:      true,
 							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 						},
 						"case_sensitive": {
+							Description:   "Whether the regex match is case sensitive.",
 							Type:          types.BoolType,
 							Optional:      true,
 							Computed:      true,
@@ -368,12 +371,14 @@ For full information on enrollment patterns view the [product documentation](htt
 					map[string]tfsdk.Attribute{
 						"metadata_id": {Type: types.Int64Type, Required: true, Description: "ID of the metadata field definition."},
 						"default_value": {
+							Description:   "Default value for the metadata field.",
 							Type:          types.StringType,
 							Optional:      true,
 							Computed:      true,
 							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 						},
 						"validation": {
+							Description:   "Regular expression used to validate values of the metadata field.",
 							Type:          types.StringType,
 							Optional:      true,
 							Computed:      true,
@@ -387,12 +392,14 @@ For full information on enrollment patterns view the [product documentation](htt
 							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 						},
 						"message": {
+							Description:   "Message shown when a value fails the validation regex.",
 							Type:          types.StringType,
 							Optional:      true,
 							Computed:      true,
 							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 						},
 						"case_sensitive": {
+							Description:   "Whether the validation regex is case sensitive.",
 							Type:          types.BoolType,
 							Optional:      true,
 							Computed:      true,
@@ -425,8 +432,8 @@ For full information on enrollment patterns view the [product documentation](htt
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
-						"subject_part": {Type: types.StringType, Required: true},
-						"value":        {Type: types.StringType, Required: true},
+						"subject_part": {Type: types.StringType, Required: true, Description: "Subject part the default value applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`)."},
+						"value":        {Type: types.StringType, Required: true, Description: "Default value for the subject part."},
 					},
 				),
 			},
@@ -437,9 +444,9 @@ For full information on enrollment patterns view the [product documentation](htt
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
-						"name":      {Type: types.StringType, Required: true},
+						"name":      {Type: types.StringType, Required: true, Description: "Name of the custom enrollment field."},
 						"data_type": {Type: types.Int64Type, Required: true, Description: "1=String, 2=MultiValue."},
-						"options":   {Type: types.ListType{ElemType: types.StringType}, Optional: true},
+						"options":   {Type: types.ListType{ElemType: types.StringType}, Optional: true, Description: "Allowed values for the field when it is a multiple-choice field."},
 					},
 				),
 			},

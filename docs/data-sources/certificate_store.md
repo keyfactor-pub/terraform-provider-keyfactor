@@ -25,7 +25,7 @@ data "keyfactor_certificate_store" "k8s_cluster_store_lookup" {
   store_path     = "/home/azureuser/certs"
 }
 
-# The application_name (or container_name for pre-v25 compatibility) is available on the result:
+# application_name (or container_name for pre-v25 compatibility) is populated on the result:
 # data.keyfactor_certificate_store.k8s_cluster_store_lookup.application_name
 ```
 
@@ -34,21 +34,21 @@ data "keyfactor_certificate_store" "k8s_cluster_store_lookup" {
 
 ### Optional
 
-- `agent_assigned` (Boolean) Bool indicating if there is an orchestrator assigned to the new certificate store.
+- `agent_assigned` (Boolean) Bool indicating if there is an orchestrator assigned to the certificate store.
 - `application_name` (String) Name of the certificate store's associated application (formerly 'container'). Preferred field as of Keyfactor Command v25.x. Functionally equivalent to `container_name`.
-- `approved` (Boolean) Bool that indicates the approval status of store created. Default is true, omit if unsure.
+- `approved` (Boolean) Bool that indicates the approval status of the certificate store.
 - `client_machine` (String) Client machine name; value depends on certificate store type. Required when `id` is not set. See API reference guide
 - `container_name` (String) Name of the certificate store's associated container/application. Kept for backwards compatibility; prefer `application_name` for Command v25.x+.
-- `create_if_missing` (Boolean) Bool that indicates if the store should be created with information provided. Valid only for JKS type, omit if unsure.
+- `create_if_missing` (Boolean) Not used by the lookup; accepted for compatibility with the `keyfactor_certificate_store` resource schema. A data source never creates a store.
 - `id` (String) Keyfactor certificate store GUID. When set, the store is looked up directly by GUID instead of by `client_machine` + `store_path`.
-- `inventory_schedule` (String) Inventory schedule for new certificate store.
+- `inventory_schedule` (String) Inventory schedule configured for the certificate store.
 - `properties` (Map of String) Properties specific to certificate store type configured as key-value pairs.
 - `set_new_password_allowed` (Boolean) Indicates whether the store password can be changed.
-- `store_path` (String) Path to the new certificate store on a target. Required when `id` is not set. Format varies depending on type.
+- `store_path` (String) Path of the certificate store on the target. Required when `id` is not set. Format varies depending on type.
 
 ### Read-Only
 
-- `agent_id` (String) String indicating the Keyfactor Command GUID of the orchestrator for the created store.
+- `agent_id` (String) String indicating the Keyfactor Command GUID of the orchestrator assigned to the certificate store.
 - `agent_identifier` (String) Can be either ClientMachine or the Keyfactor Command GUID of the orchestrator to use for managing the certificate store. The agent must support the certificate store type and be approved.
 - `container_id` (Number) Container identifier of the store's associated certificate store container.
 - `display_name` (String) Display name of the certificate store.

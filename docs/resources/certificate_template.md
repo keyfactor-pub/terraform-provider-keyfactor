@@ -24,28 +24,32 @@ resource "keyfactor_certificate_template" "webserver" {
   use_allowed_requesters = true
   allowed_requesters     = ["CertAdmins", "WebOps"]
 
-  template_policy {
+  template_policy = {
     allow_wildcards = false
     rfc_enforcement = true
 
-    key_info {
-      rsa {
+    key_info = {
+      rsa = {
         bit_lengths = [2048, 4096]
       }
     }
   }
 
-  template_regexes {
-    subject_part   = "CN"
-    regex          = "^[a-z0-9-]+\\.example\\.com$"
-    error          = "CN must be a subdomain of example.com"
-    case_sensitive = false
-  }
+  template_regexes = [
+    {
+      subject_part   = "CN"
+      regex          = "^[a-z0-9-]+\\.example\\.com$"
+      error          = "CN must be a subdomain of example.com"
+      case_sensitive = false
+    }
+  ]
 
-  template_defaults {
-    subject_part = "O"
-    value        = "Example Corp"
-  }
+  template_defaults = [
+    {
+      subject_part = "O"
+      value        = "Example Corp"
+    }
+  ]
 }
 
 # Example showing certificate cleanup settings (Command v25+)
@@ -107,15 +111,15 @@ resource "keyfactor_certificate_template" "webserver_with_cleanup" {
 Required:
 
 - `data_type` (Number) 1=String, 2=MultiValue.
-- `name` (String)
+- `name` (String) Name of the custom enrollment field.
 
 Optional:
 
-- `options` (List of String)
+- `options` (List of String) Allowed values for the field when `data_type` is multi-value.
 
 Read-Only:
 
-- `id` (Number)
+- `id` (Number) Keyfactor Command ID of the enrollment field.
 
 
 <a id="nestedatt--metadata_fields"></a>
@@ -127,15 +131,15 @@ Required:
 
 Optional:
 
-- `case_sensitive` (Boolean)
-- `default_value` (String)
+- `case_sensitive` (Boolean) Whether the validation regex is case sensitive.
+- `default_value` (String) Default value for the metadata field.
 - `enrollment` (Number) Enrollment requirement: 0=None, 1=Optional, 2=Required.
-- `message` (String)
-- `validation` (String)
+- `message` (String) Message shown when a value fails the validation regex.
+- `validation` (String) Regular expression used to validate values of the metadata field.
 
 Read-Only:
 
-- `id` (Number)
+- `id` (Number) Keyfactor Command ID of the template metadata field association.
 
 
 <a id="nestedatt--template_defaults"></a>
@@ -143,8 +147,8 @@ Read-Only:
 
 Required:
 
-- `subject_part` (String)
-- `value` (String)
+- `subject_part` (String) Subject part the default value applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`).
+- `value` (String) Default value for the subject part.
 
 
 <a id="nestedatt--template_policy"></a>
@@ -216,13 +220,13 @@ Optional:
 
 Required:
 
-- `regex` (String)
-- `subject_part` (String)
+- `regex` (String) Regular expression that the value of the subject part must match.
+- `subject_part` (String) Subject part the regex applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`).
 
 Optional:
 
-- `case_sensitive` (Boolean)
-- `error` (String)
+- `case_sensitive` (Boolean) Whether the regex match is case sensitive.
+- `error` (String) Error message shown when the value does not match the regex.
 
 
 <a id="nestedatt--extended_key_usages"></a>
@@ -230,9 +234,9 @@ Optional:
 
 Read-Only:
 
-- `display_name` (String)
-- `id` (Number)
-- `oid` (String)
+- `display_name` (String) Display name of the extended key usage.
+- `id` (Number) Keyfactor Command ID of the extended key usage.
+- `oid` (String) Object identifier (OID) of the extended key usage.
 
 
 <a id="nestedatt--key_algorithms"></a>
@@ -240,9 +244,9 @@ Read-Only:
 
 Read-Only:
 
-- `algorithm` (String)
-- `bit_lengths` (List of Number)
-- `curves` (List of String)
+- `algorithm` (String) Name of the key algorithm (for example `RSA` or `ECC`).
+- `bit_lengths` (List of Number) Key bit lengths supported for the algorithm.
+- `curves` (List of String) Curve names supported for the algorithm (ECC only).
 
 ## Import
 

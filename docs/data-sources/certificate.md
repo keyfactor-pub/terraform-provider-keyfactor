@@ -59,25 +59,23 @@ data "keyfactor_certificate" "cert_wo_pkey_id" {
 
 ### Optional
 
-- `certificate_format` (String) Optional: The output format to return the enrolled certificate in. Valid options are: `PEM, PFX, JKS, Zip` Defaults to: `PEM`
+- `certificate_format` (String) Optional: The format of the returned certificate and keystore attributes. Valid options are: `PEM, PFX, JKS, Zip`. Defaults to `PEM`.
 - `collection_id` (Number) Optional certificate collection identifier used to ensure user access to the certificate.
-- `expiry_warn_days` (Number) Number of days before expiry to warn about the certificate. Defaults to 30 days.
-- `friendly_name` (String) Only applicable for PFX enrollments. A friendly name for the certificate. If not provided, the common name will be used unless `use_cn_as_friendly_name` is set to `false`.
+- `expiry_warn_days` (Number) Number of days before expiry at which the lookup emits a warning about the certificate. Defaults to 30 days.
+- `friendly_name` (String) Accepted for compatibility with the `keyfactor_certificate` resource; the lookup does not use it and a configured value is echoed back unchanged. The friendly name Command stores for the certificate is not returned by this data source.
 - `key_password` (String, Sensitive) Password used to recover the private key from Keyfactor Command. NOTE: If no value is provided a random password will be generated for key recovery. This value is not stored and does not encrypt the private key in Terraform state.
-- `metadata` (Map of String) Metadata key-value pairs to be attached to certificate
-- `use_cn_as_friendly_name` (Boolean) Only applicable for PFX enrollments. Use the common name as the friendly name for the certificate. Defaults to `true`. NOTE: Keyfactor Command must be configured to `allow custom friendly name` for this to work under `Application Settings > Enrollment > PFX`.
+- `metadata` (Map of String) Metadata key-value pairs of the certificate, populated from Keyfactor Command by the lookup
+- `use_cn_as_friendly_name` (Boolean) Accepted for compatibility with the `keyfactor_certificate` resource; the lookup does not use it and a configured value is echoed back unchanged.
 
 ### Read-Only
 
 - `ca_certificate` (String) PEM formatted CA certificate
-- `certificate_authority` (String) Name of certificate authority (CA) to deploy certificate with Ex: Example Company CA 1
+- `certificate_authority` (String) Name of the certificate authority (CA) that issued the certificate. Ex: Example Company CA 1
 - `certificate_chain` (String) PEM formatted full certificate chain
-- `certificate_enrollment_pattern` (String) Either the `name` or internal `ID` (integer) indicating the enrollment pattern to use when requesting the certificate. If this value is not provided, the default enrollment pattern defined for the template provided in the request (see the Template parameter) will be used.
-
-One of either the Template or the EnrollmentPatternId is required unless the enrollment is being done against a standalone CA. If both the Template and EnrollmentPatternId are provided, the settings from the enrollment pattern take precedence. If both are specified, the enrollment will fail if the Template does not match the one defined by the specified enrollment pattern. IMPORTANT: Requires Keyfactor Command v25.1.0+
+- `certificate_enrollment_pattern` (String) Internal ID of the enrollment pattern the certificate was enrolled with, as recorded by Keyfactor Command (read-only). Only populated on Keyfactor Command versions that support enrollment patterns.
 - `certificate_id` (Number) Keyfactor Command certificate ID.
 - `certificate_pem` (String) PEM formatted certificate
-- `certificate_template` (String) Short name of certificate template to be used. Ex: Server Authentication
+- `certificate_template` (String) Short name of the certificate template the certificate was issued from. Ex: Server Authentication
 - `command_request_id` (Number) Keyfactor Command request ID.
 - `common_name` (String) Subject common name (CN) of the certificate.
 - `country` (String) Subject country of the certificate
@@ -95,26 +93,16 @@ One of either the Template or the EnrollmentPatternId is required unless the enr
 - `key_size` (Number) Key size in bits of the issued certificate (e.g. 2048, 4096, 256).
 - `key_type` (String) Key algorithm of the issued certificate (e.g. RSA, ECC, Ed25519).
 - `locality` (String) Subject locality (L) of the certificate
-- `not_after` (String) Not After date of enrolled certificate
-- `not_before` (String) Not Before date of enrolled certificate
+- `not_after` (String) Not After date of the certificate
+- `not_before` (String) Not Before date of the certificate
 - `organization` (String) Subject organization (O) of the certificate
 - `organizational_unit` (String) Subject organizational unit (OU) of the certificate
-- `owner_role_name` (String) A string containing the name of the security role assigned as the certificate owner. This name must match the existing name of the security role.
-
-Expanded Change Owner Permission: A user who holds the Certificates > Expanded Change Owner permission can set the certificate owner to any role within the permission sets they are a member of. This permission setting overrides the Certificates > Collections > Change Owner permission (both Global and Collection-level) if both are set.
-
-Collections > Change Owner Permission:
-
-Global or Collection Level:No Default Value: A user who holds only the Certificates > Collections > Change Owner permission at either the Global or Collection level can set the certificate owner to any role they belong to if there is not a default value populated from the enrollment pattern or existing certificate on a renewal.
-Global or Collection Level:Default Value: A user who holds only the Certificates > Collections > Change Owner permission at either the Global or Collection level can change the default certificate owner to any role they belong to. If the default value populated from the enrollment pattern or existing certificate on a renewal is not a role held by the acting user, the this value will not be populated in the Certificate Owner Role field. The user will still be allowed to add a new owner value.
-Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is required, not both. A certificate owner is required if the enrollment pattern or system-wide settings Certificate Owner Role policy has been configured as Required.
-
-**Important:** Only compatible with Keyfactor Command versions v12.3.0+ and later.
+- `owner_role_name` (String) Name of the security role assigned as the certificate owner, as recorded by Keyfactor Command (read-only). Only populated on Keyfactor Command versions v12.3.0 and later.
 - `pfx` (String, Sensitive) Base64 encoded PFX keystore containing the certificate, private key (if available), and certificate chain. Only returned if the certificate template has KeyRetention set to a value other than None.
 - `private_key` (String, Sensitive) PEM formatted PKCS#1 private key imported if cert_template has KeyRetention set to a value other than None, and the certificate was not enrolled using a CSR.
 - `revocation_effective_date` (String) The effective date of the certificate revocation
-- `serial_number` (String) Serial number of newly enrolled certificate
+- `serial_number` (String) Serial number of the certificate
 - `state` (String) Subject state (ST) of the certificate
-- `thumbprint` (String) Thumbprint of newly enrolled certificate
+- `thumbprint` (String) Thumbprint of the certificate
 - `uri_sans` (List of String) List of URI subject alternative names (URI SANs) of the certificate. Ex: https://www.example.com
 - `zip` (String, Sensitive) Base64 encoded ZIP archive containing the certificate, private key (if available), and certificate chain in PEM and DER formats. Only returned if the certificate template has KeyRetention set to a value other than None.

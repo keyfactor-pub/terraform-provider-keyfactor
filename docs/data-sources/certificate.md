@@ -118,5 +118,3 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 - `thumbprint` (String) Thumbprint of newly enrolled certificate
 - `uri_sans` (List of String) List of URI subject alternative names (URI SANs) of the certificate. Ex: https://www.example.com
 - `zip` (String, Sensitive) Base64 encoded ZIP archive containing the certificate, private key (if available), and certificate chain in PEM and DER formats. Only returned if the certificate template has KeyRetention set to a value other than None.
-
-

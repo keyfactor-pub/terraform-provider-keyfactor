@@ -70,5 +70,3 @@ Required:
 - `name` (String) Name of the PAM provider type parameter. Required by the Keyfactor API.
 - `param_id` (Number) Integer ID of the PAM provider type parameter.
 - `value` (String, Sensitive) Value for this parameter. For secret parameters, this value is write-only; it will not drift even if modified outside Terraform.
-
-

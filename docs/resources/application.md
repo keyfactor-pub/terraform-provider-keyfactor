@@ -62,5 +62,3 @@ resource "keyfactor_application" "minimal" {
 
 - `id` (String) Keyfactor Command application ID.
 - `store_count` (Number) Number of certificate stores currently assigned to this application.
-
-

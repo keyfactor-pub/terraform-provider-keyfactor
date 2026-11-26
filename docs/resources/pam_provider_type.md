@@ -70,5 +70,3 @@ Optional:
 Read-Only:
 
 - `id` (Number) Integer ID of the parameter.
-
-

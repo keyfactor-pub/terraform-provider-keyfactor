@@ -4,7 +4,7 @@ data "keyfactor_certificate_store" "my_cert_store" {
   store_path     = "/home/azureuser/certs"
 }
 
-# Lookup existing certificate using the client machine's name and the certificate path
+# Lookup existing certificate using its identifier (certificate common name, thumbprint, or Keyfactor Command certificate ID)
 data "keyfactor_certificate" "ca_cert" {
   identifier   = "CommandCA1" #Certificate CN
   key_password = ""           # This is bad practice. Use TF_VAR_<variable_name> instead.

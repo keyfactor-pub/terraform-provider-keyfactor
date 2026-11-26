@@ -183,5 +183,3 @@ Read-Only:
 - `id` (Number)
 - `requires_approval` (Boolean)
 - `template_name` (String)
-
-

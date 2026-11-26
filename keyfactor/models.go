@@ -292,6 +292,15 @@ type CommandCertificateDeployment struct {
 	// DeploymentTimeout bounds how long Create, Update and Delete wait for the store inventory to confirm the
 	// change (Go duration string). Null means DefaultDeploymentTimeout.
 	DeploymentTimeout types.String `tfsdk:"deployment_timeout"`
+	// FailOnJobFailure makes Create and Update return an error (instead of recording the deployment with
+	// deployment_status = "failed") when Command reports the management job as definitively failed.
+	FailOnJobFailure types.Bool `tfsdk:"fail_on_job_failure"`
+	// DeploymentStatus is computed: "pending", "confirmed" or "failed" (see deployment_jobs.go).
+	DeploymentStatus types.String `tfsdk:"deployment_status"`
+	// LastJobID is computed: the GUID of the last management (add) job submitted for this deployment.
+	LastJobID types.String `tfsdk:"last_job_id"`
+	// LastJobHistoryID is computed: the JobHistory row id Read measures store inventory freshness against.
+	LastJobHistoryID types.Int64 `tfsdk:"last_job_history_id"`
 }
 
 // CSRCertificate represents a certificate provisioned via a CSR in Keyfactor.

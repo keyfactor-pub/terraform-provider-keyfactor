@@ -105,24 +105,6 @@ func storeNotFoundDiagnostic(certificateId int64, storeId, alias string) (summar
 		)
 }
 
-// storeHasInventorySchedule reports whether the certificate store storeId has any
-// inventory schedule configured (Immediate, Interval, Daily, or ExactlyOnce). When
-// the store read itself fails, readErr is returned and hasSchedule is always false :
-// callers must distinguish "store read failed" from "store genuinely has no
-// schedule" in their own logging/diagnostics rather than conflating the two. A store
-// that does not exist is returned as an error wrapping errCertificateStoreNotFound.
-func storeHasInventorySchedule(conn *api.Client, storeId string) (hasSchedule bool, readErr error) {
-	storeResp, err := conn.GetCertificateStoreByID(storeId)
-	if err != nil {
-		if isStoreNotFoundError(err) {
-			return false, fmt.Errorf("%w: %s", errCertificateStoreNotFound, err.Error())
-		}
-		return false, err
-	}
-	sched := storeResp.InventorySchedule
-	return sched.Immediate != nil || sched.Interval != nil || sched.Daily != nil || sched.ExactlyOnce != nil, nil
-}
-
 // deploymentOverwriteOnCertIDChange is a plan modifier used by the certificate
 // deployment resource. It requires that the resource be replaced when the
 // `certificate_id` attribute changes unless the top-level `overwrite` attribute
@@ -283,21 +265,49 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 				Validators: []tfsdk.AttributeValidator{
 					deploymentTimeoutValidator{},
 				},
-				Description: "Maximum time to wait for Keyfactor Command's store inventory to confirm a deployment or removal, as a Go duration string such as `\"90m\"` or `\"2h\"`; it must be greater than zero. " +
+				Description: "Maximum time to wait for a deployment or removal job to complete in Keyfactor Command and for the store to show the change, as a Go duration string such as `\"90m\"` or `\"2h\"`; it must be greater than zero. " +
 					"It bounds the wait on create, update and destroy. Defaults to `\"" + defaultDeploymentTimeoutString + "\"` when not set. " +
 					"This replaces the previous behavior of waiting indefinitely. " +
-					"On create or update, if the wait expires (or Terraform is interrupted) the deployment is recorded in state and a warning is shown: the deployment job was submitted but is not yet confirmed in the store inventory, so run `terraform plan` or `terraform refresh` later to verify. " +
+					"On create or update, if the wait expires (or Terraform is interrupted) the deployment is recorded in state with `deployment_status = \"pending\"` and a warning that names the job: the deployment job was submitted but is not yet confirmed in the store, so run `terraform plan` or `terraform refresh` later to verify. " +
 					"On destroy, if the wait expires the destroy fails and the deployment is kept in state, because the removal job may still complete; wait, then run the destroy again. " +
 					"Destroy uses the value recorded in state, so a longer value only helps a destroy if you apply it first, while the resource is still in your configuration. " +
-					"On create, a store that has no inventory schedule in Command is not waited on: the job is submitted, a warning is shown, and the deployment is recorded in state. " +
-					"Update does not check for an inventory schedule, so when it has to submit a job it waits as described above regardless of the store's schedule. " +
-					"Changing only `deployment_timeout`, `skip_removal` or `redeploy` (set to `false` or removed) submits no job and does not wait; the new value is simply recorded in state.",
+					"Changing only `deployment_timeout`, `fail_on_job_failure`, `skip_removal` or `redeploy` (set to `false` or removed) submits no job and does not wait; the new value is simply recorded in state.",
+			},
+			"fail_on_job_failure": {
+				Type:     types.BoolType,
+				Optional: true,
+				Description: "If `true`, a deployment job that Command reports as finally failed (completed with a failure result and not going to be retried) makes create or update fail with an error. " +
+					"On create nothing is recorded in state (the next apply checks the store first, adopts the certificate if it landed, or submits the job again); on update the previous state is kept. " +
+					"If `false` or not set (the default), the deployment is recorded in state with `deployment_status = \"failed\"` and a warning that names the job and its message, so the failure is visible without blocking the apply; a Command admin may retry the job. " +
+					"A job that failed but that Command will retry is not a failure: it stays `pending`. " +
+					"This setting does not apply to destroy: a removal job that fails always makes destroy fail and keeps the deployment in state.",
+			},
+			"deployment_status": {
+				Type:     types.StringType,
+				Computed: true,
+				Description: "Whether the deployment is confirmed in the store: `confirmed` (the certificate was seen in the store, by its locations or the store inventory), " +
+					"`pending` (the job was submitted but is not confirmed yet: it is queued or being retried, the wait ended first, or it succeeded but the entry is not listed) or " +
+					"`failed` (Command reports the deployment job as finally failed). A refresh moves a `pending` or `failed` deployment to `confirmed` as soon as the certificate is listed. " +
+					"Job success alone never confirms a deployment, because some orchestrators report success for an entry they do not keep.",
+			},
+			"last_job_id": {
+				Type:     types.StringType,
+				Computed: true,
+				Description: "The ID (GUID) of the last deployment job submitted to Command for this deployment (or, if Command rejected the request because a job for the same store, certificate and alias was already pending, that job). " +
+					"Use it to find the job in the Orchestrator Jobs page of Command. Not set for a deployment that adopted a certificate that was already in the store.",
+			},
+			"last_job_history_id": {
+				Type:     types.Int64Type,
+				Computed: true,
+				Description: "The job history record ID that a refresh measures store inventory freshness against: the record of the deployment job once it has completed. " +
+					"A certificate that is not listed for its store is reported as removed only if a successful inventory job of the store with a newer record ID also lacks it. " +
+					"For a deployment created by an earlier provider version it is set by the first refresh after the upgrade.",
 			},
 		},
 		Description: "Used to schedule a certificate deployment(" +
 			"/management) job on Keyfactor Command using the `/OrchestratorJobs/Custom` API to deploy certificates to" +
 			" `keyfactor_certificate_store` resources. " +
-			"*NOTE:* The jobs are run asynchronously, and depend on orchestrator agent check in schedules. The provider waits for the store inventory to confirm the change, for at most `deployment_timeout` (default " + defaultDeploymentTimeoutString + "); this is a bounded wait, no longer an indefinite one. " +
+			"*NOTE:* The jobs are run asynchronously, and depend on orchestrator agent check in schedules. The provider waits for the job to complete and for the store to show the change, for at most `deployment_timeout` (default " + defaultDeploymentTimeoutString + "); this is a bounded wait, no longer an indefinite one. " +
 			"*NOTE:* `lifecycle { create_before_destroy = true }` is not supported for any replacement that keeps the same certificate and " +
 			"alias in the same store (for example a change to `include_private_key`, `redeploy` or `key_password`): creating the replacement " +
 			"adopts the existing store entry, and the old instance's delete then removes that entry, leaving the store without the certificate. " +
@@ -308,18 +318,25 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 			"private key. Set `skip_removal = false` and apply it first. Replacements the provider can see in the plan (a change to " +
 			"`certificate_id`, `certificate_store_id`, `certificate_alias`, `key_password`, `redeploy` or `include_private_key`) are " +
 			"rejected at plan time in that situation. " +
-			"*NOTE:* If the certificate is removed from the store outside Terraform, the next refresh removes the deployment from state " +
-			"(with a warning) and the next apply redeploys it. This is only detected when the store has an inventory schedule " +
-			"configured in Command, because the store inventory is what shows the removal; for a store without one the provider " +
-			"cannot tell a removed entry from one that has not been inventoried yet, so no drift is reported." +
-			" The store inventory is only as current as the last inventory job the orchestrator ran, so a removal is not noticed until after the next inventory, and a deployment whose store has not been inventoried since it was deployed (or whose inventory is partial) can be reported as removed and redeployed on the next apply.",
+			"*NOTE:* The provider follows the Command job that deploys the certificate (`last_job_id`) and reports `deployment_status`: " +
+			"`confirmed`, `pending` or `failed`. Only the store contents confirm a deployment (the certificate's locations or the store inventory), never the job result alone. " +
+			"*NOTE:* If the certificate is removed from the store outside Terraform, a refresh removes the deployment from state " +
+			"(with a warning) and the next apply redeploys it. A removal is reported only on evidence: a successful inventory job of the store that ran after the " +
+			"deployment job (a newer job history record, `last_job_history_id`) and does not list the certificate. Until then the deployment is kept with a warning, " +
+			"for example because the job is still pending or the orchestrator has not inventoried the store yet. " +
+			"If a store is never inventoried, use `terraform apply -replace` to redeploy. " +
+			"*NOTE:* Upgrading from earlier versions: a deployment created before job tracking has no recorded job. The first refresh after the upgrade uses the store's newest successful inventory job as the baseline " +
+			"(see `last_job_history_id`): a certificate that is not listed for its store is reported as removed only if the store has a successful inventory job on record and its inventory lacks the certificate, " +
+			"otherwise the deployment is kept with a warning. The baseline is then recorded, and the new attributes are filled in without a plan change.",
 		MarkdownDescription: "\nUsed to schedule a certificate deployment(/management) job on Keyfactor Command using the `/OrchestratorJobs/Custom`\n" +
 			"API to deploy certificates to `keyfactor_certificate_store` resources.\n\n" +
-			"!> **Warning:** Orchestrator agent jobs are run asynchronously outside of Terraform, and depend on orchestrator agent check in schedules. A `keyfactor_certificate_deployment` waits for the destination certificate store's certificate inventory to be updated to include the deployed certificate, for at most `deployment_timeout` (default `" + defaultDeploymentTimeoutString + "`). If the wait expires on create or update, the deployment is recorded in state with a warning that it is not yet confirmed; on destroy it fails and keeps the deployment in state.\n\n" +
+			"!> **Warning:** Orchestrator agent jobs are run asynchronously outside of Terraform, and depend on orchestrator agent check in schedules. A `keyfactor_certificate_deployment` waits for the deployment job to complete and for the destination certificate store to show the deployed certificate (its locations or the store inventory), for at most `deployment_timeout` (default `" + defaultDeploymentTimeoutString + "`). If the wait expires on create or update, the deployment is recorded in state with `deployment_status = \"pending\"` and a warning that it is not yet confirmed; on destroy it fails and keeps the deployment in state.\n\n" +
 			"~> **Behavior change:** deployment waits are now bounded. Earlier provider versions waited indefinitely for the store inventory to confirm a deployment; they now give up after `deployment_timeout` (default `" + defaultDeploymentTimeoutString + "`). Set a longer `deployment_timeout` if your orchestrators check in slowly.\n\n" +
 			"~> **Note:** `lifecycle { create_before_destroy = true }` is not supported for any replacement that keeps the same certificate and alias in the same store (for example a change to `include_private_key`, `redeploy` or `key_password`). Creating the replacement adopts the existing store entry, and the old instance's delete then removes that entry, leaving the store without the certificate. Use the default replacement order (destroy, then create) for this resource.\n\n" +
 			"~> **Note:** `terraform apply -replace` (or `terraform taint`) on a deployment whose state has `skip_removal = true` and `include_private_key = false` is not supported: Terraform plans it without consulting the provider, the delete step does not remove the existing store entry, and the replacement's create step then refuses that entry because it may contain the private key. Set `skip_removal = false` and apply it first. Replacements the provider can see in the plan (a change to `certificate_id`, `certificate_store_id`, `certificate_alias`, `key_password`, `redeploy` or `include_private_key`) are rejected at plan time in that situation.\n\n" +
-			"~> **Note:** If the certificate is removed from the store outside Terraform, the next refresh removes the deployment from state (with a warning) and the next apply redeploys it. This is only detected when the store has an inventory schedule configured in Command, because the store inventory is what shows the removal; for a store without one the provider cannot tell a removed entry from one that has not been inventoried yet, so no drift is reported. The store inventory is only as current as the last inventory job the orchestrator ran, so a removal is not noticed until after the next inventory, and a deployment whose store has not been inventoried since it was deployed (or whose inventory is partial) can be reported as removed and redeployed on the next apply.\n",
+			"~> **Note:** The provider follows the Command job that deploys the certificate (`last_job_id`) and reports `deployment_status`: `confirmed`, `pending` or `failed`. Only the store contents confirm a deployment (the certificate's locations or the store inventory), never the job result alone, because some orchestrators report success for an entry they do not keep. A job that failed but that Command will retry stays `pending`; only a job that failed for good is `failed` (an error instead, with `fail_on_job_failure = true`).\n\n" +
+			"~> **Note:** If the certificate is removed from the store outside Terraform, a refresh removes the deployment from state (with a warning) and the next apply redeploys it. A removal is reported only on evidence: a successful inventory job of the store that ran after the deployment job (a newer job history record, `last_job_history_id`) and does not list the certificate. Until then the deployment is kept with a warning, for example because the job is still pending or the orchestrator has not inventoried the store yet. If a store is never inventoried, use `terraform apply -replace` to redeploy.\n\n" +
+			"~> **Upgrading from earlier versions:** a deployment created before job tracking has no recorded job. The first refresh after the upgrade uses the store's newest successful inventory job as the baseline (see `last_job_history_id`): a certificate that is not listed for its store is reported as removed only if the store has a successful inventory job on record and its inventory lacks the certificate, otherwise the deployment is kept with a warning. The baseline is then recorded, and `deployment_status`, `last_job_id` and `last_job_history_id` are filled in by that refresh without a plan change.\n",
 	}, nil
 }
 
@@ -334,6 +351,9 @@ func (r resourceCommandCertificateDeploymentType) NewResource(_ context.Context,
 
 type resourceCommandCertificateDeployment struct {
 	p provider
+	// policy overrides the poll backoff of the waits; nil (always, in the provider) means
+	// deploymentWaitPolicy(). Tests set a fast one so a wait takes polls, not seconds.
+	policy *waitPolicy
 }
 
 func (r resourceCommandCertificateDeployment) Create(
@@ -374,24 +394,6 @@ func (r resourceCommandCertificateDeployment) Create(
 	if response.Diagnostics.HasError() {
 		return
 	}
-	hid := fmt.Sprintf("%v-%s-%s", certificateId, storeId, certificateAlias)
-
-	// Built once here since every input (hid, plan.*) is available before the
-	// duplicate-deployment branching below, and reused for the end-of-Create
-	// state set (U2).
-	result := CommandCertificateDeployment{
-		ID:                types.String{Value: fmt.Sprintf("%x", sha256.Sum256([]byte(hid)))},
-		CertificateId:     plan.CertificateId,
-		StoreId:           plan.StoreId,
-		CertificateAlias:  plan.CertificateAlias,
-		KeyPassword:       plan.KeyPassword,
-		JobParameters:     plan.JobParameters,
-		Redeploy:          plan.Redeploy,
-		Overwrite:         plan.Overwrite,
-		SkipRemoval:       plan.SkipRemoval,
-		IncludePrivateKey: plan.IncludePrivateKey,
-		DeploymentTimeout: plan.DeploymentTimeout,
-	}
 
 	// Resolve the wait bound before anything is submitted: an unusable value must not leave a job
 	// running in Command with no state. (The attribute validator rejects it at plan time too.)
@@ -430,7 +432,7 @@ func (r resourceCommandCertificateDeployment) Create(
 	}
 
 	// Initial check to see if the cert is already deployed. This is a single inventory read,
-	// not validateDeployment: an inventory READ error must not be mistaken for "not deployed",
+	// not the job wait: an inventory READ error must not be mistaken for "not deployed",
 	// otherwise we would submit a deployment job (possibly a duplicate or an overwrite) while
 	// Command is unreachable.
 	presence, presenceErr := deploymentInventoryPresence(kfClient, storeId, certificateAlias, certificateData)
@@ -464,88 +466,140 @@ func (r resourceCommandCertificateDeployment) Create(
 		response.Diagnostics.AddError(summary, detail)
 		return
 	}
+
+	tracking := deploymentTracking{}
 	if alreadyDeployed {
+		// The certificate is already in the store: adopt it. No job is involved, so none is recorded.
 		response.Diagnostics.AddWarning(
 			"Duplicate deployment.",
 			fmt.Sprintf("Certificate '%v' is already deployed to %s", certificateId, deploymentTargetLabel(storeId, certificateAlias)),
 		)
+		tracking.Status = deploymentStatusConfirmed
 	} else {
-		addErr := addCertificateToStore(ctx, kfClient, jobParams, &plan)
-		if addErr != nil {
-			response.Diagnostics.AddError(
-				"Certificate deployment error",
-				fmt.Sprintf(
-					"Unknown error during deploy of certificate '%v'%s to store '%s': ",
-					certificateId,
-					aliasParenthetical(certificateAlias),
-					storeId,
-				)+addErr.Error(),
-			)
-		}
-		if response.Diagnostics.HasError() {
+		var ok bool
+		tracking, ok = r.submitAndAwaitDeployment(ctx, &plan, jobParams, deploymentTimeout, true, &response.Diagnostics)
+		if !ok {
 			return
-		}
-
-		// Check whether the store has an inventory schedule. If not, warn and skip the
-		// validation poll: the orchestrator cannot confirm deployment without running inventory,
-		// and we cannot reliably schedule inventory after the add job without a race condition
-		// (the Immediate flag may be consumed before the management job completes). The
-		// deployment job has been submitted; configure an inventory schedule on the store in
-		// Command to enable future validation.
-		hasInventorySchedule, storeReadErr := storeHasInventorySchedule(kfClient, storeId)
-		if storeReadErr != nil {
-			tflog.Warn(ctx, fmt.Sprintf("Could not read store %s to check inventory schedule: %s", storeId, storeReadErr.Error()))
-		}
-
-		if !hasInventorySchedule {
-			response.Diagnostics.AddWarning(
-				"Deployment submitted without inventory schedule.",
-				fmt.Sprintf(
-					"Certificate '%v' has been submitted for deployment to store '%s' (alias: '%s'), but the store "+
-						"has no inventory schedule configured. Deployment cannot be validated until the orchestrator "+
-						"runs inventory. Configure a daily or immediate inventory schedule on the store in Keyfactor "+
-						"Command to enable deployment validation on future applies.",
-					certificateId, storeId, certificateAlias,
-				),
-			)
-		} else {
-			vErr2 := validateDeployment(
-				ctx,
-				kfClient,
-				storeId,
-				certificateAlias,
-				certificateData,
-				deploymentTimeout,
-			)
-			if isDeploymentWaitExpired(vErr2) {
-				// The job was submitted; only the confirmation is missing. Record the deployment in
-				// state (below) so it is not orphaned, and leave confirmation to a later refresh.
-				summary, detail := deploymentNotConfirmedWarning(certificateId, storeId, certificateAlias, deploymentTimeout, vErr2)
-				response.Diagnostics.AddWarning(summary, detail)
-			} else if vErr2 != nil {
-				response.Diagnostics.AddError(
-					"Deployment validation error.",
-					fmt.Sprintf(
-						"Unknown error during validation of deploy of certificate '%v' to store %s: ",
-						certificateId,
-						deploymentTargetLabel(storeId, certificateAlias),
-					)+vErr2.Error(),
-				)
-			}
-			if response.Diagnostics.HasError() {
-				return
-			}
 		}
 	}
 
 	// Set state. The wait may have ended because ctx was cancelled (Terraform was interrupted); the state
 	// write must still happen, so it does not use the cancelled ctx.
-	diags = response.State.Set(context.WithoutCancel(ctx), result)
+	diags = response.State.Set(context.WithoutCancel(ctx), deploymentResultFromPlan(plan, tracking))
 	response.Diagnostics.Append(diags...)
 	if response.Diagnostics.HasError() {
 		return
 	}
+}
 
+// submitAndAwaitDeployment submits the add job for plan, follows it, and applies the outcome policy shared
+// by Create and Update (one implementation, so the two cannot diverge):
+//
+//   - the store shows the certificate: deployment_status "confirmed";
+//   - the wait expired (timeout or interrupt), or the job succeeded but a later store inventory still lacks
+//     the certificate: a WARNING and "pending" (the job id is in the warning and in state);
+//   - the job finally failed: a WARNING and "failed", or, with fail_on_job_failure, an ERROR;
+//   - any other error (a failed read, a rejected submit): an ERROR.
+//
+// It returns the tracking to record, and false when the operation must fail with an error diagnostic (the
+// caller then writes no state: Create records nothing, Update keeps the prior state).
+func (r resourceCommandCertificateDeployment) submitAndAwaitDeployment(
+	ctx context.Context,
+	plan *CommandCertificateDeployment,
+	jobParams map[string]string,
+	timeout time.Duration,
+	creating bool,
+	diags *diag.Diagnostics,
+) (deploymentTracking, bool) {
+	LogFunctionEntry(ctx, "submitAndAwaitDeployment")
+	defer LogFunctionExit(ctx, "submitAndAwaitDeployment")
+
+	kfClient := r.p.client
+	certificateId := plan.CertificateId.Value
+	storeId := plan.StoreId.Value
+	certificateAlias := plan.CertificateAlias.Value
+
+	// The store's name in the job lists. Read before submitting, so a store that cannot be read stops the
+	// operation before any job exists.
+	store, storeErr := getStoreIdentity(kfClient, storeId)
+	if storeErr != nil {
+		diags.AddError(
+			"Deployment read error.",
+			fmt.Sprintf(
+				"Unable to read store '%s' before deploying certificate '%v'%s; no deployment job was submitted: ",
+				storeId, certificateId, aliasParenthetical(certificateAlias),
+			)+storeErr.Error(),
+		)
+		return deploymentTracking{}, false
+	}
+
+	job, addErr := addCertificateToStore(ctx, kfClient, store, jobParams, plan)
+	if addErr != nil {
+		diags.AddError(
+			"Certificate deployment error",
+			fmt.Sprintf(
+				"Unknown error during deploy of certificate '%v'%s to store '%s': ",
+				certificateId, aliasParenthetical(certificateAlias), storeId,
+			)+addErr.Error(),
+		)
+		return deploymentTracking{}, false
+	}
+	if job.Warning != "" {
+		diags.AddWarning("Deployment job already pending.", job.Warning)
+	}
+
+	w := &storeJobWait{
+		conn:  kfClient,
+		jobID: job.ID,
+		store: store,
+		effective: func(ctx context.Context) (bool, error) {
+			return deploymentEffectiveInStore(ctx, kfClient, storeId, certificateAlias, int(certificateId))
+		},
+	}
+	waitErr := w.run(
+		ctx, timeout, r.pollPolicy(),
+		fmt.Sprintf("certificate %s not found in Keyfactor store %v", certificateAlias, storeId),
+	)
+	switch {
+	case waitErr == nil && w.Outcome == storeJobEffective:
+		return w.tracking(deploymentStatusConfirmed), true
+	case waitErr == nil && w.Outcome == storeJobFailed:
+		if failOnJobFailure(plan.FailOnJobFailure) {
+			summary, detail := deploymentJobFailedError(certificateId, storeId, certificateAlias, w.jobID, w.Row, creating)
+			diags.AddError(summary, detail)
+			return deploymentTracking{}, false
+		}
+		summary, detail := deploymentJobFailedWarning(certificateId, storeId, certificateAlias, w.jobID, w.Row)
+		diags.AddWarning(summary, detail)
+		return w.tracking(deploymentStatusFailed), true
+	case waitErr == nil && w.Outcome == storeJobNoEffect:
+		summary, detail := deploymentNoEffectWarning(certificateId, storeId, certificateAlias, w.jobID)
+		diags.AddWarning(summary, detail)
+		return w.tracking(deploymentStatusPending), true
+	case isDeploymentWaitExpired(waitErr):
+		// The job was submitted; only the confirmation is missing. Record the deployment so it is not
+		// orphaned, and leave confirmation to a later refresh.
+		summary, detail := deploymentPendingWarning(certificateId, storeId, certificateAlias, timeout, waitErr, w)
+		diags.AddWarning(summary, detail)
+		return w.tracking(deploymentStatusPending), true
+	default:
+		diags.AddError(
+			"Deployment validation error.",
+			fmt.Sprintf(
+				"Unknown error during validation of deploy of certificate '%v' to store %s: ",
+				certificateId, deploymentTargetLabel(storeId, certificateAlias),
+			)+waitErr.Error(),
+		)
+		return deploymentTracking{}, false
+	}
+}
+
+// waitPolicy is the poll backoff of the resource's waits: the production policy unless a test set one.
+func (r resourceCommandCertificateDeployment) pollPolicy() waitPolicy {
+	if r.policy != nil {
+		return *r.policy
+	}
+	return deploymentWaitPolicy()
 }
 
 func (r resourceCommandCertificateDeployment) Read(
@@ -617,8 +671,10 @@ func (r resourceCommandCertificateDeployment) Read(
 	}
 
 	// Drift: the certificate exists in Command but is no longer in this store/alias (removed out of
-	// band). Drop the deployment from state so the plan shows a create and the next apply redeploys.
-	gone, goneErr := deploymentRemovedFromStore(ctx, kfClient, storeId, certificateAlias, certificateData)
+	// band). Drop the deployment from state so the plan shows a create and the next apply redeploys, but
+	// only on evidence (see evaluateDeploymentOnRead); otherwise keep it and refresh deployment_status.
+	verdict, goneErr := evaluateDeploymentOnRead(ctx, kfClient, storeId, certificateAlias, certificateData, trackingFromModel(state))
+	gone := verdict.Removed
 	if errors.Is(goneErr, errCertificateStoreNotFound) {
 		// The store itself is gone (deleted out of band): the deployment's fate cannot be decided and
 		// the store cannot be redeployed to, so fail loudly, keep the prior state, and say how to recover.
@@ -650,11 +706,14 @@ func (r resourceCommandCertificateDeployment) Read(
 		return
 	}
 
-	// Set state. This deployment resource has no server-refreshable fields of
-	// its own (the certificate/store/alias identity and write-only knobs are
-	// all sourced from state) -- the lookups above only decide whether the
-	// deployment still exists, not refresh any field, so state is written
-	// back as-is.
+	if verdict.Warning != "" {
+		response.Diagnostics.AddWarning("Deployment not confirmed in store.", verdict.Warning)
+	}
+
+	// Set state. The only server-refreshed fields are the job-tracking attributes (deployment_status and
+	// the recorded job rows); everything else (the certificate/store/alias identity and the write-only
+	// knobs) is sourced from state and written back as-is.
+	verdict.Tracking.apply(&state)
 	diags = response.State.Set(ctx, state)
 	response.Diagnostics.Append(diags...)
 	if response.Diagnostics.HasError() {
@@ -662,11 +721,12 @@ func (r resourceCommandCertificateDeployment) Read(
 	}
 }
 
-// deploymentResultFromPlan is the state written after Update: the plan, with the hashed id recomputed
-// from the deployment's identity (certificate, store, alias), exactly as Create does.
-func deploymentResultFromPlan(plan CommandCertificateDeployment) CommandCertificateDeployment {
+// deploymentResultFromPlan is the state written after Create and Update: the plan, with the hashed id
+// recomputed from the deployment's identity (certificate, store, alias), and the job-tracking attributes
+// (computed, so unknown in the plan) set from tracking.
+func deploymentResultFromPlan(plan CommandCertificateDeployment, tracking deploymentTracking) CommandCertificateDeployment {
 	hid := fmt.Sprintf("%v-%s-%s", plan.CertificateId.Value, plan.StoreId.Value, plan.CertificateAlias.Value)
-	return CommandCertificateDeployment{
+	result := CommandCertificateDeployment{
 		ID:                types.String{Value: fmt.Sprintf("%x", sha256.Sum256([]byte(hid)))},
 		CertificateId:     plan.CertificateId,
 		StoreId:           plan.StoreId,
@@ -678,7 +738,10 @@ func deploymentResultFromPlan(plan CommandCertificateDeployment) CommandCertific
 		SkipRemoval:       plan.SkipRemoval,
 		IncludePrivateKey: plan.IncludePrivateKey,
 		DeploymentTimeout: plan.DeploymentTimeout,
+		FailOnJobFailure:  plan.FailOnJobFailure,
 	}
+	tracking.apply(&result)
+	return result
 }
 
 // deploymentUpdateAffectsStore reports whether an Update from state to plan changes anything that is
@@ -686,7 +749,7 @@ func deploymentResultFromPlan(plan CommandCertificateDeployment) CommandCertific
 // only then; otherwise it just persists the plan.
 //
 // Attributes that do NOT affect the store, and why:
-//   - deployment_timeout: only bounds the provider's own wait; never sent to Command.
+//   - deployment_timeout, fail_on_job_failure: only steer the provider's own wait and outcome policy; never sent to Command.
 //   - skip_removal: only read by Delete.
 //   - redeploy: not sent in the add job and not read by Create or Update; it matters only through
 //     its RequiresReplace modifier (a change to true replaces the resource, so it never reaches
@@ -767,8 +830,9 @@ func (r resourceCommandCertificateDeployment) Update(
 	// client-side settings only. In particular a deployment whose Create timed out is not confirmed yet,
 	// and "not listed" there means "not inventoried yet", so re-adding would submit a duplicate job.
 	if !deploymentUpdateAffectsStore(plan, state) {
-		tflog.Info(ctx, "Only client-side settings changed (deployment_timeout, skip_removal, redeploy); no job submitted and no wait")
-		diags = response.State.Set(context.WithoutCancel(ctx), deploymentResultFromPlan(plan))
+		tflog.Info(ctx, "Only client-side settings changed (deployment_timeout, fail_on_job_failure, skip_removal, redeploy); no job submitted and no wait")
+		// The job-tracking attributes are computed (unknown in the plan): carry them over from state.
+		diags = response.State.Set(context.WithoutCancel(ctx), deploymentResultFromPlan(plan, trackingFromModel(state)))
 		response.Diagnostics.Append(diags...)
 		return
 	}
@@ -810,54 +874,24 @@ func (r resourceCommandCertificateDeployment) Update(
 
 	// include_private_key changes never reach Update with a real change: they force replacement
 	// (see ModifyPlan). Update only re-adds a missing entry.
-	if !alreadyDeployed {
-		addErr := addCertificateToStore(ctx, kfClient, jobParams, &plan)
-		if addErr != nil {
-			response.Diagnostics.AddError(
-				"Certificate deployment error",
-				fmt.Sprintf(
-					"Unknown error during deploy of certificate '%v'%s to store '%s': ",
-					certificateId,
-					aliasParenthetical(certificateAlias),
-					storeId,
-				)+addErr.Error(),
-			)
-		}
-
-		if response.Diagnostics.HasError() {
+	//
+	// A job that is still pending for this entry (a deployment whose Create did not confirm) is not
+	// "deployed", so a change that affects the store submits a job here, and Command answers it with
+	// 0xA011000D; submitAndAwaitDeployment then waits on the pending job instead of duplicating it.
+	tracking := trackingFromModel(state)
+	if alreadyDeployed {
+		tracking.Status = deploymentStatusConfirmed
+	} else {
+		var ok bool
+		tracking, ok = r.submitAndAwaitDeployment(ctx, &plan, jobParams, deploymentTimeout, false, &response.Diagnostics)
+		if !ok {
+			// The prior state is kept: nothing is written.
 			return
 		}
-
-		vErr2 := validateDeployment(
-			ctx,
-			kfClient,
-			storeId,
-			certificateAlias,
-			certificateData,
-			deploymentTimeout,
-		) // Check if the cert is deployed
-		if isDeploymentWaitExpired(vErr2) {
-			// As in Create: the job was submitted, so record the deployment and warn.
-			summary, detail := deploymentNotConfirmedWarning(certificateId, storeId, certificateAlias, deploymentTimeout, vErr2)
-			response.Diagnostics.AddWarning(summary, detail)
-		} else if vErr2 != nil {
-			response.Diagnostics.AddError(
-				"Deployment validation error.",
-				fmt.Sprintf(
-					"Unknown error during validation of deploy of certificate '%d' to store %s: ",
-					certificateId,
-					deploymentTargetLabel(storeId, certificateAlias),
-				)+vErr2.Error(),
-			)
-		}
-	}
-
-	if response.Diagnostics.HasError() {
-		return
 	}
 
 	// ctx may have been cancelled during the wait (see Create); the state write must still happen.
-	diags = response.State.Set(context.WithoutCancel(ctx), deploymentResultFromPlan(plan))
+	diags = response.State.Set(context.WithoutCancel(ctx), deploymentResultFromPlan(plan, tracking))
 	response.Diagnostics.Append(diags...)
 	if response.Diagnostics.HasError() {
 		return
@@ -945,7 +979,45 @@ func (r resourceCommandCertificateDeployment) Delete(
 	}
 
 	tflog.Info(ctx, "Removing certificate from store.")
-	certificateData, err := removeCertificateAliasFromStore(kfClient, &diff, certId)
+	// PR3 seam: a still-pending add job recorded in state (state.LastJobID) is to be unscheduled here, before
+	// the removal is submitted. Until then Command refuses the removal with 0xA011000D, handled below.
+	certificateData, removeJobIDs, err := removeCertificateAliasFromStore(kfClient, &diff, certId)
+	removeJobID := ""
+	if len(removeJobIDs) > 0 {
+		removeJobID = removeJobIDs[0]
+	}
+	store, storeErr := getStoreIdentity(kfClient, storeId)
+	if storeErr != nil {
+		// Only the freshness shortcut of the wait needs it; the removal itself does not.
+		tflog.Warn(ctx, "Cannot read the store to follow the removal job: "+storeErr.Error())
+	}
+	if err != nil && isManagementJobExists(err) {
+		// A management job for this store, certificate and alias is already pending or being retried.
+		pendingID, blocked, pendingErr := pendingJobForRemoval(kfClient, store, state.LastJobID.Value)
+		switch {
+		case blocked:
+			summary, detail := deploymentBlockedByPendingJobError(certificateId, storeId, certificateAlias, pendingID)
+			response.Diagnostics.AddError(summary, detail)
+			return
+		case pendingErr != nil:
+			response.Diagnostics.AddError(
+				"Certificate deployment error",
+				fmt.Sprintf(
+					"Command refused the removal of certificate '%d' from store %s because a management job is already pending for it, "+
+						"and that job could not be identified (%s): ",
+					certificateId, deploymentTargetLabel(storeId, certificateAlias), pendingErr.Error(),
+				)+err.Error(),
+			)
+			return
+		}
+		// Not our add job: an earlier removal that is still pending. Wait on it instead of submitting another.
+		removeJobID, err = pendingID, nil
+		response.Diagnostics.AddWarning(
+			"Removal job already pending.",
+			fmt.Sprintf("A removal job '%s' for certificate '%d'%s in store '%s' was already pending in Command, so no new job was submitted; waiting on it.",
+				removeJobID, certificateId, aliasParenthetical(certificateAlias), storeId),
+		)
+	}
 	if err != nil {
 		// This call site needs stricter not-found handling than the other
 		// two isNotFoundError call sites in this codebase
@@ -1000,34 +1072,47 @@ func (r resourceCommandCertificateDeployment) Delete(
 		deploymentTimeout = DefaultDeploymentTimeout
 	}
 
-	for _, store := range diff {
-		validateErr := validateUndeployment(
-			ctx,
-			kfClient,
-			store.CertificateStoreId,
-			certificateAlias,
-			certificateData,
-			deploymentTimeout,
+	// Follow the removal job: it has to complete, and the store must then stop listing the certificate.
+	// In every case that does not end with that evidence the deployment is kept (an ERROR, because the
+	// framework drops state on any Delete without an error, which could leave a certificate or key in the
+	// store untracked). This does not depend on fail_on_job_failure.
+	w := &storeJobWait{
+		conn:  kfClient,
+		jobID: removeJobID,
+		store: store,
+		effective: func(ctx context.Context) (bool, error) {
+			stillPresent, err := undeploymentStillPresent(ctx, kfClient, storeId, certificateAlias, certificateData)
+			return !stillPresent, err
+		},
+	}
+	waitErr := w.run(
+		ctx, deploymentTimeout, r.pollPolicy(),
+		fmt.Sprintf(
+			"certificate '%s'%s is still in Keyfactor Command store %v",
+			certificateData.Thumbprint, aliasParenthetical(certificateAlias), storeId,
+		),
+	)
+	switch {
+	case waitErr == nil && w.Outcome == storeJobEffective:
+		// Confirmed absent: fall through to the state removal.
+	case waitErr == nil && w.Outcome == storeJobFailed:
+		summary, detail := deploymentRemovalFailedError(certificateId, storeId, certificateAlias, w.jobID, w.Row)
+		response.Diagnostics.AddError(summary, detail)
+	case waitErr == nil && w.Outcome == storeJobNoEffect:
+		summary, detail := deploymentRemovalNoEffectError(certificateId, storeId, certificateAlias, w.jobID)
+		response.Diagnostics.AddError(summary, detail)
+	case isDeploymentWaitExpired(waitErr):
+		summary, detail := deploymentRemovalNotConfirmedError(certificateId, storeId, certificateAlias, deploymentTimeout, waitErr)
+		response.Diagnostics.AddError(summary, detail+" "+w.describe())
+	default:
+		response.Diagnostics.AddError(
+			"Certificate deployment error",
+			fmt.Sprintf(
+				"Unknown error during removal of certificate '%d' from store %s: ",
+				certificateId,
+				deploymentTargetLabel(storeId, certificateAlias),
+			)+waitErr.Error(),
 		)
-		if isDeploymentWaitExpired(validateErr) {
-			// Timeout or interrupt: the remove job may still complete. This is an ERROR, not a warning,
-			// because the framework drops state on any Delete without an error, which could leave a
-			// certificate or key in the store untracked. State is kept.
-			summary, detail := deploymentRemovalNotConfirmedError(certificateId, storeId, certificateAlias, deploymentTimeout, validateErr)
-			response.Diagnostics.AddError(summary, detail)
-			break
-		}
-		if validateErr != nil {
-			response.Diagnostics.AddError(
-				"Certificate deployment error",
-				fmt.Sprintf(
-					"Unknown error during removal of certificate '%d' from store %s: ",
-					certificateId,
-					deploymentTargetLabel(storeId, certificateAlias),
-				)+validateErr.Error(),
-			)
-			break
-		}
 	}
 
 	if response.Diagnostics.HasError() {
@@ -1051,14 +1136,30 @@ func (r resourceCommandCertificateDeployment) ImportState(
 	}
 }
 
-// addCertificateToStore adds certificate certId to each of the stores configured by stores. Note that stores is a list of
-// map[string]interface{} and contains the required configuration for api.AddCertificateToStores().
+// submittedJob is the result of asking Command to deploy a certificate.
+type submittedJob struct {
+	// ID is the GUID of the management job to follow. Empty when Command returned none, or when several
+	// pending jobs matched and the right one cannot be told.
+	ID string
+	// Warning is set when the request was answered by an already pending job (see addCertificateToStore).
+	Warning string
+}
+
+// addCertificateToStore asks Command to add the plan's certificate to the plan's store and returns the
+// management job Command created.
+//
+// If Command answers 0xA011000D (a management job for this store, certificate and alias is already pending
+// or being retried), no job is submitted again: the pending job is located in the scheduled jobs (by
+// the store's Target, since that list cannot be filtered by store) and returned, with a warning, to be
+// waited on. That is also what an Update that changes job_parameters or overwrite meets while the
+// previous job is still pending; the changed values apply only to a job submitted after it completes.
 func addCertificateToStore(
 	ctx context.Context,
 	conn *api.Client,
+	store storeIdentity,
 	jobParams map[string]string,
 	plan *CommandCertificateDeployment,
-) error {
+) (submittedJob, error) {
 	var storesStruct []api.CertificateStore
 
 	certificateIdInt := int(plan.CertificateId.Value)
@@ -1089,7 +1190,7 @@ func addCertificateToStore(
 	}
 
 	// Add certificate to store
-	err := tryAddCertificateToStore(
+	jobIDs, err := tryAddCertificateToStore(
 		ctx,
 		conn,
 		config,
@@ -1099,7 +1200,10 @@ func addCertificateToStore(
 		plan.StoreId.Value,
 	)
 	if err != nil {
-		return err
+		if isManagementJobExists(err) {
+			return adoptPendingManagementJob(ctx, conn, store, err)
+		}
+		return submittedJob{}, err
 	}
 
 	tflog.Debug(
@@ -1110,10 +1214,77 @@ func addCertificateToStore(
 			plan.StoreId.Value,
 		),
 	)
-	return nil
+	if len(jobIDs) == 0 {
+		return submittedJob{}, nil
+	}
+	return submittedJob{ID: jobIDs[0]}, nil
 }
 
-// Extracted helper function to avoid duplication.
+// adoptPendingManagementJob resolves Command's 0xA011000D answer to an add request: it finds the job that
+// is already pending for the store and returns it to be waited on. When none is found the error is
+// returned (the job may have completed in between, and the next apply re-checks the store); when several
+// are pending the right one cannot be told, so no job id is returned and the wait relies on the store
+// contents alone.
+func adoptPendingManagementJob(
+	ctx context.Context,
+	conn *api.Client,
+	store storeIdentity,
+	submitErr error,
+) (submittedJob, error) {
+	jobs, err := findScheduledManagementJobs(conn, store)
+	if err != nil {
+		return submittedJob{}, fmt.Errorf("%w (and the pending job could not be looked up: %s)", submitErr, err.Error())
+	}
+	note := "A management job for this entry was already pending in Command, so no new job was submitted and the provider waits on it. " +
+		"Changed `job_parameters` or `overwrite` apply only to a job submitted after it completes."
+	switch len(jobs) {
+	case 0:
+		return submittedJob{}, fmt.Errorf(
+			"%w (Command reports that a management job for this entry is already pending, but none was found for '%s' in the scheduled "+
+				"jobs; it may just have completed, so run the apply again)", submitErr, store.target())
+	case 1:
+		tflog.Info(ctx, fmt.Sprintf("A management job (%s) is already pending for the entry; waiting on it instead of submitting another", jobs[0].Id))
+		return submittedJob{ID: jobs[0].Id, Warning: note + " Job: '" + jobs[0].Id + "'."}, nil
+	default:
+		ids := make([]string, 0, len(jobs))
+		for _, j := range jobs {
+			ids = append(ids, j.Id)
+		}
+		return submittedJob{Warning: note + " Several management jobs are pending for the store (" + strings.Join(ids, ", ") +
+			"), so the job for this entry cannot be identified and only the store contents are checked."}, nil
+	}
+}
+
+// pendingJobForRemoval resolves Command's 0xA011000D answer to a remove request. The pending job is either
+// the deployment's own add job (recordedAddJobID), which has to complete or be cancelled first (blocked),
+// or an earlier removal that is still pending, whose id is returned to be waited on.
+func pendingJobForRemoval(conn *api.Client, store storeIdentity, recordedAddJobID string) (jobID string, blocked bool, err error) {
+	jobs, err := findScheduledManagementJobs(conn, store)
+	if err != nil {
+		return "", false, err
+	}
+	var others []api.ScheduledJob
+	addPending := false
+	for _, j := range jobs {
+		if recordedAddJobID != "" && strings.EqualFold(j.Id, recordedAddJobID) {
+			addPending = true
+			continue
+		}
+		others = append(others, j)
+	}
+	switch {
+	case len(others) == 1:
+		return others[0].Id, false, nil
+	case addPending:
+		return recordedAddJobID, true, nil
+	case len(others) == 0:
+		return "", false, fmt.Errorf("no pending management job was found for '%s'", store.target())
+	default:
+		return "", false, fmt.Errorf("%d management jobs are pending for '%s'", len(others), store.target())
+	}
+}
+
+// Extracted helper function to avoid duplication. It returns the ids of the jobs Command created.
 func tryAddCertificateToStore(
 	ctx context.Context,
 	conn *api.Client,
@@ -1122,7 +1293,7 @@ func tryAddCertificateToStore(
 	implicitOverwrite bool,
 	certificateId interface{},
 	storeId interface{},
-) error {
+) ([]string, error) {
 	resp, err := conn.AddCertificateToStores(config)
 	ctx = tflog.SetField(ctx, "certificate_id", certificateId)
 	ctx = tflog.SetField(ctx, "certificate_store_id", storeId)
@@ -1131,7 +1302,7 @@ func tryAddCertificateToStore(
 
 	if err == nil {
 		tflog.Trace(ctx, fmt.Sprintf("Response from Keyfactor: %v", resp))
-		return nil // No error, exit early
+		return resp, nil // No error, exit early
 	}
 
 	// Some store types (e.g. K8S TLS Secret) require Overwrite=true when an alias is provided
@@ -1141,8 +1312,12 @@ func tryAddCertificateToStore(
 	// ("Overwrite must be true") for store types that mandate Overwrite=true. The retry is
 	// removed: return the original, more informative error directly.
 
-	tflog.Error(ctx, fmt.Sprintf("Error adding certificate %v to Keyfactor store %v: %v", certificateId, storeId, err))
-	return err
+	if isManagementJobExists(err) {
+		tflog.Info(ctx, fmt.Sprintf("Command reports a management job already pending for certificate %v in store %v: %v", certificateId, storeId, err))
+	} else {
+		tflog.Error(ctx, fmt.Sprintf("Error adding certificate %v to Keyfactor store %v: %v", certificateId, storeId, err))
+	}
+	return nil, err
 }
 
 // jobParametersFromPlan converts the job_parameters map attribute to a Go map. A null or unknown
@@ -1228,7 +1403,7 @@ func certificateInInventory(
 
 // undeploymentStillPresent performs a single inventory read and reports whether the
 // certificate is still present in the store under the given alias. Matching semantics
-// are shared with validateUndeployment.
+// are shared with the Delete wait.
 func undeploymentStillPresent(
 	ctx context.Context,
 	conn *api.Client,
@@ -1239,39 +1414,31 @@ func undeploymentStillPresent(
 	return certificateInInventory(ctx, conn, storeId, certAlias, certObj, false)
 }
 
-// validateUndeployment waits, for at most timeout, until the store inventory no longer lists the
-// certificate under certAlias. Errors are as for validateDeployment.
-func validateUndeployment(
+// deploymentEffectiveInStore reports whether the store shows the certificate: the certificate's Locations
+// (read afresh, since they change as inventories are ingested) or, when they do not list it, the store
+// inventory (Locations can lag the inventory). Either is evidence from the store; a job result is not.
+func deploymentEffectiveInStore(
 	ctx context.Context,
 	conn *api.Client,
-	storeId string,
-	certAlias string,
-	certObj *api.GetCertificateResponse,
-	timeout time.Duration,
-) error {
-	LogFunctionEntry(ctx, "validateUndeployment")
-	defer LogFunctionExit(ctx, "validateUndeployment")
-	tflog.Debug(ctx, fmt.Sprintf("Validating Keyfactor Command store %v inventory has removed %s", storeId, certAlias))
-	return waitUntil(
-		ctx,
-		timeout,
-		deploymentWaitPolicy(),
-		fmt.Sprintf(
-			"certificate '%s'%s is still in Keyfactor Command store %v",
-			certObj.Thumbprint,
-			aliasParenthetical(certAlias),
-			storeId,
-		),
-		func(ctx context.Context) (bool, error) {
-			stillPresent, err := undeploymentStillPresent(ctx, conn, storeId, certAlias, certObj)
-			return !stillPresent, err
-		},
-	)
+	storeId, certAlias string,
+	certificateId int,
+) (bool, error) {
+	certObj, err := conn.GetCertificateContext(&api.GetCertificateContextArgs{
+		IncludeLocations: boolToPointer(true),
+		Id:               certificateId,
+	})
+	if err != nil {
+		return false, err
+	}
+	if certificateLocatedInStore(certObj, storeId, certAlias) {
+		return true, nil
+	}
+	return deploymentPresentInInventory(ctx, conn, storeId, certAlias, certObj)
 }
 
 // deploymentPresentInInventory performs a single inventory read and reports whether the
 // certificate is present in the store : matched by alias, or by leaf certificate ID when
-// no alias is set. Matching semantics are shared with validateDeployment.
+// no alias is set. Matching semantics are shared with deploymentEffectiveInStore.
 func deploymentPresentInInventory(
 	ctx context.Context,
 	conn *api.Client,
@@ -1304,65 +1471,6 @@ func certificateLocatedInStore(certObj *api.GetCertificateResponse, storeId, cer
 	return false
 }
 
-// deploymentRemovedFromStore decides whether Read should treat a deployment whose certificate still
-// exists in Command as removed from its store (drift). It returns true only on positive evidence.
-//
-// Presence source: the certificate's Locations (already fetched by Read, no extra call) are the fast
-// path for "still deployed". Only when Locations do not list the store/alias is anything else
-// consulted, in this order:
-//
-//  1. The store's inventory schedule. Command updates Locations and the store inventory only when the
-//     orchestrator has run an inventory job. Create validates a new deployment against the inventory
-//     only when the store has a schedule (without one it submits the job and returns), and a store
-//     without a schedule is never refreshed on its own. For such a store an empty result cannot tell
-//     "removed out of band" from "not inventoried yet", and treating it as removed would make every
-//     apply redeploy, so drift is not reported (the deployment is assumed present).
-//
-//  2. The store inventory itself, with the same matching Create/Update use to validate a deployment
-//     (deploymentPresentInInventory). Locations are derived data and can lag or differ in alias
-//     normalisation from the inventory Create validated against, so a Locations miss alone is never
-//     enough: a deployment Create confirmed against the inventory is kept even if Locations have not
-//     caught up.
-//
-//     TODO(PR2): this is NOT true for a deployment whose Create wait timed out (deployment_timeout):
-//     Create then writes state without a confirmation, and the next refresh can see an inventory that
-//     simply has not been refreshed since the add, so it reports a false "removed" and the next apply
-//     resubmits. PR2 fixes this by tracking the add job and only reporting removal from an inventory
-//     that ran after it (see HANDOFF_v2.10_deploy_poll_timeout.md, "Read"). PR1 must not ship without it.
-//
-// Any read failure is returned as an error and the caller keeps the prior state.
-func deploymentRemovedFromStore(
-	ctx context.Context,
-	conn *api.Client,
-	storeId string,
-	certAlias string,
-	certObj *api.GetCertificateResponse,
-) (bool, error) {
-	if certificateLocatedInStore(certObj, storeId, certAlias) {
-		return false, nil
-	}
-	hasSchedule, schedErr := storeHasInventorySchedule(conn, storeId)
-	if schedErr != nil {
-		return false, schedErr
-	}
-	if !hasSchedule {
-		tflog.Warn(ctx, fmt.Sprintf(
-			"Certificate %v is not listed for store %s, but the store has no inventory schedule, so the absence cannot be "+
-				"told from a store that was never inventoried; not reporting drift", certObj.Id, storeId))
-		return false, nil
-	}
-	present, invErr := deploymentPresentInInventory(ctx, conn, storeId, certAlias, certObj)
-	if invErr != nil {
-		return false, invErr
-	}
-	if present {
-		tflog.Debug(ctx, fmt.Sprintf(
-			"Certificate %v is in the inventory of store %s although its Locations do not list it yet", certObj.Id, storeId))
-		return false, nil
-	}
-	return true, nil
-}
-
 // deploymentInventoryPresence is deploymentPresentInInventory plus whether the target alias is
 // occupied by any entry (see inventoryPresence), from the same single inventory read.
 func deploymentInventoryPresence(
@@ -1374,42 +1482,14 @@ func deploymentInventoryPresence(
 	return inspectInventory(conn, storeId, certAlias, certObj, true)
 }
 
-// validateDeployment waits, for at most timeout, until the store inventory lists the certificate (see
-// deploymentPresentInInventory for the matching). It returns nil once present; an error wrapping
-// errDeploymentWaitTimedOut or errDeploymentWaitCancelled when the wait ended first (check
-// isDeploymentWaitExpired); and any inventory read error unchanged.
-func validateDeployment(
-	ctx context.Context,
-	conn *api.Client,
-	storeId string,
-	certAlias string,
-	certObj *api.GetCertificateResponse,
-	timeout time.Duration,
-) error {
-	LogFunctionEntry(ctx, "validateDeployment")
-	defer LogFunctionExit(ctx, "validateDeployment")
-	tflog.Debug(
-		ctx,
-		fmt.Sprintf("Validating Keyfactor Command store %v inventory has been updated with %s", storeId, certAlias),
-	)
-	return waitUntil(
-		ctx,
-		timeout,
-		deploymentWaitPolicy(),
-		fmt.Sprintf("certificate %s not found in Keyfactor store %v", certAlias, storeId),
-		func(ctx context.Context) (bool, error) {
-			return deploymentPresentInInventory(ctx, conn, storeId, certAlias, certObj)
-		},
-	)
-}
-
 // removeCertificateAliasFromStore schedules a job to remove certId from each of the given
-// stores. It returns the certificate context, which callers use for undeployment validation.
+// stores. It returns the certificate context, which callers use for undeployment validation, and the id of
+// the removal job Command created (empty when Command returned none).
 func removeCertificateAliasFromStore(
 	conn *api.Client,
 	certificateStores *[]api.CertificateStore,
 	certId int,
-) (*api.GetCertificateResponse, error) {
+) (*api.GetCertificateResponse, []string, error) {
 	// We want Keyfactor to immediately apply these changes.
 	schedule := &api.InventorySchedule{
 		Immediate: boolToPointer(true),
@@ -1425,15 +1505,15 @@ func removeCertificateAliasFromStore(
 	}
 	certificateData, cerErr := conn.GetCertificateContext(args)
 	if cerErr != nil {
-		return nil, cerErr
+		return nil, nil, cerErr
 	}
 
-	_, err := conn.RemoveCertificateFromStores(config)
+	jobIDs, err := conn.RemoveCertificateFromStores(config)
 	if err != nil {
-		return certificateData, err
+		return certificateData, nil, err
 	}
 
-	return certificateData, nil
+	return certificateData, jobIDs, nil
 }
 
 // includePrivateKeyChangeRequiresReplace reports whether moving include_private_key from

@@ -55,6 +55,8 @@ func deployServer(t *testing.T, certStatus, inventoryStatus int, log *deployRequ
 		log.add(r)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/OrchestratorJobs/"):
+			_, _ = w.Write([]byte(`[]`))
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/Certificates/"):
 			if certStatus != http.StatusOK {
 				w.WriteHeader(certStatus)
@@ -83,6 +85,15 @@ func deployServer(t *testing.T, certStatus, inventoryStatus int, log *deployRequ
 	return srv
 }
 
+// withShortTimeout gives a plan without a deployment_timeout a short one, so a test that never lists the
+// certificate ends its wait by timeout in milliseconds instead of after the 60m default.
+func withShortTimeout(p CommandCertificateDeployment) CommandCertificateDeployment {
+	if p.DeploymentTimeout.Null {
+		p.DeploymentTimeout = types.String{Value: "80ms"}
+	}
+	return p
+}
+
 func deploymentPlanFor() CommandCertificateDeployment {
 	return CommandCertificateDeployment{
 		ID:                types.String{Unknown: true},
@@ -96,19 +107,16 @@ func deploymentPlanFor() CommandCertificateDeployment {
 		SkipRemoval:       types.Bool{Null: true},
 		IncludePrivateKey: types.Bool{Null: true},
 		DeploymentTimeout: types.String{Null: true},
+		FailOnJobFailure:  types.Bool{Null: true},
+		DeploymentStatus:  types.String{Null: true},
+		LastJobID:         types.String{Null: true},
+		LastJobHistoryID:  types.Int64{Null: true},
 	}
 }
 
 func runDeploymentCreate(t *testing.T, srv *httptest.Server) *tfsdk.CreateResourceResponse {
 	t.Helper()
-	ctx := context.Background()
-	schema, d := resourceCommandCertificateDeploymentType{}.GetSchema(ctx)
-	require.False(t, d.HasError())
-	plan := tfsdk.Plan{Schema: schema, Raw: stateWith(t, schema, deploymentPlanFor()).Raw}
-	res := resourceCommandCertificateDeployment{p: provider{configured: true, client: newTemplateTestClient(srv)}}
-	resp := &tfsdk.CreateResourceResponse{State: emptyState(ctx, schema)}
-	require.NotPanics(t, func() { res.Create(ctx, tfsdk.CreateResourceRequest{Plan: plan}, resp) })
-	return resp
+	return runDeploymentCreateWith(t, srv, deploymentPlanFor())
 }
 
 func runDeploymentUpdate(t *testing.T, srv *httptest.Server) *tfsdk.UpdateResourceResponse {
@@ -119,8 +127,8 @@ func runDeploymentUpdate(t *testing.T, srv *httptest.Server) *tfsdk.UpdateResour
 	// The plan changes job_parameters (sent in the add job): an Update that changes only client-side
 	// settings returns before it reads or submits anything (see deploymentUpdateAffectsStore).
 	st := stateWith(t, schema, deploymentPlanFor())
-	plan := tfsdk.Plan{Schema: schema, Raw: stateWith(t, schema, withJobParameters(deploymentPlanFor(), "k", "v")).Raw}
-	res := resourceCommandCertificateDeployment{p: provider{configured: true, client: newTemplateTestClient(srv)}}
+	plan := tfsdk.Plan{Schema: schema, Raw: stateWith(t, schema, withShortTimeout(withJobParameters(deploymentPlanFor(), "k", "v"))).Raw}
+	res := newTestDeploymentResource(srv)
 	resp := &tfsdk.UpdateResourceResponse{State: st}
 	require.NotPanics(t, func() { res.Update(ctx, tfsdk.UpdateResourceRequest{Plan: plan, State: st}, resp) })
 	return resp
@@ -185,7 +193,7 @@ func runDeploymentRead(t *testing.T, srv *httptest.Server) (*tfsdk.ReadResourceR
 	schema, d := resourceCommandCertificateDeploymentType{}.GetSchema(ctx)
 	require.False(t, d.HasError())
 	st := stateWith(t, schema, deploymentPlanFor())
-	res := resourceCommandCertificateDeployment{p: provider{configured: true, client: newTemplateTestClient(srv)}}
+	res := newTestDeploymentResource(srv)
 	resp := &tfsdk.ReadResourceResponse{State: st}
 	require.NotPanics(t, func() { res.Read(ctx, tfsdk.ReadResourceRequest{State: st}, resp) },
 		"a failed certificate read must not be dereferenced")
@@ -227,6 +235,8 @@ func inventoryServer(t *testing.T, inv []api.CertStoreInventory, log *deployRequ
 		log.add(r)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/OrchestratorJobs/"):
+			_, _ = w.Write([]byte(`[]`))
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/Certificates/"):
 			_ = json.NewEncoder(w).Encode(api.GetCertificateResponse{Id: 7, Thumbprint: "AABBCC"})
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/Inventory"):
@@ -249,11 +259,12 @@ func inventoryServer(t *testing.T, inv []api.CertStoreInventory, log *deployRequ
 
 func runDeploymentCreateWith(t *testing.T, srv *httptest.Server, plan CommandCertificateDeployment) *tfsdk.CreateResourceResponse {
 	t.Helper()
+	plan = withShortTimeout(plan)
 	ctx := context.Background()
 	schema, d := resourceCommandCertificateDeploymentType{}.GetSchema(ctx)
 	require.False(t, d.HasError())
 	pl := tfsdk.Plan{Schema: schema, Raw: stateWith(t, schema, plan).Raw}
-	res := resourceCommandCertificateDeployment{p: provider{configured: true, client: newTemplateTestClient(srv)}}
+	res := newTestDeploymentResource(srv)
 	resp := &tfsdk.CreateResourceResponse{State: emptyState(ctx, schema)}
 	require.NotPanics(t, func() { res.Create(ctx, tfsdk.CreateResourceRequest{Plan: pl}, resp) })
 	return resp

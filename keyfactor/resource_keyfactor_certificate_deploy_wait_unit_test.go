@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -285,20 +286,26 @@ func fmtWaitErr(sentinel error) error { return errors.Join(sentinel, errors.New(
 // inventory either lists certificate 7 under "alias" (listed = true) or is empty. invStatus != 0 makes the
 // inventory read fail.
 type waitFakeCommand struct {
+	mu        sync.Mutex
 	listed    atomic.Bool
 	invStatus atomic.Int32
 	// listOnPost makes the inventory list the certificate from the moment a POST (the add or remove job)
 	// has been received, so a test can have the deployment "land" deterministically after the submit.
 	listOnPost bool
+	history    []api.JobHistoryEntry // guarded by the single-threaded handler
 	log        deployRequestLog
 }
 
 func (f *waitFakeCommand) server(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
 		f.log.add(r)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/OrchestratorJobs/"):
+			serveOrchestratorJobs(w, r, nil, f.history)
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/Inventory"):
 			if st := int(f.invStatus.Load()); st != 0 {
 				w.WriteHeader(st)
@@ -320,6 +327,8 @@ func (f *waitFakeCommand) server(t *testing.T) *httptest.Server {
 				InventorySchedule: api.InventorySchedule{Interval: &api.InventoryInterval{Minutes: 60}},
 			})
 		case r.Method == http.MethodPost:
+			// The job completes at once: its history row exists from the submit on.
+			f.history = append(f.history, managementRow(100, "job-1", api.JobStatusCompleted, api.JobResultSuccess, ""))
 			if f.listOnPost {
 				f.listed.Store(true)
 			}
@@ -339,7 +348,7 @@ func deploymentPlanWithTimeout(timeout string) CommandCertificateDeployment {
 }
 
 func waitTestResource(srv *httptest.Server) resourceCommandCertificateDeployment {
-	return resourceCommandCertificateDeployment{p: provider{configured: true, client: newTemplateTestClient(srv)}}
+	return newTestDeploymentResource(srv)
 }
 
 func createWith(t *testing.T, ctx context.Context, srv *httptest.Server, plan CommandCertificateDeployment) *tfsdk.CreateResourceResponse {

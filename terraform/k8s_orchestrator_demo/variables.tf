@@ -96,6 +96,28 @@ variable "tls_deployment_timeout" {
   description = "deployment_timeout for keyfactor_certificate_deployment.tls_secret (Go duration string). null (default) leaves the attribute unset (provider default: 60m)."
 }
 
+# ---------------------------------------------------------------------------
+# OPT-IN failing-job demo (see the lab-failjob-* make targets). Off by default, so
+# the normal lifecycle is unchanged.
+# ---------------------------------------------------------------------------
+variable "failing_job_demo" {
+  type        = bool
+  default     = false
+  description = "Create keyfactor_certificate_deployment.failing_job: a SECOND certificate deployed WITHOUT its private key to the already keyed opaque-secret store. The K8S orchestrator refuses that overwrite, so the job fails and is retried."
+}
+
+variable "failing_job_timeout" {
+  type        = string
+  default     = null
+  description = "deployment_timeout for keyfactor_certificate_deployment.failing_job. null leaves the attribute unset (provider default: 60m)."
+}
+
+variable "failing_job_fail_on_job_failure" {
+  type        = bool
+  default     = null
+  description = "fail_on_job_failure for keyfactor_certificate_deployment.failing_job. null leaves the attribute unset (default false)."
+}
+
 variable "opaque_include_private_key" {
   type        = bool
   default     = null

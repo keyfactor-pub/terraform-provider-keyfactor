@@ -46,6 +46,9 @@ at https://support.keyfactor.com/ and Keyfactor will address issues as resources
 ## Example Usage
 
 ```terraform
+# Each provider block below is an alternative way to authenticate: use ONE of them
+# (a configuration may contain only one unaliased provider "keyfactor" block).
+
 # basic auth configuration example
 provider "keyfactor" {
   username = "COMMAND\\your_username"
@@ -117,7 +120,7 @@ provider "keyfactor" {
 - `kerberos_username` (String) Kerberos principal username for password or keytab-based authentication. Accepts user@REALM format. This can also be set via the `KEYFACTOR_AUTH_KRB_USERNAME` environment variable.
 - `password` (String, Sensitive) Password of Keyfactor Command service account. This can also be set via the `KEYFACTOR_PASSWORD` environment variable.
 - `pfx_password_length` (Number) The length of password to use when generating a PFX. Default value is `12`.
-- `pfx_password_max_special_chars` (Number) The maximum number of to use when generating a PFX password. Default value is `0`.
+- `pfx_password_max_special_chars` (Number) The maximum number of special characters to use when generating a PFX password. Default value is `0`.
 - `pfx_password_min_digits` (Number) The minimum number of digits to use when generating a PFX password. Default value is `4`.
 - `pfx_password_min_uppercases` (Number) The minimum number of uppercase letters to use when generating a PFX password. Default value is `4`.
 - `request_timeout` (Number) Global timeout, in seconds, for HTTP requests to Keyfactor Command instance. This value is enforced as the HTTP client timeout on every API request the provider makes, not just a subset. A value that is too small can cause otherwise-valid, long-running operations (e.g. PFX enrollment) to fail with a timeout error. Values above 3600 are clamped to 3600. This can also be set via the `KEYFACTOR_CLIENT_TIMEOUT` environment variable.Default value is `60`.

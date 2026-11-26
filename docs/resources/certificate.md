@@ -87,7 +87,7 @@ resource "keyfactor_certificate" "csr_pattern" {
 ### Full PFX enrollment (certificate_template — pre-v25)
 
 ```terraform
-# Full PFX enrollment with all optional fields — Command pre-v25 style.
+# PFX enrollment with the commonly used optional fields — Command pre-v25 style.
 resource "keyfactor_certificate" "pfx_full" {
   # Subject fields
   common_name         = "my.example.com"
@@ -315,7 +315,7 @@ Note:  This parameter is considered deprecated as for Keyfactor Command v25.1.0 
 - `expiry_warn_days` (Number) Number of days before expiry to warn about the certificate. Defaults to 30 days.
 - `friendly_name` (String) Only applicable for PFX enrollments. A friendly name for the certificate. If not provided, the common name will be used unless `use_cn_as_friendly_name` is set to `false`.
 - `ip_sans` (List of String) List of IP addresses to use as subject alternative names of the certificate. NOTE: This field **does not work with CSR enrollments**, all SANs should be included in the CSR. Additional SANs added by the CA during enrollment **will not** be reflected in this field. Computed: on `terraform import`, this is populated from the actual certificate's SANs so that a subsequent plan matching the imported certificate's real SAN list shows no drift; declaring a different list still forces replacement. Removing this attribute from config (as opposed to changing its values) leaves it unmanaged and is a no-op; it does not force replacement.
-- `key_password` (String, Sensitive) Password used to recover the private key from Keyfactor Command. NOTE: If no value is provided a random password will be generated for key recovery. This value is not stored and does not encrypt the private key in Terraform state. Also note that if a password is provided it must meet any password complexity requirements enforced by the CA template or creation will fail. Auto-generated passwords will be of length 32 and contain a minimum of 4 of the following: uppercase, lowercase, numeric, and special characters.
+- `key_password` (String, Sensitive) Password used to recover the private key from Keyfactor Command. NOTE: If no value is provided a random password will be generated for key recovery. This value is not stored and does not encrypt the private key in Terraform state. Also note that if a password is provided it must meet any password complexity requirements enforced by the CA template or creation will fail. Auto-generated passwords follow the provider's `pfx_password_length`, `pfx_password_min_uppercases`, `pfx_password_min_digits` and `pfx_password_max_special_chars` settings (see the provider schema for the defaults).
 - `key_size` (Number) Key size in bits for PFX enrollment (e.g. 2048, 4096 for RSA; 256, 384, 521 for ECC). If omitted, the CA/template default is used. Populated from the issued certificate on read. Cannot be set when `csr` is also set.
 - `key_type` (String) Key algorithm for PFX enrollment: RSA, ECC, Ed25519, Ed448. If omitted, the CA/template default is used. Populated from the issued certificate on read. Cannot be set when `csr` is also set.
 - `locality` (String) Subject locality (L) of the certificate
@@ -354,7 +354,7 @@ certificate or deploy via the Command UI. (see [below for nested schema](#nested
 - `command_request_id` (Number) Keyfactor request ID.
 - `enrollment_password` (String, Sensitive) The password used during certificate issuance. Also used to unlock PFX/PKCS12 and JKS keystores. Only returned if the certificate template has KeyRetention set to a value other than None. Will use `key_password` value if specified else will generate a random password of length12 with a minimum of 4 uppercase, 4 numeric, and 0 special characters. Review this provider's schema docs for more details: https://registry.terraform.io/providers/keyfactor-pub/keyfactor/latest/docs#schema
 - `id` (String) Read-only alias of `identifier` for Terraform framework compatibility.
-- `identifier` (String) Keyfactor certificate identifier. This can be any of the following values: thumbprint, CN, or Keyfactor Command Certificate ID. If using CN to lookup the last issued certificate, the CN must be an exact match and if multiple certificates are returned the certificate that was most recently issued will be returned.
+- `identifier` (String) Read-only. Keyfactor Command identifier of the certificate managed by this resource: the Keyfactor Command certificate ID, as a string.
 - `is_expired` (Boolean) Whether the certificate is expired. When true, Terraform will plan a certificate replacement on the next apply.
 - `is_pending_revocation` (Boolean) Whether the certificate is pending revocation
 - `is_revoked` (Boolean) Whether the certificate is revoked. When true, Terraform will plan a certificate replacement on the next apply.

@@ -26,11 +26,11 @@ data "keyfactor_identity" "kf_user" {
 
 output "user_metadata" {
   value = {
-    id           = keyfactor_identity.kf_user.id
-    account_name = keyfactor_identity.kf_user.account_name
-    roles        = keyfactor_identity.kf_user.roles
-    type         = keyfactor_identity.kf_user.identity_type
-    valid        = keyfactor_identity.kf_user.valid
+    id           = data.keyfactor_identity.kf_user.id
+    account_name = data.keyfactor_identity.kf_user.account_name
+    roles        = data.keyfactor_identity.kf_user.roles
+    type         = data.keyfactor_identity.kf_user.identity_type
+    valid        = data.keyfactor_identity.kf_user.valid
   }
 }
 

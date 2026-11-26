@@ -17,7 +17,6 @@ IMPORTANT:  This has been deprecated since it supports Active Directory identiti
 resource "keyfactor_role" "kf_terraform_role" {
   name        = "Terraform" # Name of the role to create
   description = "Role used to demonstrate Keyfactor's ability to integrate with Terraform."
-  # Description of the role to create
   permissions = distinct([
     # List of valid permissions to assign to the role
     "AdminPortal:Read",
@@ -58,7 +57,7 @@ resource "keyfactor_role" "kf_terraform_role" {
 
 ### Read-Only
 
-- `id` (Number) The ID of this resource.
+- `id` (Number) Keyfactor Command ID of the security role.
 
 ## Import
 

@@ -17,19 +17,84 @@ build: fmtcheck
 	go mod tidy
 	go install
 
+# ---------------------------------------------------------------------------
+# Docs generation and the docs gate (see "Docs gate" in CLAUDE.md)
+# ---------------------------------------------------------------------------
+# tfplugindocs is pinned and run through `go run` so generation is identical
+# on every machine and architecture and in CI (no locally installed binary).
+# GOWORK=off / GOFLAGS=-mod=mod keep the provider build that tfplugindocs runs
+# on the released modules in go.mod, independent of go.work or a vendor/
+# directory symlinked to local dev copies.
+#
+# --provider-name must be the full "terraform-provider-keyfactor": tfplugindocs
+# uses it for the page_title suffix and derives the short name ("keyfactor")
+# by trimming the prefix. Left empty it falls back to the checkout directory
+# name, which is wrong in worktrees. --rendered-provider-name does NOT affect
+# page_title, so it is not used.
+TFPLUGINDOCS_VERSION ?= v0.21.0
+TFDOCS_PROVIDER_NAME := terraform-provider-keyfactor
+TFPLUGINDOCS := env GOWORK=off GOFLAGS=-mod=mod go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs@$(TFPLUGINDOCS_VERSION)
+
+## tfdocs: Regenerates docs/ from the provider schema, templates/ and examples/,
+##   and formats examples/. Works in worktrees and on any architecture.
 tfdocs:
 	$(eval SCREENSHOTS_TMP := $(shell mktemp -d))
 	@if [ -d docs/screenshots ]; then cp -r docs/screenshots "$(SCREENSHOTS_TMP)/"; fi
-	tfplugindocs generate
+	$(TFPLUGINDOCS) generate --provider-name $(TFDOCS_PROVIDER_NAME)
 	terraform fmt -recursive ./examples/
-	@if [ -d "$(SCREENSHOTS_TMP)/screenshots" ]; then cp -r "$(SCREENSHOTS_TMP)/screenshots" docs/; fi
+	@if [ -d "$(SCREENSHOTS_TMP)/screenshots" ]; then rm -rf docs/screenshots && cp -r "$(SCREENSHOTS_TMP)/screenshots" docs/; fi
 	@rm -rf "$(SCREENSHOTS_TMP)"
 
 ## tfdocs-validate: Validates docs/ against the provider's actual schema
 ##   (catches missing/stale attribute docs, broken frontmatter, etc.) without
 ##   regenerating anything.
 tfdocs-validate:
-	tfplugindocs validate
+	$(TFPLUGINDOCS) validate --provider-name $(TFDOCS_PROVIDER_NAME)
+
+## docs-check: The deterministic half of the docs gate (also run by CI and by
+##   githooks/pre-push). Checks examples/ formatting, regenerates docs/,
+##   validates, and fails if docs/ or examples/ then differ from HEAD (stale,
+##   uncommitted or untracked). Leaves a clean tree untouched.
+docs-check:
+	@terraform fmt -check -recursive -diff examples/ || { echo; echo "docs-check: examples/ is not terraform-fmt clean. Run 'make tfdocs' and commit the result."; exit 1; }
+	@$(MAKE) --no-print-directory tfdocs
+	@$(MAKE) --no-print-directory tfdocs-validate
+	@if [ -n "$$(git status --porcelain -- docs examples)" ]; then \
+		echo; echo "docs-check FAILED: docs/ or examples/ differ from HEAD after regeneration:"; \
+		git status --short -- docs examples; \
+		echo; git diff --stat -- docs examples; \
+		echo; echo "Run 'make tfdocs', review the changes, commit them, then re-run 'make docs-check'."; \
+		exit 1; \
+	fi
+	@echo "docs-check OK: docs/ and examples/ match the provider schema at HEAD."
+
+## docs-review-status: Reports whether a tf-docs-reviewer marker exists for the
+##   current docs state (docs/ + examples/ + HEAD tree). Exit 1 if not.
+docs-review-status:
+	@scripts/docs-gate.sh status
+
+## docs-review-scope: Lists the doc pages the tf-docs-reviewer agent must review
+##   (incremental since the last marker in this branch's history, or FULL).
+docs-review-scope:
+	@scripts/docs-gate.sh scope
+
+## docs-review-mark: Records that the current docs state has been reviewed.
+##   ONLY the tf-docs-reviewer agent runs this, and only after a CLEAN review
+##   (or with WAIVED set to the user's explicit, quoted waiver). Never run it
+##   to get past the gate. MODE=full forces a full-scope marker.
+docs-review-mark:
+	@scripts/docs-gate.sh mark $(if $(MODE),--mode $(MODE)) $(if $(WAIVED),--waived "$(WAIVED)")
+
+## install-githooks: Opts this clone in to the versioned hooks in githooks/
+##   (pre-push runs `make docs-check`).
+install-githooks:
+	git config core.hooksPath githooks
+	@echo "git hooks enabled: core.hooksPath=githooks (pre-push runs 'make docs-check')"
+
+## test-docs-gate: Exercises scripts/docs-gate.sh and .claude/hooks/docs-gate.sh
+##   against a throwaway repository fixture. No network, lab or provider build.
+test-docs-gate:
+	@scripts/test-docs-gate.sh
 
 ## tfdocs-preview: Renders every docs/**/*.md to standalone HTML approximating
 ##   the Terraform Registry presentation, into build/docs-preview/, plus an
@@ -1371,3 +1436,4 @@ api-get-cert-store:
 		-H "Authorization: Bearer $$TOKEN" | jq .
 
 .PHONY: release-harness release-harness-dev build release install test testacc testunit testunit-record testunit-record-one testunit-record-csr testunit-record-cert-import testunit-record-keytypes testunit-record-keytypes-pfx testunit-record-keytypes-csr testunit-record-application testunit-record-pam-provider testunit-record-pam-provider-type testunit-record-security-identity testunit-record-security-role testunit-record-cert-store-type testunit-record-cert-store-types testunit-record-cert-store-ds-guid testunit-record-agent-ds testunit-record-permission-set testunit-record-oauth-claim testunit-record-oauth-role testunit-record-oauth-role-ds testunit-record-oauth-role-claim-assoc testunit-record-enrollment-pattern testunit-record-application-schedules testunit-record-cert-authority testunit-record-cert-template testunit-record-cert-deploy testunit-record-template-role-binding testunit-record-template-role-binding-import testunit-record-cert-store-import testunit-record-oauth-role-import testunit-record-oauth-role-claim-assoc-import testunit-record-oauth-role-claim-assoc-multi testunit-record-oauth-role-nil testunit-record-oauth-claim-nil testunit-record-all testunit-check testunit-ca testint testint-check testint-run testint-debug testint-debug-run testint-pam testint-ca testint-template testint-keytypes-pfx testint-keytypes-csr testint-oauth-access-token testint-ca-snapshot testint-ca-diff testall lint check vet fmtcheck fmt tag setversion vendor vendor-dev showlines api-list-applications api-list-cas api-get-ca api-list-cas-short api-update-ca api-ca-schema-diff api-ca-gap-fields api-get-application api-create-application api-update-application api-delete-application api-options-application api-list-pam-providers api-get-pam-provider api-delete-pam-provider api-list-pam-provider-types api-get-pam-provider-type api-delete-pam-provider-type api-list-templates api-get-template api-update-template api-list-certs api-get-cert api-download-cert api-inspect-cert-download api-recover-cert api-recover-cert-pfx api-inspect-cert-recover-pfx api-recover-cert-pem api-list-enrollment-patterns api-get-enrollment-pattern api-enroll-pfx-rsa api-enroll-pfx-rsa-2048 api-enroll-pfx-rsa-3072 api-enroll-pfx-rsa-4096 api-enroll-pfx-rsa-8192 api-enroll-pfx-ecc-p256 api-enroll-pfx-ecc-p384 api-enroll-pfx-ecc-p521 api-enroll-pfx-ecc-p256-both api-enroll-pfx-ecc-p384-both api-enroll-pfx-ecc-p521-both api-enroll-pfx-ecc-curve api-enroll-pfx-ecc-keylen api-enroll-pfx-ecc-nokey api-enroll-pfx-ed25519 api-enroll-pfx-ed448 api-enroll-pfx-ed25519-tmpl api-enroll-pfx-ed448-tmpl api-enroll-pfx-ed25519-both api-enroll-pfx-ed448-both api-enroll-pfx-ed25519-altkey api-enroll-pfx-ed448-altkey api-enroll-pfx-ed25519-255 api-enroll-pfx-ed25519-256 api-enroll-pfx-ed448-448 api-enroll-pfx-ed25519-v1 api-enroll-pfx-ed448-v1 api-check-cert-key api-list-agents
+.PHONY: tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate

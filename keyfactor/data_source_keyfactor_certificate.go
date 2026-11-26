@@ -103,41 +103,26 @@ func (r dataSourceCertificateType) GetSchema(_ context.Context) (tfsdk.Schema, d
 				//DiffSuppressFunc: func(k, old, new string, d *schema.ResourceData) bool {
 				//	return strings.EqualFold(old, new)
 				//},
-				Description: "Name of certificate authority (CA) to deploy certificate with Ex: Example Company CA 1",
+				Description: "Name of the certificate authority (CA) that issued the certificate. Ex: Example Company CA 1",
 			},
 			"certificate_template": {
 				Type:          types.StringType,
 				Computed:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
-				Description:   "Short name of certificate template to be used. Ex: Server Authentication",
+				Description:   "Short name of the certificate template the certificate was issued from. Ex: Server Authentication",
 			},
 			"certificate_enrollment_pattern": {
 				Type:          types.StringType,
 				Computed:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
-				Description: "Either the `name` or internal `ID` (" +
-					"integer) indicating the enrollment pattern to use when" +
-					" requesting the certificate. If this value is not provided, the default enrollment pattern defined for the template provided in the request (see the Template parameter) will be used.\n\nOne of either the Template or the EnrollmentPatternId is required unless the enrollment is being done against a standalone CA. If both the Template and EnrollmentPatternId are provided, the settings from the enrollment pattern take precedence. If both are specified, the enrollment will fail if the Template does not match the one defined by the specified enrollment pattern. IMPORTANT: Requires Keyfactor Command v25.1.0+",
+				Description: "Internal ID of the enrollment pattern the certificate was enrolled with, as recorded by Keyfactor Command (read-only). " +
+					"Only populated on Keyfactor Command versions that support enrollment patterns.",
 			},
 			"owner_role_name": {
 				Type:     types.StringType,
 				Computed: true,
-				Description: "Optional owner role name. " +
-					"This is required if the certificate template being used requires an owner role to be set during" +
-					" enrollment. Only compatible with Keyfactor Command versions v12.3.0+ and later.",
-				MarkdownDescription: `
-A string containing the name of the security role assigned as the certificate owner. This name must match the existing name of the security role.
-
-Expanded Change Owner Permission: A user who holds the Certificates > Expanded Change Owner permission can set the certificate owner to any role within the permission sets they are a member of. This permission setting overrides the Certificates > Collections > Change Owner permission (both Global and Collection-level) if both are set.
-
-Collections > Change Owner Permission:
-
-Global or Collection Level:No Default Value: A user who holds only the Certificates > Collections > Change Owner permission at either the Global or Collection level can set the certificate owner to any role they belong to if there is not a default value populated from the enrollment pattern or existing certificate on a renewal.
-Global or Collection Level:Default Value: A user who holds only the Certificates > Collections > Change Owner permission at either the Global or Collection level can change the default certificate owner to any role they belong to. If the default value populated from the enrollment pattern or existing certificate on a renewal is not a role held by the acting user, the this value will not be populated in the Certificate Owner Role field. The user will still be allowed to add a new owner value.
-Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is required, not both. A certificate owner is required if the enrollment pattern or system-wide settings Certificate Owner Role policy has been configured as Required.
-
-**Important:** Only compatible with Keyfactor Command versions v12.3.0+ and later.
-`,
+				Description: "Name of the security role assigned as the certificate owner, as recorded by Keyfactor Command (read-only). " +
+					"Only populated on Keyfactor Command versions v12.3.0 and later.",
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"dns_sans": {
@@ -176,8 +161,8 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 			"certificate_format": {
 				Type:     types.StringType,
 				Optional: true,
-				Description: "Optional: The output format to return the enrolled certificate in. " +
-					"Valid options are: `PEM, PFX, JKS, Zip` Defaults to: `PEM`",
+				Description: "Optional: The format of the returned certificate and keystore attributes. " +
+					"Valid options are: `PEM, PFX, JKS, Zip`. Defaults to `PEM`.",
 				//Validators: []tfsdk.AttributeValidator{},
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
@@ -186,12 +171,12 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 					ElemType: types.StringType,
 				},
 				Optional:    true,
-				Description: "Metadata key-value pairs to be attached to certificate",
+				Description: "Metadata key-value pairs of the certificate, populated from Keyfactor Command by the lookup",
 			},
 			"serial_number": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Serial number of newly enrolled certificate",
+				Description: "Serial number of the certificate",
 			},
 			"issuer_dn": {
 				Type:        types.StringType,
@@ -201,17 +186,17 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 			"thumbprint": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Thumbprint of newly enrolled certificate",
+				Description: "Thumbprint of the certificate",
 			},
 			"not_before": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Not Before date of enrolled certificate",
+				Description: "Not Before date of the certificate",
 			},
 			"not_after": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Not After date of enrolled certificate",
+				Description: "Not After date of the certificate",
 			},
 			"id": {
 				Type:        types.StringType,
@@ -298,21 +283,17 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 				Description: "Base64 encoded ZIP archive containing the certificate, private key (if available), and certificate chain in PEM and DER formats. Only returned if the certificate template has KeyRetention set to a value other than None.",
 			},
 			"use_cn_as_friendly_name": {
-				Type:     types.BoolType,
-				Computed: true,
-				Description: "Only applicable for PFX enrollments. Use the common name as the friendly name for the" +
-					" certificate. Defaults to `true`. " +
-					"NOTE: Keyfactor Command must be configured to `allow custom friendly name` for this to work" +
-					" under `Application Settings > Enrollment > PFX`.",
+				Type:          types.BoolType,
+				Computed:      true,
+				Description:   "Accepted for compatibility with the `keyfactor_certificate` resource; the lookup does not use it and a configured value is echoed back unchanged.",
 				Optional:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"friendly_name": {
 				Type:     types.StringType,
 				Computed: true,
-				Description: "Only applicable for PFX enrollments. A friendly name for the certificate. " +
-					"If not provided, " +
-					"the common name will be used unless `use_cn_as_friendly_name` is set to `false`.",
+				Description: "Accepted for compatibility with the `keyfactor_certificate` resource; the lookup does not use it and a configured value is echoed back unchanged. " +
+					"The friendly name Command stores for the certificate is not returned by this data source.",
 				Optional:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
@@ -342,7 +323,7 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 				Type:     types.Int64Type,
 				Optional: true,
 				Description: fmt.Sprintf(
-					"Number of days before expiry to warn about the certificate. "+
+					"Number of days before expiry at which the lookup emits a warning about the certificate. "+
 						"Defaults to %d days.", DEFAULT_EXPIRY_WARNING_DAYS,
 				),
 			},

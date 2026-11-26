@@ -78,7 +78,7 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Type:     types.NumberType,
 				Optional: true,
 				Description: fmt.Sprintf(
-					"The maximum number of to use when generating a PFX password. "+
+					"The maximum number of special characters to use when generating a PFX password. "+
 						DefaultValMsg, DEFAULT_PFX_PASSWORD_SPECIAL_CHAR_COUNT,
 				),
 			},

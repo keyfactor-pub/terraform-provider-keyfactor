@@ -2,7 +2,6 @@
 resource "keyfactor_role" "kf_terraform_role" {
   name        = "Terraform" # Name of the role to create
   description = "Role used to demonstrate Keyfactor's ability to integrate with Terraform."
-  # Description of the role to create
   permissions = distinct([
     # List of valid permissions to assign to the role
     "AdminPortal:Read",

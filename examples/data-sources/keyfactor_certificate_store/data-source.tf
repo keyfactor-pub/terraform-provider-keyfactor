@@ -10,5 +10,5 @@ data "keyfactor_certificate_store" "k8s_cluster_store_lookup" {
   store_path     = "/home/azureuser/certs"
 }
 
-# The application_name (or container_name for pre-v25 compatibility) is available on the result:
+# application_name (or container_name for pre-v25 compatibility) is populated on the result:
 # data.keyfactor_certificate_store.k8s_cluster_store_lookup.application_name

@@ -55,7 +55,7 @@ func (r resourceApplicationType) GetSchema(_ context.Context) (tfsdk.Schema, dia
 			"schedule_weekly_days": {
 				Type:        types.ListType{ElemType: types.StringType},
 				Optional:    true,
-				Description: "Days of the week for a weekly inventory schedule. Accepted values: Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday. Requires schedule_weekly_time. Mutually exclusive with all other schedule_* attributes.",
+				Description: "Days of the week for a weekly inventory schedule. Accepted values: Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday. Requires schedule_weekly_time. Mutually exclusive with the other schedule types (all schedule_* attributes except schedule_weekly_time).",
 			},
 			"schedule_weekly_time": {
 				Type:        types.StringType,
@@ -65,7 +65,7 @@ func (r resourceApplicationType) GetSchema(_ context.Context) (tfsdk.Schema, dia
 			"schedule_monthly_day": {
 				Type:        types.Int64Type,
 				Optional:    true,
-				Description: "Day of the month (1–31) for a monthly inventory schedule. Requires schedule_monthly_time. Mutually exclusive with all other schedule_* attributes.",
+				Description: "Day of the month (1–31) for a monthly inventory schedule. Requires schedule_monthly_time. Mutually exclusive with the other schedule types (all schedule_* attributes except schedule_monthly_time).",
 			},
 			"schedule_monthly_time": {
 				Type:        types.StringType,

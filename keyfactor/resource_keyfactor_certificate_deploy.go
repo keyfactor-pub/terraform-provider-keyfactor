@@ -287,8 +287,11 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 					"It bounds the wait on create, update and destroy. Defaults to `\"" + defaultDeploymentTimeoutString + "\"` when not set. " +
 					"This replaces the previous behavior of waiting indefinitely. " +
 					"On create or update, if the wait expires (or Terraform is interrupted) the deployment is recorded in state and a warning is shown: the deployment job was submitted but is not yet confirmed in the store inventory, so run `terraform plan` or `terraform refresh` later to verify. " +
-					"On destroy, if the wait expires the destroy fails and the deployment is kept in state, because the removal job may still complete; run the destroy again. " +
-					"A deployment whose store has no inventory schedule is not waited on at all on create or update (see the resource description).",
+					"On destroy, if the wait expires the destroy fails and the deployment is kept in state, because the removal job may still complete; wait, then run the destroy again. " +
+					"Destroy uses the value recorded in state, so a longer value only helps a destroy if you apply it first, while the resource is still in your configuration. " +
+					"On create, a store that has no inventory schedule in Command is not waited on: the job is submitted, a warning is shown, and the deployment is recorded in state. " +
+					"Update does not check for an inventory schedule, so when it has to submit a job it waits as described above regardless of the store's schedule. " +
+					"Changing only `deployment_timeout`, `skip_removal` or `redeploy` (set to `false` or removed) submits no job and does not wait; the new value is simply recorded in state.",
 			},
 		},
 		Description: "Used to schedule a certificate deployment(" +
@@ -659,6 +662,51 @@ func (r resourceCommandCertificateDeployment) Read(
 	}
 }
 
+// deploymentResultFromPlan is the state written after Update: the plan, with the hashed id recomputed
+// from the deployment's identity (certificate, store, alias), exactly as Create does.
+func deploymentResultFromPlan(plan CommandCertificateDeployment) CommandCertificateDeployment {
+	hid := fmt.Sprintf("%v-%s-%s", plan.CertificateId.Value, plan.StoreId.Value, plan.CertificateAlias.Value)
+	return CommandCertificateDeployment{
+		ID:                types.String{Value: fmt.Sprintf("%x", sha256.Sum256([]byte(hid)))},
+		CertificateId:     plan.CertificateId,
+		StoreId:           plan.StoreId,
+		CertificateAlias:  plan.CertificateAlias,
+		KeyPassword:       plan.KeyPassword,
+		JobParameters:     plan.JobParameters,
+		Redeploy:          plan.Redeploy,
+		Overwrite:         plan.Overwrite,
+		SkipRemoval:       plan.SkipRemoval,
+		IncludePrivateKey: plan.IncludePrivateKey,
+		DeploymentTimeout: plan.DeploymentTimeout,
+	}
+}
+
+// deploymentUpdateAffectsStore reports whether an Update from state to plan changes anything that is
+// sent to Command in the add job or that decides where it goes. Update submits a job (and waits)
+// only then; otherwise it just persists the plan.
+//
+// Attributes that do NOT affect the store, and why:
+//   - deployment_timeout: only bounds the provider's own wait; never sent to Command.
+//   - skip_removal: only read by Delete.
+//   - redeploy: not sent in the add job and not read by Create or Update; it matters only through
+//     its RequiresReplace modifier (a change to true replaces the resource, so it never reaches
+//     Update as a real change), and going true to false/null has no effect on Command.
+//   - id: computed from certificate_id, certificate_store_id and certificate_alias.
+//
+// Attributes compared (any difference means the store may be affected): certificate_id,
+// certificate_store_id, certificate_alias, key_password, include_private_key, overwrite and
+// job_parameters. Most of these force replacement and so cannot normally reach Update changed;
+// they are compared anyway so a future schema change cannot silently skip a needed job.
+func deploymentUpdateAffectsStore(plan, state CommandCertificateDeployment) bool {
+	return !plan.CertificateId.Equal(state.CertificateId) ||
+		!plan.StoreId.Equal(state.StoreId) ||
+		!plan.CertificateAlias.Equal(state.CertificateAlias) ||
+		!plan.KeyPassword.Equal(state.KeyPassword) ||
+		!plan.IncludePrivateKey.Equal(state.IncludePrivateKey) ||
+		!plan.Overwrite.Equal(state.Overwrite) ||
+		!plan.JobParameters.Equal(state.JobParameters)
+}
+
 func (r resourceCommandCertificateDeployment) Update(
 	ctx context.Context,
 	request tfsdk.UpdateResourceRequest,
@@ -698,7 +746,6 @@ func (r resourceCommandCertificateDeployment) Update(
 	if response.Diagnostics.HasError() {
 		return
 	}
-	hid := fmt.Sprintf("%v-%s-%s", certificateId, storeId, certificateAlias)
 
 	// Resolve the wait bound before anything is submitted (see Create).
 	deploymentTimeout, timeoutErr := parseDeploymentTimeout(plan.DeploymentTimeout)
@@ -715,6 +762,16 @@ func (r resourceCommandCertificateDeployment) Update(
 	ctx = tflog.SetField(ctx, "redeploy", forceRedploy)
 	ctx = tflog.SetField(ctx, "deployment_timeout", deploymentTimeout.String())
 	tflog.Info(ctx, "Update called on certificate deployment resource")
+
+	// Nothing that was sent to Command (or that decides where it goes) changed: persist the new
+	// client-side settings only. In particular a deployment whose Create timed out is not confirmed yet,
+	// and "not listed" there means "not inventoried yet", so re-adding would submit a duplicate job.
+	if !deploymentUpdateAffectsStore(plan, state) {
+		tflog.Info(ctx, "Only client-side settings changed (deployment_timeout, skip_removal, redeploy); no job submitted and no wait")
+		diags = response.State.Set(context.WithoutCancel(ctx), deploymentResultFromPlan(plan))
+		response.Diagnostics.Append(diags...)
+		return
+	}
 
 	//Read cert from Keyfactor Command
 	args := &api.GetCertificateContextArgs{
@@ -799,23 +856,8 @@ func (r resourceCommandCertificateDeployment) Update(
 		return
 	}
 
-	// Set state
-	var result = CommandCertificateDeployment{
-		ID:                types.String{Value: fmt.Sprintf("%x", sha256.Sum256([]byte(hid)))},
-		CertificateId:     plan.CertificateId,
-		StoreId:           plan.StoreId,
-		CertificateAlias:  plan.CertificateAlias,
-		KeyPassword:       plan.KeyPassword,
-		JobParameters:     plan.JobParameters,
-		Redeploy:          plan.Redeploy,
-		Overwrite:         plan.Overwrite,
-		SkipRemoval:       plan.SkipRemoval,
-		IncludePrivateKey: plan.IncludePrivateKey,
-		DeploymentTimeout: plan.DeploymentTimeout,
-	}
-
 	// ctx may have been cancelled during the wait (see Create); the state write must still happen.
-	diags = response.State.Set(context.WithoutCancel(ctx), result)
+	diags = response.State.Set(context.WithoutCancel(ctx), deploymentResultFromPlan(plan))
 	response.Diagnostics.Append(diags...)
 	if response.Diagnostics.HasError() {
 		return
@@ -1275,11 +1317,18 @@ func certificateLocatedInStore(certObj *api.GetCertificateResponse, storeId, cer
 //     without a schedule is never refreshed on its own. For such a store an empty result cannot tell
 //     "removed out of band" from "not inventoried yet", and treating it as removed would make every
 //     apply redeploy, so drift is not reported (the deployment is assumed present).
+//
 //  2. The store inventory itself, with the same matching Create/Update use to validate a deployment
 //     (deploymentPresentInInventory). Locations are derived data and can lag or differ in alias
 //     normalisation from the inventory Create validated against, so a Locations miss alone is never
-//     enough: a just-created deployment (Create returns only once the inventory shows it) is kept
-//     even if Locations have not caught up.
+//     enough: a deployment Create confirmed against the inventory is kept even if Locations have not
+//     caught up.
+//
+//     TODO(PR2): this is NOT true for a deployment whose Create wait timed out (deployment_timeout):
+//     Create then writes state without a confirmation, and the next refresh can see an inventory that
+//     simply has not been refreshed since the add, so it reports a false "removed" and the next apply
+//     resubmits. PR2 fixes this by tracking the add job and only reporting removal from an inventory
+//     that ran after it (see HANDOFF_v2.10_deploy_poll_timeout.md, "Read"). PR1 must not ship without it.
 //
 // Any read failure is returned as an error and the caller keeps the prior state.
 func deploymentRemovedFromStore(

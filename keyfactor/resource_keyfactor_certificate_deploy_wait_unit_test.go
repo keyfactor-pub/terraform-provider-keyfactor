@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Keyfactor/keyfactor-go-client/v3/api"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -122,9 +123,66 @@ func TestUnitWaitUntil_TimesOut(t *testing.T) {
 	assert.False(t, errors.Is(err, errDeploymentWaitCancelled))
 	assert.True(t, isDeploymentWaitExpired(err))
 	assert.Contains(t, err.Error(), "cert not there")
-	assert.Less(t, time.Since(start), 2*time.Second)
-	// Backoff is capped at maxDelay (4ms): an uncapped doubling policy would poll only ~6 times in 60ms.
-	assert.Greater(t, polls, 8, "the backoff must stop growing at maxDelay")
+	elapsed := time.Since(start)
+	assert.GreaterOrEqual(t, elapsed, 60*time.Millisecond, "the wait lasts at least the timeout")
+	assert.Less(t, elapsed, 2*time.Second)
+	// The first poll and the final check at the deadline are always made; how many polls fall in between
+	// depends on timer resolution, so it is deliberately not asserted. The backoff cap is covered
+	// deterministically by TestUnitNextWaitDelay_DoublesAndCaps.
+	assert.GreaterOrEqual(t, polls, 2)
+}
+
+func TestUnitNextWaitDelay_DoublesAndCaps(t *testing.T) {
+	delay := 2 * time.Second
+	var got []time.Duration
+	for i := 0; i < 7; i++ {
+		got = append(got, delay)
+		delay = nextWaitDelay(delay, 30*time.Second)
+	}
+	assert.Equal(t, []time.Duration{
+		2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second,
+	}, got)
+	assert.Equal(t, 5*time.Millisecond, nextWaitDelay(3*time.Millisecond, 5*time.Millisecond), "capped")
+	assert.Equal(t, 30*time.Second, deploymentWaitPolicy().maxDelay, "MAX_WAIT_SECONDS is the cap")
+}
+
+// The deadline fires while the wait is asleep; the condition became true during that last sleep. One
+// last check at the deadline must find it. The sleep is an hour, so the only polls are the first one
+// and the final one at the deadline, whatever the timer resolution.
+func TestUnitWaitUntil_FinalCheckAtDeadlineSeesLateSuccess(t *testing.T) {
+	var polls int
+	err := waitUntil(context.Background(), 50*time.Millisecond, waitPolicy{initialDelay: time.Hour, maxDelay: time.Hour}, "x",
+		func(context.Context) (bool, error) {
+			polls++
+			return polls == 2, nil // false at the first poll, true at the final check
+		})
+	require.NoError(t, err, "a deployment that landed during the last sleep is a success, not a timeout")
+	assert.Equal(t, 2, polls)
+}
+
+func TestUnitWaitUntil_FinalCheckAtDeadlineThatIsStillFalseTimesOut(t *testing.T) {
+	var polls int
+	err := waitUntil(context.Background(), 50*time.Millisecond, waitPolicy{initialDelay: time.Hour, maxDelay: time.Hour}, "x",
+		func(context.Context) (bool, error) { polls++; return false, nil })
+	assert.True(t, errors.Is(err, errDeploymentWaitTimedOut), "got %v", err)
+	assert.Equal(t, 2, polls, "the first poll and exactly one final check")
+	assert.Contains(t, err.Error(), "after 2 polls")
+}
+
+func TestUnitWaitUntil_FinalCheckReadErrorIsAReadErrorNotATimeout(t *testing.T) {
+	boom := errors.New("inventory read failed at the deadline")
+	var polls int
+	err := waitUntil(context.Background(), 50*time.Millisecond, waitPolicy{initialDelay: time.Hour, maxDelay: time.Hour}, "x",
+		func(context.Context) (bool, error) {
+			polls++
+			if polls == 2 {
+				return false, boom
+			}
+			return false, nil
+		})
+	require.Error(t, err)
+	assert.Same(t, boom, err)
+	assert.False(t, isDeploymentWaitExpired(err))
 }
 
 func TestUnitWaitUntil_TimeoutEndsALongSleepAtOnce(t *testing.T) {
@@ -205,6 +263,18 @@ func TestUnitDeploymentRemovalNotConfirmedError_SaysToRerunDestroy(t *testing.T)
 	for _, want := range []string{"'store-1'", "(alias)", "may still complete", "kept in Terraform state", "destroy"} {
 		assert.Contains(t, detail, want)
 	}
+	// The wait on destroy uses the timeout recorded in state, so the advice must not be a bare "set a
+	// longer deployment_timeout": it has to say when a longer value can take effect.
+	assert.NotContains(t, detail, "set a longer")
+	for _, want := range []string{"Wait for the orchestrator", "recorded in state", "still in configuration", "removed resource block"} {
+		assert.Contains(t, detail, want)
+	}
+}
+
+func TestUnitWaitExpiryReason_TimeoutVersusInterrupt(t *testing.T) {
+	assert.Contains(t, waitExpiryReason(90*time.Minute, fmtWaitErr(errDeploymentWaitTimedOut)), "1h30m0s (deployment_timeout)")
+	assert.Contains(t, waitExpiryReason(time.Minute, fmtWaitErr(errDeploymentWaitCancelled)), "interrupted")
+	assert.NotContains(t, waitExpiryReason(time.Minute, fmtWaitErr(errDeploymentWaitCancelled)), "deployment_timeout")
 }
 
 func fmtWaitErr(sentinel error) error { return errors.Join(sentinel, errors.New("detail")) }
@@ -217,7 +287,10 @@ func fmtWaitErr(sentinel error) error { return errors.Join(sentinel, errors.New(
 type waitFakeCommand struct {
 	listed    atomic.Bool
 	invStatus atomic.Int32
-	log       deployRequestLog
+	// listOnPost makes the inventory list the certificate from the moment a POST (the add or remove job)
+	// has been received, so a test can have the deployment "land" deterministically after the submit.
+	listOnPost bool
+	log        deployRequestLog
 }
 
 func (f *waitFakeCommand) server(t *testing.T) *httptest.Server {
@@ -247,6 +320,9 @@ func (f *waitFakeCommand) server(t *testing.T) *httptest.Server {
 				InventorySchedule: api.InventorySchedule{Interval: &api.InventoryInterval{Minutes: 60}},
 			})
 		case r.Method == http.MethodPost:
+			if f.listOnPost {
+				f.listed.Store(true)
+			}
 			_, _ = w.Write([]byte(`["job-1"]`))
 		default:
 			_, _ = w.Write([]byte(`{}`))
@@ -276,12 +352,13 @@ func createWith(t *testing.T, ctx context.Context, srv *httptest.Server, plan Co
 	return resp
 }
 
-func updateWith(t *testing.T, ctx context.Context, srv *httptest.Server, plan CommandCertificateDeployment) *tfsdk.UpdateResourceResponse {
+// updateWith runs Update from prior state to plan.
+func updateWith(t *testing.T, ctx context.Context, srv *httptest.Server, prior, plan CommandCertificateDeployment) *tfsdk.UpdateResourceResponse {
 	t.Helper()
 	schema, d := resourceCommandCertificateDeploymentType{}.GetSchema(ctx)
 	require.False(t, d.HasError())
-	st := stateWith(t, schema, plan)
-	pl := tfsdk.Plan{Schema: schema, Raw: st.Raw}
+	st := stateWith(t, schema, prior)
+	pl := tfsdk.Plan{Schema: schema, Raw: stateWith(t, schema, plan).Raw}
 	resp := &tfsdk.UpdateResourceResponse{State: st}
 	require.NotPanics(t, func() { waitTestResource(srv).Update(ctx, tfsdk.UpdateResourceRequest{Plan: pl, State: st}, resp) })
 	return resp
@@ -335,9 +412,9 @@ func TestUnitDeploymentCreate_WaitCancelledWritesStateAndWarns(t *testing.T) {
 }
 
 func TestUnitDeploymentCreate_ConfirmedBeforeTimeoutHasNoWarning(t *testing.T) {
-	f := &waitFakeCommand{}
-	// The pre-check sees an empty inventory; the entry appears while Create waits.
-	time.AfterFunc(500*time.Millisecond, func() { f.listed.Store(true) })
+	// The pre-check sees an empty inventory; the entry appears as soon as the add job is received, so the
+	// first poll of the wait finds it. No timer is involved.
+	f := &waitFakeCommand{listOnPost: true}
 	resp := createWith(t, context.Background(), f.server(t), deploymentPlanWithTimeout("1m"))
 
 	assert.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
@@ -381,9 +458,17 @@ func TestUnitDeploymentCreate_InvalidTimeoutIsRejectedBeforeAnyJobIsSubmitted(t 
 	assert.True(t, resp.State.Raw.IsNull())
 }
 
+// withJobParameters returns d with job_parameters set to a single key, which is sent in the add job and so
+// is a change that affects the store.
+func withJobParameters(d CommandCertificateDeployment, k, v string) CommandCertificateDeployment {
+	d.JobParameters = types.Map{ElemType: types.StringType, Elems: map[string]attr.Value{k: types.String{Value: v}}}
+	return d
+}
+
 func TestUnitDeploymentUpdate_WaitTimeoutWritesStateAndWarns(t *testing.T) {
-	f := &waitFakeCommand{} // not deployed, so Update submits the job and waits
-	resp := updateWith(t, context.Background(), f.server(t), deploymentPlanWithTimeout("300ms"))
+	f := &waitFakeCommand{} // not deployed, and job_parameters changed, so Update submits the job and waits
+	prior := deploymentPlanWithTimeout("300ms")
+	resp := updateWith(t, context.Background(), f.server(t), prior, withJobParameters(prior, "k", "v"))
 
 	assert.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
 	require.Len(t, resp.Diagnostics.Warnings(), 1)
@@ -395,12 +480,60 @@ func TestUnitDeploymentUpdate_WaitTimeoutWritesStateAndWarns(t *testing.T) {
 func TestUnitDeploymentUpdate_TimeoutOnlyChangeSubmitsNoJob(t *testing.T) {
 	f := &waitFakeCommand{}
 	f.listed.Store(true) // already deployed: changing only deployment_timeout is a no-op in Command
-	resp := updateWith(t, context.Background(), f.server(t), deploymentPlanWithTimeout("2h"))
+	resp := updateWith(t, context.Background(), f.server(t), deploymentPlanWithTimeout("1h"), deploymentPlanWithTimeout("2h"))
 
 	assert.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
 	assert.Empty(t, resp.Diagnostics.Warnings())
 	assert.Zero(t, f.log.count(http.MethodPost, ""))
 	assert.Equal(t, types.String{Value: "2h"}, stateTimeout(t, resp.State))
+}
+
+// A deployment whose Create wait timed out is recorded in state but is not listed in the inventory yet.
+// Changing only deployment_timeout (for example to wait longer) must not resubmit the add job: the first
+// one may still be pending or retrying in Command.
+func TestUnitDeploymentUpdate_TimeoutOnlyChangeSubmitsNoJobWhenNotListed(t *testing.T) {
+	f := &waitFakeCommand{} // the inventory does not list the certificate
+	// Short timeouts: if the early return regressed, the wait would end quickly and the POST assertion
+	// below would fail, instead of the test hanging for the length of the timeout.
+	prior := deploymentPlanWithTimeout("100ms")
+	resp := updateWith(t, context.Background(), f.server(t), prior, deploymentPlanWithTimeout("400ms"))
+
+	assert.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+	assert.Empty(t, resp.Diagnostics.Warnings(), "nothing was waited on, so there is nothing to warn about")
+	assert.Zero(t, f.log.count(http.MethodPost, ""), "no duplicate add job")
+	assert.Zero(t, f.log.count(http.MethodGet, "/Inventory"), "no wait and no presence check either")
+	assert.Equal(t, types.String{Value: "400ms"}, stateTimeout(t, resp.State))
+}
+
+func TestUnitDeploymentUpdateAffectsStore(t *testing.T) {
+	base := deploymentPlanWithTimeout("1h")
+	mod := func(f func(*CommandCertificateDeployment)) CommandCertificateDeployment {
+		d := base
+		f(&d)
+		return d
+	}
+	for name, tc := range map[string]struct {
+		plan CommandCertificateDeployment
+		want bool
+	}{
+		"no change":                  {plan: base, want: false},
+		"deployment_timeout":         {plan: mod(func(d *CommandCertificateDeployment) { d.DeploymentTimeout = types.String{Value: "2h"} }), want: false},
+		"deployment_timeout removed": {plan: mod(func(d *CommandCertificateDeployment) { d.DeploymentTimeout = types.String{Null: true} }), want: false},
+		"skip_removal":               {plan: mod(func(d *CommandCertificateDeployment) { d.SkipRemoval = types.Bool{Value: true} }), want: false},
+		"redeploy":                   {plan: mod(func(d *CommandCertificateDeployment) { d.Redeploy = types.Bool{Value: false} }), want: false},
+		"unknown id is not a change": {plan: mod(func(d *CommandCertificateDeployment) { d.ID = types.String{Unknown: true} }), want: false},
+		"job_parameters":             {plan: withJobParameters(base, "k", "v"), want: true},
+		"overwrite":                  {plan: mod(func(d *CommandCertificateDeployment) { d.Overwrite = types.Bool{Value: true} }), want: true},
+		"include_private_key":        {plan: mod(func(d *CommandCertificateDeployment) { d.IncludePrivateKey = types.Bool{Value: false} }), want: true},
+		"key_password":               {plan: mod(func(d *CommandCertificateDeployment) { d.KeyPassword = types.String{Value: "x"} }), want: true},
+		"certificate_id":             {plan: mod(func(d *CommandCertificateDeployment) { d.CertificateId = types.Int64{Value: 8} }), want: true},
+		"certificate_store_id":       {plan: mod(func(d *CommandCertificateDeployment) { d.StoreId = types.String{Value: "store-2"} }), want: true},
+		"certificate_alias":          {plan: mod(func(d *CommandCertificateDeployment) { d.CertificateAlias = types.String{Value: "other"} }), want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, deploymentUpdateAffectsStore(tc.plan, base))
+		})
+	}
 }
 
 func TestUnitDeploymentDelete_WaitTimeoutIsAnErrorAndKeepsState(t *testing.T) {

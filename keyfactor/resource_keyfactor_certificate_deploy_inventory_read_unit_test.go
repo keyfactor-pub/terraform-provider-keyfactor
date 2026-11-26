@@ -116,8 +116,10 @@ func runDeploymentUpdate(t *testing.T, srv *httptest.Server) *tfsdk.UpdateResour
 	ctx := context.Background()
 	schema, d := resourceCommandCertificateDeploymentType{}.GetSchema(ctx)
 	require.False(t, d.HasError())
+	// The plan changes job_parameters (sent in the add job): an Update that changes only client-side
+	// settings returns before it reads or submits anything (see deploymentUpdateAffectsStore).
 	st := stateWith(t, schema, deploymentPlanFor())
-	plan := tfsdk.Plan{Schema: schema, Raw: st.Raw}
+	plan := tfsdk.Plan{Schema: schema, Raw: stateWith(t, schema, withJobParameters(deploymentPlanFor(), "k", "v")).Raw}
 	res := resourceCommandCertificateDeployment{p: provider{configured: true, client: newTemplateTestClient(srv)}}
 	resp := &tfsdk.UpdateResourceResponse{State: st}
 	require.NotPanics(t, func() { res.Update(ctx, tfsdk.UpdateResourceRequest{Plan: plan, State: st}, resp) })

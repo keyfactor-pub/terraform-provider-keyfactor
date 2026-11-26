@@ -112,7 +112,8 @@ func deploymentWaitPolicy() waitPolicy {
 //
 // Return values:
 //   - nil: check reported done.
-//   - an error wrapping errDeploymentWaitTimedOut: the timeout elapsed first.
+//   - an error wrapping errDeploymentWaitTimedOut: the timeout elapsed first and one last check, made
+//     at the deadline, still did not report done.
 //   - an error wrapping errDeploymentWaitCancelled: ctx was cancelled first.
 //   - any other error: check itself failed (a real read error); it is returned unchanged.
 //
@@ -154,14 +155,45 @@ func waitUntil(
 			return fmt.Errorf("%w: %s (after %d polls): %w", errDeploymentWaitCancelled, what, polls, ctx.Err())
 		case <-deadline.C:
 			sleep.Stop()
-			return fmt.Errorf("%w: %s (after %d polls, %s)", errDeploymentWaitTimedOut, what, polls, timeout)
+			if ctx.Err() != nil {
+				// The deadline and an interrupt raced; the interrupt is the more useful thing to report.
+				return fmt.Errorf("%w: %s (after %d polls): %w", errDeploymentWaitCancelled, what, polls, ctx.Err())
+			}
+			// The deadline fired during the sleep, so the condition was last evaluated up to a full
+			// backoff delay (up to MAX_WAIT_SECONDS) ago. Look once more before giving up, so a
+			// deployment that landed during that last sleep is not reported as unconfirmed.
+			LogFunctionCall(ctx, "waitUntil.finalCheck")
+			done, err := check(ctx)
+			LogFunctionReturned(ctx, "waitUntil.finalCheck")
+			if err != nil {
+				return err
+			}
+			if done {
+				return nil
+			}
+			return fmt.Errorf("%w: %s (after %d polls, %s)", errDeploymentWaitTimedOut, what, polls+1, timeout)
 		case <-sleep.C:
 		}
-		delay *= 2
-		if delay > policy.maxDelay {
-			delay = policy.maxDelay
-		}
+		delay = nextWaitDelay(delay, policy.maxDelay)
 	}
+}
+
+// nextWaitDelay doubles delay, capped at maxDelay.
+func nextWaitDelay(delay, maxDelay time.Duration) time.Duration {
+	delay *= 2
+	if delay > maxDelay {
+		return maxDelay
+	}
+	return delay
+}
+
+// waitExpiryReason describes, for a diagnostic, why a wait that ended without an answer ended: the
+// deployment_timeout elapsed, or Terraform was interrupted.
+func waitExpiryReason(timeout time.Duration, waitErr error) string {
+	if errors.Is(waitErr, errDeploymentWaitCancelled) {
+		return "the wait was interrupted before the inventory confirmed it"
+	}
+	return fmt.Sprintf("the wait of %s (deployment_timeout) ended before the inventory confirmed it", timeout)
 }
 
 // deploymentNotConfirmedWarning is the Create/Update WARNING for a deployment whose wait expired
@@ -173,10 +205,7 @@ func deploymentNotConfirmedWarning(
 	timeout time.Duration,
 	waitErr error,
 ) (summary, detail string) {
-	why := fmt.Sprintf("the wait of %s (deployment_timeout) ended before the inventory confirmed it", timeout)
-	if errors.Is(waitErr, errDeploymentWaitCancelled) {
-		why = "the wait was interrupted before the inventory confirmed it"
-	}
+	why := waitExpiryReason(timeout, waitErr)
 	return "Deployment not yet confirmed in store inventory.",
 		fmt.Sprintf(
 			"The deployment job for certificate '%d'%s was submitted to store '%s', but it is not yet confirmed in the store inventory: %s. "+
@@ -197,16 +226,15 @@ func deploymentRemovalNotConfirmedError(
 	timeout time.Duration,
 	waitErr error,
 ) (summary, detail string) {
-	why := fmt.Sprintf("the wait of %s (deployment_timeout) ended before the inventory confirmed it", timeout)
-	if errors.Is(waitErr, errDeploymentWaitCancelled) {
-		why = "the wait was interrupted before the inventory confirmed it"
-	}
+	why := waitExpiryReason(timeout, waitErr)
 	return "Removal not yet confirmed in store inventory.",
 		fmt.Sprintf(
 			"The removal job for certificate '%d'%s was submitted to store '%s', but the certificate is still listed in the store inventory: %s. "+
 				"The removal job may still complete. The deployment has been kept in Terraform state so the certificate is not left in the "+
-				"store untracked. Run `terraform destroy` (or apply) again later to confirm the removal; set a longer `deployment_timeout` "+
-				"if your orchestrator needs more time. Detail: %s",
+				"store untracked. Wait for the orchestrator to run the job and the store inventory, then run `terraform destroy` (or apply) "+
+				"again to confirm the removal. The wait on destroy uses the `deployment_timeout` recorded in state, so setting a longer value "+
+				"in configuration only helps if the resource is still in configuration and you apply that change first (a destroy or a "+
+				"removed resource block cannot pick up a new value). Detail: %s",
 			certificateId, aliasParenthetical(alias), storeId, why, waitErr.Error(),
 		)
 }

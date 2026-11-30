@@ -190,6 +190,9 @@ IPK_OOB_MAX_WAIT    ?= 900
 IPK_OOB_INTERVAL    ?= 20
 BASE_PROVIDER_DIR   ?=
 UPGRADE_DIR         ?= $(CURDIR)/.ipk-upgrade
+# UPGRADE_STRIP: extended regex of the deployments.tf attributes the BASELINE provider does not know; lines
+# matching it are dropped from the baseline copy of deployments.tf.
+UPGRADE_STRIP       ?= include_private_key
 KUBECONFIG_LAB      ?= $(HOME)/.kube/kfc-lab.yaml
 K8S_NAMESPACE       ?= default
 OPAQUE_SECRET_NAME  ?= tf-demo-opaque-secret
@@ -315,7 +318,7 @@ lab-ipk-upgrade-prepare:
 	mkdir -p $(UPGRADE_DIR)/orig
 	cp main.tf variables.tf stores.tf outputs.tf .terraform.lock.hcl $(UPGRADE_DIR)/
 	cp deployments.tf $(UPGRADE_DIR)/orig/deployments.tf
-	sed '/include_private_key/d' deployments.tf > $(UPGRADE_DIR)/deployments.tf
+	sed -E '/($(UPGRADE_STRIP))/d' deployments.tf > $(UPGRADE_DIR)/deployments.tf
 	printf 'provider_installation {\n  dev_overrides {\n    "keyfactor-pub/keyfactor" = "%s"\n  }\n  direct {}\n}\n' "$(abspath $(BASE_PROVIDER_DIR))" > $(UPGRADE_DIR)/.terraformrc.base
 	printf 'provider_installation {\n  dev_overrides {\n    "keyfactor-pub/keyfactor" = "%s"\n  }\n  direct {}\n}\n' "$(PROVIDER_BIN)" > $(UPGRADE_DIR)/.terraformrc.cur
 	$(LAB_ENV) $(UPG_TF_BASE) init -no-color
@@ -363,6 +366,41 @@ lab-ipk-upgrade-check:
 	$(MAKE) --no-print-directory lab-ipk-upgrade-apply 2>&1 | tee $$L/s5e-apply.log; \
 	$(MAKE) --no-print-directory lab-ipk-upgrade-plan 2>&1 | tee $$L/s5e-plan.log; \
 	echo "==> lab-ipk-upgrade-check done; run lab-ipk-upgrade-destroy to clean up (logs in $$L)"
+
+## lab-legacy-upgrade-check: a deployment created BEFORE job tracking (BASE_PROVIDER_DIR = the previous release's build)
+## must upgrade with no plan diff, and the first refresh by the current provider must record the legacy baseline
+## (last_job_history_id) and deployment_status WITHOUT removing the deployment. Uses its own state in UPGRADE_DIR and
+## destroys it at the end. Usage: make lab-legacy-upgrade-check BASE_PROVIDER_DIR=<dir with the old provider binary>
+lab-legacy-upgrade-check:
+	@mkdir -p $(IPK_LOG_DIR)
+	@set -o pipefail; L=$(IPK_LOG_DIR); \
+	DEPJQ='[.values.root_module.resources[]|select(.address=="keyfactor_certificate_deployment.opaque_secret")|.values]|first'; \
+	trap 'rc=$$?; if [ $$rc -ne 0 ]; then echo "==> failed (rc=$$rc); state is left in $(UPGRADE_DIR): run lab-ipk-upgrade-destroy to clean up"; fi' EXIT; \
+	echo "==> [l1] prepare + create the deployment with the BASELINE provider (no job tracking)"; \
+	$(MAKE) --no-print-directory lab-ipk-upgrade-prepare UPGRADE_STRIP='include_private_key|fail_on_job_failure' 2>&1 | tee $$L/l1-prepare.log; \
+	$(MAKE) --no-print-directory lab-ipk-upgrade-baseline-apply 2>&1 | tee $$L/l1-baseline-apply.log; \
+	grep -q 'Apply complete' $$L/l1-baseline-apply.log || { echo "ASSERT FAILED: baseline apply did not complete"; exit 1; }; \
+	$(MAKE) --no-print-directory lab-ipk-upgrade-use-current; \
+	echo "==> [l2] the baseline state records no job tracking"; \
+	$(LAB_ENV) $(UPG_TF_BASE) show -json > $$L/l2-state.json; \
+	jq -e "$$DEPJQ"' | (. != null and (has("last_job_id")|not))' $$L/l2-state.json >/dev/null || { echo "ASSERT FAILED: baseline state is missing the deployment or already has last_job_id"; exit 1; }; \
+	echo "==> [l3] CURRENT provider plan on the legacy state: expect No changes and no removal"; \
+	$(MAKE) --no-print-directory lab-ipk-upgrade-plan 2>&1 | tee $$L/l3-plan.log; \
+	grep -q 'No changes' $$L/l3-plan.log || { echo "ASSERT FAILED: legacy state does not plan as No changes"; exit 1; }; \
+	! $(IPK_FLAT) < $$L/l3-plan.log | grep -q 'no longer in store' || { echo "ASSERT FAILED: the legacy deployment was reported removed"; exit 1; }; \
+	echo "==> [l4] CURRENT provider refresh: records the legacy baseline, keeps the deployment"; \
+	$(LAB_ENV) $(IPK_TFVARS) $(UPG_TF_CUR) apply -refresh-only -auto-approve -no-color $(IPK_TARGET) 2>&1 | tee $$L/l4-refresh.log; \
+	! $(IPK_FLAT) < $$L/l4-refresh.log | grep -q 'no longer in store' || { echo "ASSERT FAILED: the legacy deployment was reported removed"; exit 1; }; \
+	$(LAB_ENV) $(UPG_TF_CUR) show -json > $$L/l4-state.json; \
+	echo "    $$(jq -c "$$DEPJQ"' | {deployment_status,last_job_id,last_job_history_id}' $$L/l4-state.json)"; \
+	jq -e "$$DEPJQ"' | (. != null and .deployment_status=="confirmed" and ((.last_job_history_id // 0) > 0))' $$L/l4-state.json >/dev/null || { echo "ASSERT FAILED: deployment missing, not confirmed, or no baseline (last_job_history_id) recorded"; exit 1; }; \
+	echo "==> [l5] plan after the baseline is recorded: expect No changes"; \
+	$(MAKE) --no-print-directory lab-ipk-upgrade-plan 2>&1 | tee $$L/l5-plan.log; \
+	grep -q 'No changes' $$L/l5-plan.log || { echo "ASSERT FAILED: plan after the baseline is not No changes"; exit 1; }; \
+	echo "==> [l6] destroy the legacy deployment with the CURRENT provider"; \
+	$(MAKE) --no-print-directory lab-ipk-upgrade-destroy 2>&1 | tee $$L/l6-destroy.log; \
+	grep -q 'Destroy complete' $$L/l6-destroy.log || { echo "ASSERT FAILED: destroy did not complete"; exit 1; }; \
+	echo "==> lab-legacy-upgrade-check PASSED (logs in $$L)"
 
 # ---------------------------------------------------------------------------
 # deployment_timeout check (OPT-IN)
@@ -533,4 +571,4 @@ lifecycle: lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab
         lab-ipk-plan lab-ipk-apply lab-ipk-secret-keys lab-ipk-check lab-ipk-oob-remove lab-ipk-oob-wait lab-ipk-oob-check \
         lab-ipk-upgrade-prepare lab-ipk-upgrade-baseline-apply lab-ipk-upgrade-use-current lab-ipk-upgrade-plan \
         lab-ipk-upgrade-apply lab-ipk-upgrade-destroy lab-ipk-upgrade-check lab-timeout-check lab-timeout-destroy \
-        lab-failjob-cleanup lab-failjob-check
+        lab-failjob-cleanup lab-failjob-check lab-legacy-upgrade-check

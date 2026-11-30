@@ -156,8 +156,13 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Type:      types.StringType,
 				Optional:  true,
 				Sensitive: true,
-				Description: "Application key provisioned by Keyfactor Command instance." +
-					"This can also be set via the `KEYFACTOR_APPKEY` environment variable.",
+				Description: "Deprecated: this attribute has no effect and is not used for authentication. " +
+					"The provider has never implemented API key authentication, and Keyfactor Command does not " +
+					"provide it. The `KEYFACTOR_APPKEY` environment variable is not read either. " +
+					"Authenticate with `username` and `password`, OAuth credentials or Kerberos instead.",
+				DeprecationMessage: "`appkey` has no effect and will be removed in a future major version: the provider does not " +
+					"implement API key authentication and Keyfactor Command does not provide it. Remove it from the provider " +
+					"configuration and authenticate with `username` and `password`, OAuth credentials or Kerberos.",
 			},
 			"domain": {
 				Type:     types.StringType,

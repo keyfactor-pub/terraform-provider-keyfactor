@@ -2926,7 +2926,8 @@ func checkCertDiags(
 					"Certificate '%s' is revoked. Please renew the certificate.", cert.Thumbprint,
 				),
 			)
-			return revoked, expiring, expired, diags
+			// Revocation and expiry are independent, so a revoked certificate still gets its validity period
+			// checked below (it used to return here, which made every revoked certificate report expired = false).
 		}
 	}
 
@@ -2943,14 +2944,19 @@ func checkCertDiags(
 
 	var expDate *string
 	expired, expDate = isExpired(ctx, leaf)
+	// A revoked certificate already carries the "Certificate Revoked" warning, which tells the same thing (renew
+	// it), so the expiry warnings below are only added for a certificate that is not revoked. The values are
+	// returned either way.
 	if expired {
 		tflog.Warn(ctx, "Certificate is expired")
-		diags.AddWarning(
-			"Certificate Expired",
-			fmt.Sprintf(
-				"Certificate '%s' is expired as of %s. Please renew the certificate.", certLabel, *expDate,
-			),
-		)
+		if !revoked {
+			diags.AddWarning(
+				"Certificate Expired",
+				fmt.Sprintf(
+					"Certificate '%s' is expired as of %s. Please renew the certificate.", certLabel, *expDate,
+				),
+			)
+		}
 		return revoked, expiring, expired, diags
 	}
 
@@ -2959,15 +2965,17 @@ func checkCertDiags(
 	if expiring {
 		ctx = tflog.SetField(ctx, "expiring_date", *expDate)
 		tflog.Warn(ctx, fmt.Sprintf("Certificate is expiring in %d days", *remDays))
-		diags.AddWarning(
-			"Certificate Expiring Soon",
-			fmt.Sprintf(
-				"Certificate '%s' is expiring soon on `%s` in `%d` days. Please renew the certificate.",
-				certLabel,
-				*expDate,
-				*remDays,
-			),
-		)
+		if !revoked {
+			diags.AddWarning(
+				"Certificate Expiring Soon",
+				fmt.Sprintf(
+					"Certificate '%s' is expiring soon on `%s` in `%d` days. Please renew the certificate.",
+					certLabel,
+					*expDate,
+					*remDays,
+				),
+			)
+		}
 	}
 
 	return revoked, expiring, expired, diags

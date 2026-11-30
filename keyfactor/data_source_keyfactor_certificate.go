@@ -27,7 +27,7 @@ type dataSourceCertificateType struct{}
 // available for use within the data source, their types, and metadata.
 //
 // Attributes:
-//   - csr: Base-64 encoded certificate signing request (CSR).
+//   - csr: deprecated and always null; Command does not return a certificate's CSR when it is looked up.
 //   - key_password: Password used to recover a private key from Keyfactor Command. If no value
 //     is provided, a random password will be generated for key recovery.
 //   - common_name: Subject common name (CN) of the certificate.
@@ -51,7 +51,10 @@ func (r dataSourceCertificateType) GetSchema(_ context.Context) (tfsdk.Schema, d
 				Type:          types.StringType,
 				Computed:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
-				Description:   "Base-64 encoded certificate signing request (CSR)",
+				Description: "Deprecated: this attribute is always null. Keyfactor Command does not return the certificate " +
+					"signing request (CSR) when a certificate is looked up, so the provider has nothing to populate it with.",
+				DeprecationMessage: "`csr` is always null and will be removed in a future major version: Keyfactor Command does not " +
+					"return a certificate's signing request when it is looked up.",
 			},
 			"key_password": {
 				Type:     types.StringType,
@@ -163,8 +166,8 @@ func (r dataSourceCertificateType) GetSchema(_ context.Context) (tfsdk.Schema, d
 				Type:     types.StringType,
 				Optional: true,
 				Description: "Optional: The format of the returned certificate and keystore attributes. " +
-					"Valid options are: `PEM`, `PFX`, `JKS` and `ZIP` (upper case; the value is case-sensitive). " +
-					"`STORE` is also accepted but is an internal value that should not be set: it returns none of the certificate, chain, private key or keystore attributes. " +
+					"Valid options are: `PEM`, `PFX`, `JKS` and `ZIP` (the value is not case-sensitive). " +
+					"`STORE` is also accepted but is an internal value that should not be set: it behaves the same as `PEM`. " +
 					"Defaults to `PEM`.",
 				//Validators: []tfsdk.AttributeValidator{},
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
@@ -359,6 +362,26 @@ func (r dataSourceCertificateType) NewDataSource(ctx context.Context, p tfsdk.Pr
 	}, nil
 }
 
+// resolveDataSourceCertificateFormat resolves the data source's certificate_format. The value is
+// case-insensitive, like the resource's. It returns the format to request from Command and the
+// format that decides which attributes are populated, and false when the value is not valid.
+//
+//   - unset: recover as PFX (which yields the private key) and populate the PEM attributes;
+//   - STORE: an internal value that behaves as PEM everywhere else (see effectiveCertificateFormat),
+//     so it requests and populates PEM;
+//   - PEM, PFX, JKS, ZIP: requested and populated as given.
+func resolveDataSourceCertificateFormat(configured string) (request, output string, ok bool) {
+	format := strings.ToUpper(strings.TrimSpace(configured))
+	if format == "" {
+		return DEFAULT_CERTIFICATE_RECOVER_FORMAT, "PEM", true
+	}
+	if !stringContains(VALID_CERTIFICATE_FORMATS, format) {
+		return "", "", false
+	}
+	effective := effectiveCertificateFormat(format)
+	return effective, effective, true
+}
+
 // dataSourceCertificate represents a data source for retrieving certificate-related information from the provider.
 type dataSourceCertificate struct {
 	p provider
@@ -411,20 +434,20 @@ func (r dataSourceCertificate) Read(
 		certificateID = certGetResp.Id
 	}
 
-	// Attempt to recover or download certificate from Command
-	certificateFormat := state.CertificateFormat.Value
-
-	if certificateFormat == "" {
-		certificateFormat = DEFAULT_CERTIFICATE_RECOVER_FORMAT
-	} else if !stringContains(VALID_CERTIFICATE_FORMATS, certificateFormat) {
+	// Attempt to recover or download certificate from Command. certificateFormat is what is requested
+	// from Command; outputFormat decides which attributes are populated (certificate_format as written
+	// in the configuration is still what is stored back in the state).
+	certificateFormat, outputFormat, formatOK := resolveDataSourceCertificateFormat(state.CertificateFormat.Value)
+	if !formatOK {
 		response.Diagnostics.AddError(
 			ERR_SUMMARY_CERTIFICATE_RESOURCE_READ,
 			fmt.Sprintf(
 				"Certificate format '%s' is not valid. Valid formats are: %s.",
-				certificateFormat,
+				state.CertificateFormat.Value,
 				strings.Join(VALID_CERTIFICATE_FORMATS, ", "),
 			),
 		)
+		return
 	}
 
 	keyPassword := state.KeyPassword.Value
@@ -445,11 +468,15 @@ func (r dataSourceCertificate) Read(
 		keyPassword = generated
 	}
 
+	// The same password must protect the recovered keystore and be reported as enrollment_password:
+	// when key_password is not set, keyPassword is the generated one. (Passing state.KeyPassword.Value
+	// here made the recovery generate a second, unrelated password, so a recovered PFX/JKS/ZIP could
+	// not be opened with the reported enrollment_password.)
 	leafPEM, chainPEM, pKeyPEM, rawData, rDiags := recoverOrDownloadCertificate(
 		ctx,
 		certificateID,
 		collectionIdInt,
-		state.KeyPassword.Value,
+		keyPassword,
 		r.p.client,
 		certificateFormat,
 	)
@@ -554,8 +581,9 @@ func (r dataSourceCertificate) Read(
 	notBeforeStr := leaf.NotBefore.UTC().Format(time.RFC3339)
 	notAfterStr := leaf.NotAfter.UTC().Format(time.RFC3339)
 	result := DataCommandCertificate{
-		ID:           state.ID,
-		CSR:          state.CSR,
+		ID: state.ID,
+		// Command does not return a certificate's CSR when it is looked up, so this is always null.
+		CSR:          types.String{Null: true},
 		CommonName:   types.String{Value: leaf.Subject.CommonName, Null: false},
 		Locality:     types.String{Value: strings.Join(leaf.Subject.Locality, ","), Null: false},
 		State:        types.String{Value: strings.Join(leaf.Subject.Province, ","), Null: false},
@@ -635,23 +663,23 @@ func (r dataSourceCertificate) Read(
 		}
 	}
 
-	switch state.CertificateFormat.Value {
-	case "PEM", "":
+	switch outputFormat {
+	case "PEM":
 		result.PEM = types.String{Value: leafPEM, Null: isNullString(leafPEM)}
 		result.PEMCACert = types.String{Value: chainPEM, Null: isNullString(chainPEM)}
 		result.PEMChain = types.String{Value: fullChain, Null: isNullString(fullChain)}
 		result.PrivateKey = types.String{Value: pKeyPEM, Null: isNullString(pKeyPEM)}
-	case "PFX", "Pfx", "pfx":
+	case "PFX":
 		if rawData != nil {
 			result.PFX = types.String{Value: *rawData, Null: isNullString(*rawData)}
 			result.EnrollmentPassword = types.String{Value: keyPassword, Null: isNullString(keyPassword)}
 		}
-	case "JKS", "jks":
+	case "JKS":
 		if rawData != nil {
 			result.JKS = types.String{Value: *rawData, Null: isNullString(*rawData)}
 			result.EnrollmentPassword = types.String{Value: keyPassword, Null: isNullString(keyPassword)}
 		}
-	case "ZIP", "Zip", "zip":
+	case "ZIP":
 		if rawData != nil {
 			result.Zip = types.String{Value: *rawData, Null: isNullString(*rawData)}
 			result.EnrollmentPassword = types.String{Value: keyPassword, Null: isNullString(keyPassword)}

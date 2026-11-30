@@ -67,6 +67,10 @@ type fakeCertLookupCommand struct {
 	cert *x509.Certificate
 	key  *ecdsa.PrivateKey
 
+	// adjustGet, when set, edits the GET /Certificates/{id} response the fake serves (its template name,
+	// request ID, ...), on top of the defaults.
+	adjustGet func(*api.GetCertificateResponse)
+
 	mu          sync.Mutex
 	recoveries  int
 	password    string
@@ -75,13 +79,19 @@ type fakeCertLookupCommand struct {
 
 func newFakeCertLookupCommand(t *testing.T) *fakeCertLookupCommand {
 	t.Helper()
+	return newFakeCertLookupCommandValidity(t, time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour))
+}
+
+// newFakeCertLookupCommandValidity is newFakeCertLookupCommand with a certificate valid between notBefore and notAfter.
+func newFakeCertLookupCommandValidity(t *testing.T, notBefore, notAfter time.Time) *fakeCertLookupCommand {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(42),
 		Subject:      pkix.Name{CommonName: "lookup.example.com"},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(24 * time.Hour),
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
 		DNSNames:     []string{"lookup.example.com"},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
@@ -111,12 +121,16 @@ func (f *fakeCertLookupCommand) server(t *testing.T) *httptest.Server {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]string{"PFX": base64.StdEncoding.EncodeToString(pfx), "FileName": "cert"})
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/Certificates/"):
-			_ = json.NewEncoder(w).Encode(api.GetCertificateResponse{
+			resp := api.GetCertificateResponse{
 				Id:           7,
 				Thumbprint:   "AABBCC",
 				SerialNumber: "42",
 				ContentBytes: base64.StdEncoding.EncodeToString(f.cert.Raw),
-			})
+			}
+			if f.adjustGet != nil {
+				f.adjustGet(&resp)
+			}
+			_ = json.NewEncoder(w).Encode(resp)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"Message":"not found"}`))

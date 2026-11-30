@@ -613,9 +613,11 @@ func (r dataSourceCertificate) Read(
 			Value: caName,
 			Null:  isNullString(caName),
 		},
+		// The template Command records for the certificate. An enrollment pattern does not hide it: the pattern
+		// is reported separately in certificate_enrollment_pattern.
 		CertificateTemplate: types.String{
 			Value: templateName,
-			Null:  isNullString(templateName) || enrollmentPattern != "",
+			Null:  isNullString(templateName),
 		},
 		Metadata:            metadata,
 		CertificateId:       types.Int64{Value: int64(certificateID), Null: isNullId(certificateID)},

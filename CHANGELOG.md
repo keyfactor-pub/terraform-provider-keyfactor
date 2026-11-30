@@ -51,6 +51,7 @@
 - fix: an Ed25519 `private_key` is now a valid PKCS#8 `PRIVATE KEY` block (see Upgrade notes), and an Ed448 key recovered in PEM format no longer fails with "Unsupported private key type"
 - fix: the `keyfactor_certificate` data source now accepts `certificate_format` in any case, as the resource does, and stops with an error on an invalid value instead of continuing to read; `STORE` is treated as `PEM`, as in the resource, instead of leaving every certificate, chain, private key and keystore attribute empty
 - fix: the `keyfactor_certificate` data source now reports the password the keystore was actually recovered with as `enrollment_password` when `key_password` is not set; before, it reported an unrelated generated password and a recovered PFX, JKS or ZIP could not be opened with it
+- fix: the `keyfactor_certificate` data source now populates `certificate_template` whenever Command returns the certificate's template name; before, it was always null, because the attribute was also cleared whenever an enrollment pattern value was present and that value is always set (`0` when the certificate has no pattern)
 - chore: the `keyfactor_certificate` data source's `csr` attribute is deprecated. It was never populated, and Command does not return a certificate's CSR when it is looked up; it is always null
 
 ## Certificate Deployments

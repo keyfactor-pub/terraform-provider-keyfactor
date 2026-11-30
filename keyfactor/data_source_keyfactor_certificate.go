@@ -678,17 +678,17 @@ func (r dataSourceCertificate) Read(
 		result.PEMChain = types.String{Value: fullChain, Null: isNullString(fullChain)}
 		result.PrivateKey = types.String{Value: pKeyPEM, Null: isNullString(pKeyPEM)}
 	case "PFX":
-		if rawData != nil {
+		if rawData != nil && *rawData != "" {
 			result.PFX = types.String{Value: *rawData, Null: isNullString(*rawData)}
 			result.EnrollmentPassword = types.String{Value: keyPassword, Null: isNullString(keyPassword)}
 		}
 	case "JKS":
-		if rawData != nil {
+		if rawData != nil && *rawData != "" {
 			result.JKS = types.String{Value: *rawData, Null: isNullString(*rawData)}
 			result.EnrollmentPassword = types.String{Value: keyPassword, Null: isNullString(keyPassword)}
 		}
 	case "ZIP":
-		if rawData != nil {
+		if rawData != nil && *rawData != "" {
 			result.Zip = types.String{Value: *rawData, Null: isNullString(*rawData)}
 			result.EnrollmentPassword = types.String{Value: keyPassword, Null: isNullString(keyPassword)}
 		}

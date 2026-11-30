@@ -2418,6 +2418,24 @@ func k8sStoreCredentials() string {
 	return os.Getenv("KEYFACTOR_K8S_SERVER_PASSWORD")
 }
 
+// k8sInClusterAuth reports whether the lab's K8S orchestrators authenticate with in-cluster pod identity
+// (KEYFACTOR_K8S_IN_CLUSTER_AUTH=1), as kfclab's do: the store has server_username = "kubeconfig" and no
+// server_password at all. Recording a cassette on such a lab needs no kubeconfig, so none can end up in it.
+func k8sInClusterAuth() bool { return os.Getenv("KEYFACTOR_K8S_IN_CLUSTER_AUTH") == "1" }
+
+// k8sCredentialsAvailable reports whether a K8S store test can run: a kubeconfig was supplied, or the lab
+// uses in-cluster pod identity (see k8sInClusterAuth).
+func k8sCredentialsAvailable() bool { return k8sStoreCredentials() != "" || k8sInClusterAuth() }
+
+// k8sServerPasswordAttr renders the server_password attribute of a K8S store config: the kubeconfig as a
+// heredoc, or nothing when there is no kubeconfig and the lab uses in-cluster pod identity.
+func k8sServerPasswordAttr(creds string) string {
+	if creds == "" && k8sInClusterAuth() {
+		return ""
+	}
+	return "  server_password  = <<EOT\n" + creds + "\nEOT\n"
+}
+
 // testAccCertStoreConfig generates HCL for a certificate store resource test.
 // Includes required credentials and properties for K8S store types.
 func testAccCertStoreConfig(storeType, clientMachine, agentID, storePath string) string {
@@ -2451,15 +2469,12 @@ resource "keyfactor_certificate_store" "test" {
   agent_identifier = "%s"
   store_type       = "%s"
   server_username  = "kubeconfig"
-  server_password  = <<EOT
-%s
-EOT
-  server_use_ssl   = true
+%s  server_use_ssl   = true
 %s  properties = {
     KubeSecretType = "%s"
 %s  }
 }
-`, clientMachine, storePath, agentID, storeType, creds, storePasswordLine, kubeSecretType, certDataFieldLine)
+`, clientMachine, storePath, agentID, storeType, k8sServerPasswordAttr(creds), storePasswordLine, kubeSecretType, certDataFieldLine)
 	}
 
 	return fmt.Sprintf(`

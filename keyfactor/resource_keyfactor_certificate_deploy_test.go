@@ -27,8 +27,8 @@ func TestUnitKeyfactorCertificateDeployResource(t *testing.T) {
 
 		var storePath string
 		if strings.HasPrefix(strings.ToLower(storeType), "k8s") {
-			if k8sStoreCredentials() == "" {
-				t.Skip("Skipping K8S deploy test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD")
+			if !k8sCredentialsAvailable() {
+				t.Skip("Skipping K8S deploy test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD, or KEYFACTOR_K8S_IN_CLUSTER_AUTH=1 for a lab with in-cluster pod identity")
 			}
 			storePath = fmt.Sprintf("default/tf-unit-deploy-%d", time.Now().UnixNano())
 		} else {
@@ -66,7 +66,9 @@ func TestUnitKeyfactorCertificateDeployResource(t *testing.T) {
 
 	var certConfig string
 	if params.EnrollmentPattern != "" {
-		certConfig = testAccCertPFXConfigEnrollmentPattern(params.EnrollmentPattern, params.CAName, params.CN)
+		// NoCA: Command v25.5+ takes the CA from the pattern, and use_cn_as_friendly_name is off because the
+		// AnyCA gateways of kfclab reject a custom friendly name on enrollment.
+		certConfig = testAccCertPFXConfigEnrollmentPatternNoCA(params.EnrollmentPattern, params.CN)
 	} else {
 		certConfig = testAccCertPFXConfig(params.TemplateName, params.CAName, params.CN)
 	}
@@ -84,6 +86,10 @@ func TestUnitKeyfactorCertificateDeployResource(t *testing.T) {
 					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "id"),
 					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "certificate_id"),
 					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "certificate_store_id"),
+					// Job tracking: the deployment followed the Command job and confirmed the certificate in the store.
+					resource.TestCheckResourceAttr("keyfactor_certificate_deployment.test", "deployment_status", "confirmed"),
+					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "last_job_id"),
+					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "last_job_history_id"),
 				),
 			},
 		},

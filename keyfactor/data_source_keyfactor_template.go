@@ -126,9 +126,9 @@ func (d dataSourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.S
 			},
 
 			"template_policy": {
-				Description: "Enrollment policy settings for the template.",
+				Description: "Enrollment policy settings of the template, as reported by Command. Output only: this attribute is computed and cannot be set in configuration.",
 				Computed:    true,
-				Attributes:  tfsdk.SingleNestedAttributes(templatePolicySchema()),
+				Attributes:  tfsdk.SingleNestedAttributes(computedOnlyAttributes(templatePolicySchema())),
 			},
 
 			"template_regexes": {
@@ -198,6 +198,41 @@ func (d dataSourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.S
 			"delete_with_archived_key":    {Type: types.BoolType, Computed: true, Description: "Whether to delete certificates with archived keys during cleanup (Command v25+)."},
 		},
 	}, nil
+}
+
+// computedOnlyAttributes returns a deep copy of attrs in which every attribute,
+// at every nesting level, is Computed only: Required and Optional are cleared
+// and plan modifiers and validators are dropped, since neither applies to a
+// data source output. The template data source reuses the certificate template
+// resource's nested schema (templatePolicySchema) so the two stay in sync, but
+// that schema marks its leaves Optional+Computed because the resource accepts
+// configuration for them. Without this conversion the generated data source
+// docs list those leaves under "Optional:" even though the parent attribute is
+// read-only and Terraform rejects any configuration for it.
+func computedOnlyAttributes(attrs map[string]tfsdk.Attribute) map[string]tfsdk.Attribute {
+	out := make(map[string]tfsdk.Attribute, len(attrs))
+	for name, a := range attrs { // a is a copy, so the input map is not mutated
+		a.Required = false
+		a.Optional = false
+		a.Computed = true
+		a.PlanModifiers = nil
+		a.Validators = nil
+		if a.Attributes != nil {
+			inner := computedOnlyAttributes(a.Attributes.GetAttributes())
+			switch a.Attributes.GetNestingMode() {
+			case tfsdk.NestingModeSingle:
+				a.Attributes = tfsdk.SingleNestedAttributes(inner)
+			case tfsdk.NestingModeList:
+				a.Attributes = tfsdk.ListNestedAttributes(inner)
+			case tfsdk.NestingModeSet:
+				a.Attributes = tfsdk.SetNestedAttributes(inner)
+			case tfsdk.NestingModeMap:
+				a.Attributes = tfsdk.MapNestedAttributes(inner)
+			}
+		}
+		out[name] = a
+	}
+	return out
 }
 
 func (d dataSourceCertificateTemplateType) NewDataSource(_ context.Context, p tfsdk.Provider) (tfsdk.DataSource, diag.Diagnostics) {

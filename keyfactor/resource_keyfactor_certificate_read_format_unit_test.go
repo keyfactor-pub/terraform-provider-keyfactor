@@ -2,11 +2,13 @@ package keyfactor
 
 import (
 	"context"
+	"encoding/base64"
 	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	pkcs12 "github.com/spbsoluble/go-pkcs12"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -136,4 +138,122 @@ func TestUnitCertificateResourceRead_FormatIsCaseInsensitive(t *testing.T) {
 			}
 		})
 	}
+}
+
+// updateResource runs the certificate resource's Update against the fake Command, moving from the prior
+// state to plan, and returns the response and the resulting state.
+func (f *fakeCertLookupCommand) updateResource(t *testing.T, prior, plan CommandCertificate) (*tfsdk.UpdateResourceResponse, CommandCertificate) {
+	t.Helper()
+	useDefaultPFXPasswordPolicy(t)
+
+	ctx := context.Background()
+	schema, d := resourceCommandCertificateType{}.GetSchema(ctx)
+	require.False(t, d.HasError(), "%v", d)
+
+	req := tfsdk.UpdateResourceRequest{Plan: tfsdk.Plan{Schema: schema, Raw: stateWith(t, schema, plan).Raw}, State: stateWith(t, schema, prior)}
+	resp := &tfsdk.UpdateResourceResponse{State: stateWith(t, schema, prior)}
+	res := resourceCommandCertificate{p: provider{configured: true, client: newTemplateTestClient(f.server(t))}}
+	require.NotPanics(t, func() { res.Update(ctx, req, resp) })
+
+	var out CommandCertificate
+	if !resp.Diagnostics.HasError() {
+		require.False(t, resp.State.Get(ctx, &out).HasError())
+	}
+	return resp, out
+}
+
+// opensWith reports whether the base64 PKCS#12 keystore opens with password.
+func opensWith(t *testing.T, keystore types.String, password string) bool {
+	t.Helper()
+	require.True(t, isSet(keystore), "the keystore must be populated")
+	der, err := base64.StdEncoding.DecodeString(keystore.Value)
+	require.NoError(t, err)
+	_, cert, err := pkcs12.Decode(der, password)
+	return err == nil && cert != nil
+}
+
+// A refresh recovers the stored keystore, and the password it protects it with has to be the one reported as
+// enrollment_password. When key_password is not set the recovery used to generate a fresh random password
+// while enrollment_password kept the one from enrollment, so the refreshed pfx no longer opened with it.
+func TestUnitCertificateResourceRead_KeystoreOpensWithEnrollmentPassword(t *testing.T) {
+	const enrollmentPassword = "Prior-Enroll-Passw0rd!"
+
+	t.Run("key_password unset uses the stored enrollment_password", func(t *testing.T) {
+		f := newFakeCertLookupCommand(t)
+		resp, out := f.readResource(t, certResourceState("PFX", "", enrollmentPassword))
+
+		require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+		assert.Equal(t, enrollmentPassword, f.password, "the keystore is recovered with the stored enrollment_password")
+		assert.Equal(t, enrollmentPassword, out.EnrollmentPassword.Value, "enrollment_password is unchanged")
+		assert.True(t, opensWith(t, out.PFX, out.EnrollmentPassword.Value), "the refreshed pfx opens with the reported enrollment_password")
+	})
+
+	t.Run("key_password set is used", func(t *testing.T) {
+		f := newFakeCertLookupCommand(t)
+		resp, out := f.readResource(t, certResourceState("PFX", "My-Own-Passw0rd!", "My-Own-Passw0rd!"))
+
+		require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+		assert.Equal(t, "My-Own-Passw0rd!", f.password)
+		assert.True(t, opensWith(t, out.PFX, out.EnrollmentPassword.Value))
+	})
+
+	// No password is stored (for example after an import that could not recover the key): the recovery
+	// generates one, and it is reported as enrollment_password, since otherwise nothing could open the
+	// keystore that was just stored.
+	t.Run("no stored password: the generated one is reported", func(t *testing.T) {
+		f := newFakeCertLookupCommand(t)
+		resp, out := f.readResource(t, certResourceState("PFX", "", ""))
+
+		require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+		require.NotEmpty(t, f.password)
+		assert.Equal(t, f.password, out.EnrollmentPassword.Value, "enrollment_password is the password the keystore was recovered with")
+		assert.True(t, opensWith(t, out.PFX, out.EnrollmentPassword.Value))
+	})
+
+	// For PEM nothing is protected by the recovery password, so no enrollment_password is invented.
+	t.Run("no stored password with PEM leaves enrollment_password null", func(t *testing.T) {
+		f := newFakeCertLookupCommand(t)
+		resp, out := f.readResource(t, certResourceState("PEM", "", ""))
+
+		require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+		assert.True(t, out.EnrollmentPassword.Null, "enrollment_password stays null")
+		assert.True(t, isSet(out.PEM))
+	})
+}
+
+// Update re-downloads the certificate when certificate_format changes. It has to recover the new keystore with
+// the stored enrollment_password when key_password is not set, for the same reason as Read: Update leaves
+// enrollment_password as it is.
+func TestUnitCertificateResourceUpdate_FormatChangeKeystoreOpensWithEnrollmentPassword(t *testing.T) {
+	const enrollmentPassword = "Prior-Enroll-Passw0rd!"
+
+	for _, newFormat := range []string{"PFX", "pfx"} {
+		t.Run(newFormat, func(t *testing.T) {
+			f := newFakeCertLookupCommand(t)
+			prior := certResourceState("PEM", "", enrollmentPassword)
+			plan := certResourceState(newFormat, "", enrollmentPassword)
+
+			resp, out := f.updateResource(t, prior, plan)
+
+			require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+			assert.Equal(t, enrollmentPassword, f.password, "the keystore is recovered with the stored enrollment_password")
+			assert.Equal(t, "PFX", f.formatAsked)
+			assert.Equal(t, enrollmentPassword, out.EnrollmentPassword.Value, "enrollment_password is unchanged")
+			assert.True(t, opensWith(t, out.PFX, out.EnrollmentPassword.Value), "the new pfx opens with enrollment_password")
+			assert.Equal(t, newFormat, out.CertificateFormat.Value, "certificate_format is stored as written")
+		})
+	}
+
+	// A format that only differs in case is not a change: nothing is recovered.
+	t.Run("case-only change does not recover", func(t *testing.T) {
+		f := newFakeCertLookupCommand(t)
+		prior := certResourceState("PFX", "", enrollmentPassword)
+		plan := certResourceState("pfx", "", enrollmentPassword)
+
+		resp, out := f.updateResource(t, prior, plan)
+
+		require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+		assert.Zero(t, f.recoveries, "no recovery for a case-only change")
+		assert.Equal(t, "pfx", out.CertificateFormat.Value)
+	})
 }

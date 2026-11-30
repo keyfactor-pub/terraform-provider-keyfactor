@@ -71,6 +71,9 @@ type fakeCertLookupCommand struct {
 	// request ID, ...), on top of the defaults.
 	adjustGet func(*api.GetCertificateResponse)
 
+	// emptyKeystore makes a recovery answer with no keystore data (nothing for Command to recover).
+	emptyKeystore bool
+
 	mu          sync.Mutex
 	recoveries  int
 	password    string
@@ -114,6 +117,10 @@ func (f *fakeCertLookupCommand) server(t *testing.T) *httptest.Server {
 			f.password = body.Password
 			f.formatAsked = r.Header.Get("x-certificateformat")
 			f.mu.Unlock()
+			if f.emptyKeystore {
+				_ = json.NewEncoder(w).Encode(map[string]string{"PFX": "", "FileName": "cert"})
+				return
+			}
 			pfx, err := pkcs12.Encode(rand.Reader, f.key, f.cert, nil, body.Password)
 			if err != nil {
 				w.WriteHeader(http.StatusInternalServerError)
@@ -354,4 +361,29 @@ func TestUnitDataSourceCertificate_PEMMatchesTheCertificate(t *testing.T) {
 	block, _ := pem.Decode([]byte(out.PEM.Value))
 	require.NotNil(t, block)
 	assert.Equal(t, f.cert.Raw, block.Bytes)
+}
+
+// When Command returns no keystore data the pfx, jks or zip attribute is null, and enrollment_password must
+// not report the password that was generated for the recovery: it protects nothing that is returned. The
+// keystore branches only checked that the recovered data was not nil, so an empty keystore was reported
+// as null alongside a generated password, as the resource's `*rawData != ""` guard already prevents.
+//
+// Only ZIP can be exercised: keyfactor-go-client's RecoverCertificate dereferences a nil error (and panics)
+// when the PFX field of the response is empty for the PFX and JKS formats, before it returns the empty data,
+// so those two guards cannot be reached through the client.
+func TestUnitDataSourceCertificate_EmptyKeystoreReportsNoPassword(t *testing.T) {
+	for _, format := range []string{"ZIP"} {
+		t.Run(format, func(t *testing.T) {
+			f := newFakeCertLookupCommand(t)
+			f.emptyKeystore = true
+			resp, out := f.lookup(t, format, "")
+
+			require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+			assert.Equal(t, 1, f.recoveries, "the keystore was requested")
+			assert.False(t, isSet(out.PFX), "pfx")
+			assert.False(t, isSet(out.JKS), "jks")
+			assert.False(t, isSet(out.Zip), "zip")
+			assert.True(t, out.EnrollmentPassword.Null, "no generated password is reported with a null keystore")
+		})
+	}
 }

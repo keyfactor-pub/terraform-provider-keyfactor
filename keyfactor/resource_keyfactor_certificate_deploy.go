@@ -123,21 +123,33 @@ func storeHasInventorySchedule(conn *api.Client, storeId string) (hasSchedule bo
 	return sched.Immediate != nil || sched.Interval != nil || sched.Daily != nil || sched.ExactlyOnce != nil, nil
 }
 
-// deploymentOverwriteOnCertIDChange is a plan modifier used by the certificate
-// deployment resource. It requires that the resource be replaced when the
-// `certificate_id` attribute changes unless the top-level `overwrite` attribute
-// in the plan is explicitly set to true.
+// deploymentOverwriteOnCertIDChange is the plan modifier on the certificate
+// deployment's `certificate_id`. A change to `certificate_id` replaces the
+// deployment (the existing entry is removed from the store, then the new
+// certificate is added), except when the change can be applied in place by
+// deploying the new certificate over the existing entry with `overwrite = true`.
 //
-// This modifier implements tfsdk.AttributePlanModifier and inspects both the
-// current state and the planned value for the attribute at req.AttributePath.
-// If both values are known and different and `overwrite` is not true, the
-// modifier sets resp.RequiresReplace = true so Terraform will plan a resource
-// replacement.
+// A change is applied in place only when ALL of these hold in the plan:
+//   - `overwrite` is true. It is what asks Command to replace the entry;
+//   - `certificate_alias` is set. Command's overwrite replaces the entry NAMED by
+//     the alias, so without one there is no entry to overwrite and the old
+//     certificate would be left behind in the store;
+//   - `include_private_key` is not false (null means true). An in-place overwrite
+//     cannot reliably strip the private key of the entry it replaces, which is why
+//     changing `include_private_key` itself replaces the deployment.
+//
+// In every other case the change replaces the deployment, exactly as it did
+// before this modifier was attached (it takes the place of tfsdk.RequiresReplace()
+// on `certificate_id`, and treats a planned value that is not yet known as a
+// change, as that modifier does).
+//
+// It is also run by deploymentSchemaRequiresReplace, so the resource-level
+// ModifyPlan sees this decision.
 type deploymentOverwriteOnCertIDChange struct{}
 
 // Description returns a brief plain-text description of the plan modifier.
 func (m deploymentOverwriteOnCertIDChange) Description(ctx context.Context) string {
-	return "Require replace when certificate_id changes unless `overwrite` is true."
+	return "Require replace when certificate_id changes, unless `overwrite` is true, `certificate_alias` is set and `include_private_key` is not false, in which case it is updated in place."
 }
 
 // MarkdownDescription returns the description suitable for markdown rendering.
@@ -145,13 +157,22 @@ func (m deploymentOverwriteOnCertIDChange) MarkdownDescription(ctx context.Conte
 	return m.Description(ctx)
 }
 
-// Modify examines the plan and state for the target attribute and the top-level
-// `overwrite` attribute. If both the old and new certificate_id are known and
-// different, and `overwrite` is not set to true in the plan, this method marks
-// the attribute as requiring replacement by setting resp.RequiresReplace.
+// deploymentCertIDChangeInPlace reports whether a change of certificate_id can
+// be applied as an in-place overwrite. See deploymentOverwriteOnCertIDChange.
+// An unknown value is treated as "cannot be proven safe": the caller replaces.
+func deploymentCertIDChangeInPlace(overwrite, includePrivateKey types.Bool, alias types.String) bool {
+	overwriteTrue := !overwrite.Null && !overwrite.Unknown && overwrite.Value
+	aliasSet := !alias.Null && !alias.Unknown && alias.Value != ""
+	keyKept := !includePrivateKey.Unknown && includePrivateKeyOrDefault(includePrivateKey)
+	return overwriteTrue && aliasSet && keyKept
+}
+
+// Modify marks certificate_id as requiring replacement when it changes, unless
+// the change can be applied in place (see deploymentCertIDChangeInPlace).
 //
-// The method is a no-op when either plan or state is missing, or when the
-// relevant values are unknown or null.
+// The method is a no-op when the resource is being created or destroyed, or
+// when the old or new value is null. A new value that is unknown counts as a
+// change.
 func (m deploymentOverwriteOnCertIDChange) Modify(
 	ctx context.Context,
 	req tfsdk.ModifyAttributePlanRequest,
@@ -160,12 +181,6 @@ func (m deploymentOverwriteOnCertIDChange) Modify(
 	// Only act when both plan and state exist
 	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
 		return
-	}
-
-	// Read overwrite from plan
-	var allow types.Bool
-	if diags := req.Plan.GetAttribute(ctx, path.Root("overwrite"), &allow); diags.HasError() {
-		allow = types.Bool{Null: true}
 	}
 
 	// Read old/new certificate_id
@@ -179,15 +194,30 @@ func (m deploymentOverwriteOnCertIDChange) Modify(
 		return
 	}
 
-	// If either is unknown/null, bail
-	if oldID.Unknown || newID.Unknown || oldID.Null || newID.Null {
+	// A null on either side is not a change to reason about. An unknown planned value (for example a
+	// certificate ID that only exists after another resource is applied) may differ from the current one,
+	// so it counts as a change, as it does for tfsdk.RequiresReplace().
+	if oldID.Unknown || oldID.Null || newID.Null {
+		return
+	}
+	if !newID.Unknown && oldID.Value == newID.Value {
 		return
 	}
 
-	changed := oldID.Value != newID.Value
-	allowed := !allow.Unknown && !allow.Null && allow.Value
+	// Anything that cannot be read is treated as "not allowed": the safe outcome is a replace.
+	var overwrite, includePrivateKey types.Bool
+	var alias types.String
+	if d := req.Plan.GetAttribute(ctx, path.Root("overwrite"), &overwrite); d.HasError() {
+		overwrite = types.Bool{Null: true}
+	}
+	if d := req.Plan.GetAttribute(ctx, path.Root("include_private_key"), &includePrivateKey); d.HasError() {
+		includePrivateKey = types.Bool{Unknown: true}
+	}
+	if d := req.Plan.GetAttribute(ctx, path.Root("certificate_alias"), &alias); d.HasError() {
+		alias = types.String{Null: true}
+	}
 
-	if changed && !allowed {
+	if !deploymentCertIDChangeInPlace(overwrite, includePrivateKey, alias) {
 		// Older framework: this is a bool, not a slice
 		resp.RequiresReplace = true
 	}
@@ -206,8 +236,8 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 			"certificate_id": {
 				Type:          types.Int64Type,
 				Required:      true,
-				Description:   "Keyfactor certificate ID",
-				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
+				Description:   "Keyfactor certificate ID. Changing it replaces the deployment (the existing certificate is removed from the store, then the new one is added), unless `overwrite` is `true`, `certificate_alias` is set and `include_private_key` is not `false`: then the deployment is updated in place and the new certificate overwrites the existing entry.",
+				PlanModifiers: []tfsdk.AttributePlanModifier{deploymentOverwriteOnCertIDChange{}},
 			},
 			"certificate_store_id": {
 				Type:          types.StringType,
@@ -237,7 +267,7 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 			"overwrite": {
 				Type:     types.BoolType,
 				Optional: true,
-				Description: "If set to `true`, updating the `certificate_id` to a different certificate will overwrite the existing certificate in the store. If set to `false` or not set, updating the `certificate_id` will cause the resource to be replaced, and the existing certificate will be removed from the store before the new certificate is added. " +
+				Description: "If set to `true`, updating the `certificate_id` to a different certificate updates the deployment in place: the new certificate is deployed to the same `certificate_alias` and overwrites the existing entry in the store, and nothing is removed first. This requires `certificate_alias` to be set and `include_private_key` not to be `false` (an in-place overwrite cannot reliably strip the private key of the entry it replaces); otherwise a change to `certificate_id` replaces the deployment as described next. If set to `false` or not set, updating the `certificate_id` will cause the resource to be replaced, and the existing certificate will be removed from the store before the new certificate is added. " +
 					"The value is also sent to Command when the certificate is deployed. " +
 					"Command only accepts `overwrite = true` for an entry it already knows by name: for a store without a `certificate_alias` (for example a Kubernetes secret store) it rejects the request, because it looks for an existing entry with an empty alias. To overwrite such an entry, set `certificate_alias` to the entry's name in the store inventory (for a Kubernetes secret store, the secret name).",
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
@@ -290,7 +320,7 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 			"`include_private_key = false` is not supported: Terraform plans it without consulting the provider, the delete step does " +
 			"not remove the existing store entry, and the replacement's create step then refuses that entry because it may contain the " +
 			"private key. Set `skip_removal = false` and apply it first. Replacements the provider can see in the plan (a change to " +
-			"`certificate_id`, `certificate_store_id`, `certificate_alias`, `key_password`, `redeploy` or `include_private_key`) are " +
+			"`certificate_id` (unless applied in place, see `overwrite`), `certificate_store_id`, `certificate_alias`, `key_password`, `redeploy` or `include_private_key`) are " +
 			"rejected at plan time in that situation. " +
 			"*NOTE:* If the certificate is removed from the store outside Terraform, the next refresh removes the deployment from state " +
 			"(with a warning) and the next apply redeploys it. This is only detected when the store has an inventory schedule " +
@@ -301,7 +331,7 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 			"API to deploy certificates to `keyfactor_certificate_store` resources.\n\n" +
 			"!> **Warning:** Orchestrator agent jobs are run asynchronously outside of Terraform, and depend on orchestrator agent check in schedules. When the destination store has an inventory schedule configured in Command, a `keyfactor_certificate_deployment` *will not finish* successfully until the store's certificate inventory has been updated to include the deployed certificate. When the store has no inventory schedule, the provider submits the deployment job, warns that the deployment cannot be validated, and finishes without waiting for inventory.\n\n" +
 			"~> **Note:** `lifecycle { create_before_destroy = true }` is not supported for any replacement that keeps the same certificate and alias in the same store (for example a change to `include_private_key`, `redeploy` or `key_password`). Creating the replacement adopts the existing store entry, and the old instance's delete then removes that entry, leaving the store without the certificate. Use the default replacement order (destroy, then create) for this resource.\n\n" +
-			"~> **Note:** `terraform apply -replace` (or `terraform taint`) on a deployment whose state has `skip_removal = true` and `include_private_key = false` is not supported: Terraform plans it without consulting the provider, the delete step does not remove the existing store entry, and the replacement's create step then refuses that entry because it may contain the private key. Set `skip_removal = false` and apply it first. Replacements the provider can see in the plan (a change to `certificate_id`, `certificate_store_id`, `certificate_alias`, `key_password`, `redeploy` or `include_private_key`) are rejected at plan time in that situation.\n\n" +
+			"~> **Note:** `terraform apply -replace` (or `terraform taint`) on a deployment whose state has `skip_removal = true` and `include_private_key = false` is not supported: Terraform plans it without consulting the provider, the delete step does not remove the existing store entry, and the replacement's create step then refuses that entry because it may contain the private key. Set `skip_removal = false` and apply it first. Replacements the provider can see in the plan (a change to `certificate_id` (unless applied in place, see `overwrite`), `certificate_store_id`, `certificate_alias`, `key_password`, `redeploy` or `include_private_key`) are rejected at plan time in that situation.\n\n" +
 			"~> **Note:** If the certificate is removed from the store outside Terraform, the next refresh removes the deployment from state (with a warning) and the next apply redeploys it. This is only detected when the store has an inventory schedule configured in Command, because the store inventory is what shows the removal; for a store without one the provider cannot tell a removed entry from one that has not been inventoried yet, so no drift is reported. The store inventory is only as current as the last inventory job the orchestrator ran, so a removal is not noticed until after the next inventory, and a deployment whose store has not been inventoried since it was deployed (or whose inventory is partial) can be reported as removed and redeployed on the next apply.\n",
 	}, nil
 }
@@ -678,6 +708,13 @@ func (r resourceCommandCertificateDeployment) Update(
 	ctx = tflog.SetField(ctx, "overwrite", overwrite)
 	ctx = tflog.SetField(ctx, "redeploy", forceRedploy)
 	tflog.Info(ctx, "Update called on certificate deployment resource")
+	if !state.CertificateId.Equal(plan.CertificateId) {
+		tflog.Info(ctx, fmt.Sprintf(
+			"certificate_id changed from %d to %d: deploying the new certificate over the existing entry with overwrite; "+
+				"nothing is removed first",
+			state.CertificateId.Value, certificateId,
+		))
+	}
 
 	//Read cert from Keyfactor Command
 	args := &api.GetCertificateContextArgs{
@@ -734,23 +771,36 @@ func (r resourceCommandCertificateDeployment) Update(
 			return
 		}
 
-		vErr2 := validateDeployment(
-			ctx,
-			kfClient,
-			storeId,
-			certificateAlias,
-			certificateData,
-			1000000,
-		) // Check if the cert is deployed
-		if vErr2 != nil {
-			response.Diagnostics.AddError(
-				"Deployment validation error.",
-				fmt.Sprintf(
-					"Unknown error during validation of deploy of certificate '%d' to store %s: ",
-					certificateId,
-					deploymentTargetLabel(storeId, certificateAlias),
-				)+vErr2.Error(),
-			)
+		// Same rule as Create: validation polls the store inventory, which only changes once the
+		// orchestrator has run an inventory, so without an inventory schedule the poll could never
+		// finish. This path now also deploys a new certificate over an existing entry when certificate_id
+		// changes with overwrite = true (see deploymentOverwriteOnCertIDChange).
+		hasInventorySchedule, storeReadErr := storeHasInventorySchedule(kfClient, storeId)
+		if storeReadErr != nil {
+			tflog.Warn(ctx, fmt.Sprintf("Could not read store %s to check inventory schedule: %s", storeId, storeReadErr.Error()))
+		}
+		if !hasInventorySchedule {
+			summary, detail := updateWithoutInventoryScheduleWarning(certificateId, storeId, certificateAlias)
+			response.Diagnostics.AddWarning(summary, detail)
+		} else {
+			vErr2 := validateDeployment(
+				ctx,
+				kfClient,
+				storeId,
+				certificateAlias,
+				certificateData,
+				1000000,
+			) // Check if the cert is deployed
+			if vErr2 != nil {
+				response.Diagnostics.AddError(
+					"Deployment validation error.",
+					fmt.Sprintf(
+						"Unknown error during validation of deploy of certificate '%d' to store %s: ",
+						certificateId,
+						deploymentTargetLabel(storeId, certificateAlias),
+					)+vErr2.Error(),
+				)
+			}
 		}
 	}
 
@@ -777,6 +827,19 @@ func (r resourceCommandCertificateDeployment) Update(
 	if response.Diagnostics.HasError() {
 		return
 	}
+}
+
+// updateWithoutInventoryScheduleWarning builds the Update warning for a deployment job that was
+// submitted to a store with no inventory schedule, so the provider cannot confirm it.
+func updateWithoutInventoryScheduleWarning(certificateId interface{}, storeId, certificateAlias string) (summary, detail string) {
+	return "Deployment submitted without inventory schedule.",
+		fmt.Sprintf(
+			"Certificate '%v' has been submitted for deployment to store '%s' (alias: '%s'), but the store "+
+				"has no inventory schedule configured. Deployment cannot be validated until the orchestrator "+
+				"runs inventory. Configure a daily or immediate inventory schedule on the store in Keyfactor "+
+				"Command to enable deployment validation on future applies.",
+			certificateId, storeId, certificateAlias,
+		)
 }
 
 func (r resourceCommandCertificateDeployment) Delete(

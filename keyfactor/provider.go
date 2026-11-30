@@ -118,8 +118,13 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Type:     types.StringType,
 				Optional: true,
 				Description: fmt.Sprintf(
-					"Path to CA certificate to use when connecting to a Keyfactor Command identity provider in PEM"+
-						" format."+EnvVarUsage, auth_providers.EnvKeyfactorCACert,
+					"Path to a CA certificate, in PEM format, to trust when connecting to the OAuth identity provider's "+
+						"token endpoint. Only used with OAuth client credentials authentication (it has no effect with "+
+						"`access_token`, basic or Kerberos authentication). The provider uses one trust store for the "+
+						"Keyfactor Command API and the identity provider, so this certificate is trusted for both "+
+						"connections together with `command_ca_certificate`, if set. As with `command_ca_certificate`, "+
+						"when a CA certificate is set the system CA certificates are not used. "+EnvVarUsage,
+					auth_providers.EnvAuthCACert,
 				),
 			},
 			"api_path": {
@@ -493,6 +498,16 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 	}
 	ctx = tflog.SetField(ctx, "command_ca_certificate", caCert)
 
+	// Precedence: provider configuration > environment variable. Unlike command_ca_certificate this one is
+	// only used for OAuth, where the identity provider's token endpoint is contacted.
+	tflog.Debug(ctx, "Resolving identity provider CA cert path from environment variables")
+	authCACert, authCAOk := os.LookupEnv(auth_providers.EnvAuthCACert)
+	if !authCAOk || c.AuthCACertificate.Value != "" {
+		tflog.Debug(ctx, "Using identity provider CA cert from provider configuration")
+		authCACert = c.AuthCACertificate.Value
+	}
+	ctx = tflog.SetField(ctx, "auth_ca_certificate", authCACert)
+
 	// Basic auth provider config
 	tflog.Debug(ctx, "Resolving username from environment variables")
 	username, uOk := os.LookupEnv(auth_providers.EnvKeyfactorUsername)
@@ -661,6 +676,11 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 	isOAuth := (cOk && csOk && tOk) || atOk
 	ctx = tflog.SetField(ctx, "is_oauth", isOAuth)
 
+	if authCACert != "" && (isKerberos || isBasicAuth || !isOAuth) {
+		// The branches below are tried in this order: Kerberos, basic, then OAuth.
+		tflog.Warn(ctx, "auth_ca_certificate is only used with OAuth authentication and has no effect with the configured authentication method")
+	}
+
 	tflog.Debug(ctx, "Beginning authentication")
 	if isKerberos {
 		LogFunctionCall(ctx, "krbAuthConfig.Authenticate()")
@@ -713,12 +733,39 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 		LogFunctionExit(ctx, "getServerConfigFromEnv()")
 		return basicAuthNoParamsConfig.GetServerConfig(), d
 	} else if isOAuth {
+		// The identity provider's CA must be trusted by the connection that fetches the token. The auth library
+		// has a single trust store shared by the Command API and the token endpoint, so the CA is added to it
+		// (see combineCACertificates). With a static access_token the identity provider is never contacted.
+		oauthCACert := caCert
+		if authCACert != "" {
+			if accessToken != "" {
+				tflog.Warn(ctx, "auth_ca_certificate has no effect when an access token is used: the identity provider is not contacted")
+			} else {
+				if caCert == "" {
+					tflog.Warn(
+						ctx,
+						"auth_ca_certificate is set without command_ca_certificate: the provider trusts only the certificate "+
+							"authorities you configure, and the Keyfactor Command API connection shares that trust, "+
+							"so the Command certificate must also chain to auth_ca_certificate",
+					)
+				}
+				bundle, caErr := combineCACertificates(caCert, authCACert)
+				if caErr != nil {
+					errMsg := fmt.Sprintf("unable to load the configured CA certificates: %s", caErr)
+					tflog.Error(ctx, errMsg)
+					d.AddError("CA certificate error", errMsg)
+					return nil, d
+				}
+				oauthCACert = bundle
+			}
+		}
+
 		LogFunctionCall(ctx, "oAuthNoParamsConfig.Authenticate()")
 		_ = oAuthNoParamsConfig.CommandAuthConfig.
 			WithCommandHostName(hostname).
 			WithCommandAPIPath(apiPath).
 			WithSkipVerify(skipVerifyBool).
-			WithCommandCACert(caCert).
+			WithCommandCACert(oauthCACert).
 			WithClientTimeout(int(clientTimeout))
 		oErr := oAuthNoParamsConfig.
 			WithClientId(clientId).

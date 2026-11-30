@@ -420,7 +420,7 @@ For full information on enrollment patterns view the [product documentation](htt
 			"policies": {
 				Optional:      true,
 				Computed:      true,
-				Description:   "Individual policy settings for the enrollment pattern. Policies defined here take precedence over system-wide policies. Keyfactor Command requires a Policies object on every create/update; if this attribute is left undeclared, the provider still sends an empty policy object so server-side defaults apply.",
+				Description:   "Individual policy settings for the enrollment pattern. Policies defined here take precedence over system-wide policies. Keyfactor Command requires a Policies object on every create and update. On create, an undeclared `policies` attribute is sent as an empty policy object (and an undeclared nested attribute is left out), so server-side defaults apply. On update, anything left undeclared keeps the value Command currently has, so removing `policies` (or a nested attribute) from the configuration does not clear it.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 				Attributes:    tfsdk.SingleNestedAttributes(enrollmentPatternPolicySchema()),
 			},

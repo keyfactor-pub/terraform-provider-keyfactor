@@ -315,10 +315,12 @@ func resolveDeclaredSecurityRole(client *api.Client, roleStr string, diags *diag
 				diags.AddWarning(
 					"Role resolved by numeric ID.",
 					fmt.Sprintf(
-						"Declared role '%s' was not found by name; it resolved as Keyfactor role ID %s instead. "+
-							"If this is unexpected, verify this is the role you intended -- a numeric 'roles' entry "+
-							"that previously failed to resolve will now be treated as a role ID.",
-						roleStr, roleStr,
+						"Declared role '%[1]s' is a number, so it was looked up as a Keyfactor role ID first and "+
+							"resolved to the role named '%[2]s' (ID %[1]s). If this is unexpected, verify this is the "+
+							"role you intended: while a role with ID %[1]s exists, a role that is literally named '%[1]s' "+
+							"is not used, and a numeric 'roles' entry that previously failed to resolve by name is now "+
+							"treated as a role ID.",
+						roleStr, idRole.Name,
 					),
 				)
 			}

@@ -261,7 +261,7 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 				Type:          types.ListType{ElemType: types.StringType},
 				Optional:      true,
 				Computed:      true,
-				Description:   "An array of strings indicating Keyfactor Command security roles that are allowed to enroll for certificates via Keyfactor Command for this CA. Applies to standalone CAs only. Write-only: not returned by the server GET; preserved from plan/state.",
+				Description:   "An array of strings indicating Keyfactor Command security roles that are allowed to enroll for certificates via Keyfactor Command for this CA. Applies to standalone CAs only. Command returns this value, but when the state already holds one the provider keeps that (the configured) value on refresh instead of the one Command reports, so a change made outside Terraform is not shown as drift. When the state holds none, the value Command returns is used.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 
@@ -987,7 +987,8 @@ func preserveSecrets(target *KeyfactorCertificateAuthority, source KeyfactorCert
 	target.AuthCertificatePassword = source.AuthCertificatePassword
 	target.ClientSecret = source.ClientSecret
 	target.ForceSave = source.ForceSave
-	// AllowedRequesters is not returned by the server GET; preserve from plan/state.
+	// AllowedRequesters is returned by the server GET (see resp.AllowedRequesters in the response-to-state
+	// conversion), but the configured value is kept when there is one, so an out-of-band change is not drift.
 	// Only copy when the value is known (not null AND not unknown) to avoid
 	// propagating Unknown into state during Create where there is no prior state.
 	if !source.AllowedRequesters.Null && !source.AllowedRequesters.Unknown {

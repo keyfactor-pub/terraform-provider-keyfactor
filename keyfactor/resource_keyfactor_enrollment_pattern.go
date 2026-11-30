@@ -226,7 +226,7 @@ For full information on enrollment patterns view the [product documentation](htt
 				Optional: true,
 				Computed: true,
 				Description: "Whether this enrollment pattern is the default pattern for the associated template. A certificate template can have only one default enrollment pattern, which is required for the template to be used for enrollment. If no other enrollment pattern for the template exists or is marked as default, this option is automatically enabled when a new pattern is created. " +
-					"~> If this is the very first enrollment pattern created for its template, Command may automatically mark it as the default regardless of an explicit `template_default = false` here; this provider cannot detect that case ahead of time, so declaring `template_default = false` for what may turn out to be a template's first pattern carries a risk of \"Provider produced inconsistent result after apply\". Leaving this attribute undeclared avoids the risk entirely.",
+					"Note: if this is the very first enrollment pattern created for its template, Command may automatically mark it as the default regardless of an explicit `template_default = false` here; this provider cannot detect that case ahead of time, so declaring `template_default = false` for what may turn out to be a template's first pattern carries a risk of \"Provider produced inconsistent result after apply\". Leaving this attribute undeclared avoids the risk entirely.",
 				// templateDefaultFollowsForceModifier, not plain
 				// tfsdk.UseStateForUnknown(): verified live
 				// against kfclab that Command's PUT/POST body value for
@@ -326,7 +326,7 @@ For full information on enrollment patterns view the [product documentation](htt
 				Type:          types.Int64Type,
 				Optional:      true,
 				Computed:      true,
-				Description:   "Bitmask of enrollment types allowed for the enrollment pattern: 1=CSR, 2=PFX, 3=both.",
+				Description:   "Bitmask of enrollment types allowed for the enrollment pattern: 1=PFX enrollment, 2=CSR enrollment, 4=CSR generation. Add the values to combine them (0=none, 3=PFX and CSR enrollment, 7=all three).",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 
@@ -878,8 +878,9 @@ func enrollmentFieldListLogString(ctx context.Context, fields []EnrollmentPatter
 // authorization model governing enrollment (use_ad_permissions,
 // restrict_cas) and who it grants access to (associated_role_names,
 // certificate_authority_ids), which enrollment methods -- and thus
-// key-custody model -- are permitted (allowed_enrollment_types: 1=CSR,
-// 2=PFX/server-generated key, 3=both), how strictly enrollment is validated
+// key-custody model -- are permitted (allowed_enrollment_types: 1=PFX
+// enrollment (server-generated key), 2=CSR enrollment, 4=CSR generation, summed
+// to combine; 3=PFX and CSR enrollment), how strictly enrollment is validated
 // (regexes, metadata_fields, policies.rfc_enforcement,
 // policies.allow_wildcards, policies.allow_key_reuse), the cryptographic
 // strength allowed (policies.primary_key_algorithms,
@@ -1122,7 +1123,8 @@ func enrollmentPatternOwnerRoleNameChangeAttemptedOnFailure(prior, planned *Enro
 // (use_ad_permissions, restrict_cas) and who it grants access to
 // (associated_role_names, certificate_authority_ids), which enrollment
 // methods -- and thus key-custody model -- are permitted
-// (allowed_enrollment_types: 1=CSR, 2=PFX/server-generated key, 3=both), how
+// (allowed_enrollment_types: 1=PFX enrollment (server-generated key), 2=CSR
+// enrollment, 4=CSR generation, summed to combine; 3=PFX and CSR enrollment), how
 // strictly enrollment is validated (regexes, metadata_fields,
 // policies.rfc_enforcement, policies.allow_wildcards,
 // policies.allow_key_reuse), the cryptographic strength allowed

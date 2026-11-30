@@ -3,8 +3,8 @@
 ## Upgrade notes
 
 - **`request_timeout` is now enforced.** It was previously accepted in config but ignored; the real timeout was always the `KEYFACTOR_CLIENT_TIMEOUT` env var, or 60s. If a small `request_timeout` seemed to work before, it may now time out for real on long operations like PFX enrollment. Raise it if `terraform apply` runs that used to succeed start timing out. A timed-out request now surfaces immediately as a Terraform error instead of retrying silently.
-- **Omitting an attribute from config now means "leave unmanaged," not "clear it."** Affects `keyfactor_certificate.owner_role_name`, `keyfactor_identity.roles`, `keyfactor_security_role.permissions`, `keyfactor_certificate_store.container_name`/`application_name`, and `keyfactor_certificate_template.allowed_requesters`/`template_regexes`/`template_defaults`/`enrollment_fields`/`metadata_fields`. If your config relied on simply omitting one of these to keep it cleared, set it explicitly to `""` or `[]` instead. Related: `keyfactor_certificate`'s `dns_sans`/`ip_sans`/`uri_sans` are now Optional+Computed, so omitting one is also a no-op rather than forcing a replace.
-- **Refresh behavior changed for three resources.** `keyfactor_security_role` and `keyfactor_security_identity` now detect changes made outside Terraform on `Read` instead of always re-asserting state. `keyfactor_certificate_store_type` now correctly detects out-of-band deletion without misreading gateway/5xx errors as deletion. `keyfactor_certificate_deployment`'s `Delete` now succeeds with a warning if the certificate was already removed outside Terraform.
+- **Omitting an attribute from config now means "leave unmanaged," not "clear it."** Affects `keyfactor_certificate.owner_role_name`, `keyfactor_identity.roles`, `keyfactor_role.permissions`, `keyfactor_certificate_store.container_name`/`application_name`, and `keyfactor_certificate_template.allowed_requesters`/`template_regexes`/`template_defaults`/`enrollment_fields`/`metadata_fields`. If your config relied on simply omitting one of these to keep it cleared, set it explicitly to `""` or `[]` instead. Related: `keyfactor_certificate`'s `dns_sans`/`ip_sans`/`uri_sans` are now Optional+Computed, so omitting one is also a no-op rather than forcing a replace.
+- **Refresh behavior changed for three resources.** `keyfactor_role` and `keyfactor_identity` now detect changes made outside Terraform on `Read` instead of always re-asserting state. `keyfactor_certificate_store_type` now correctly detects out-of-band deletion without misreading gateway/5xx errors as deletion. `keyfactor_certificate_deployment`'s `Delete` now succeeds with a warning if the certificate was already removed outside Terraform.
 
 ## Enrollment Patterns
 
@@ -23,6 +23,7 @@
 
 ### Fixes
 
+- fix: changing `keyfactor_template_role_binding`'s `role_name` to a different role now replaces the binding instead of updating it in place; a change that only differs in letter case (Command matches role names case-insensitively) is still applied in place
 - fix: `keyfactor_template_role_binding` no longer fails with `'Policies' cannot be empty` on Command 25.x, and no longer clears a template's retention, enrollment/metadata, regex, approval, or `KeyUsage` settings as a side effect of an unrelated binding change. Fixes [#190](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/190)
 
 ## Certificate Templates
@@ -44,6 +45,10 @@
 
 ## Certificate Deployments
 
+### Features
+
+- feat: Add `include_private_key` (default `true`) to `keyfactor_certificate_deployment` so a certificate can be deployed to a store without its private key (for example a trust store). Changing it replaces the deployment. With `false`, the deployment is refused if an entry already exists under the target `certificate_alias`, because an existing entry may carry a private key that cannot be stripped
+
 ### Fixes
 
 - fix: `Create`'s deployment-validation failure diagnostic now reports the actual validation error instead of the initial pre-check result
@@ -55,7 +60,7 @@
 - fix: `Update` no longer clears `roles` when config omits the attribute
 - fix: `Read` now detects roles added/removed outside Terraform instead of always re-asserting state
 - fix: `Read` no longer manufactures an unresolvable diff from role-name casing or ID-vs-name differences when the actual role set is unchanged; genuinely different role sets still surface as drift
-- fix: a `roles` entry that looks like a number (e.g. `"7"`) now resolves as a role ID first, with a plan/apply warning whenever that happens. Existing configs with a numeric `roles` entry keep their old silent no-op behavior on upgrade rather than suddenly granting a real role without notice
+- fix: a `roles` entry that looks like a number (e.g. `"7"`) now resolves as a role ID first, with an apply-time warning whenever that happens. Existing configs with a numeric `roles` entry keep their old silent no-op behavior on upgrade rather than suddenly granting a real role without notice
 - security: role-lookup debug logging no longer lets an embedded newline in a declared role forge additional log lines
 
 ## Security Roles

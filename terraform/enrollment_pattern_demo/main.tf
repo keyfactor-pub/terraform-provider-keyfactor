@@ -69,7 +69,7 @@ resource "keyfactor_enrollment_pattern" "demo" {
   name                      = "Demo Pattern${var.suffix}"
   template_id               = data.keyfactor_certificate_template.demo.id
   description               = var.description_override != "" ? var.description_override : "Terraform harness demo pattern"
-  allowed_enrollment_types  = 3 # 1=CSR, 2=PFX, 3=both
+  allowed_enrollment_types  = 3 # 1=PFX enrollment, 2=CSR enrollment, 4=CSR generation (summed); 3=PFX and CSR enrollment
   associated_role_names     = [var.associated_role_name]
   template_default          = false
   restrict_cas              = true

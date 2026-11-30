@@ -22,7 +22,7 @@ func (r resourceSecurityIdentityType) GetSchema(_ context.Context) (tfsdk.Schema
 			"account_name": {
 				Type:        types.StringType,
 				Required:    true,
-				Description: "A string containing the account name for the security identity. For Active Directory user and groups, this will be in the form DOMAIN\\\\user or group name",
+				Description: "A string containing the account name for the security identity. For Active Directory user and groups, this will be in the form DOMAIN\\\\user or group name. Changing this forces the identity to be replaced.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{
 					tfsdk.RequiresReplace(),
 				},
@@ -39,7 +39,7 @@ func (r resourceSecurityIdentityType) GetSchema(_ context.Context) (tfsdk.Schema
 					"A declared entry that parses as an integer is looked up by role ID first, falling back " +
 					"to a name-based lookup only if no role has that ID (this preserves resolving a role " +
 					"whose Name is itself a numeric string, e.g. a role literally named \"123\"). Resolving " +
-					"via the numeric-ID path always surfaces a warning in the plan/apply output, so a match " +
+					"via the numeric-ID path always surfaces a warning in the apply output (it is raised when the role is resolved during create or update, not at plan time), so a match " +
 					"found only by ID, rather than by name, is never silent. Omit to leave role " +
 					"membership unmanaged (preserved on update); set [] explicitly to remove all roles.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{

@@ -345,7 +345,7 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 			"configuration_tenant": {
 				Type:          types.StringType,
 				Computed:      true,
-				Description:   "Configuration tenant. Read-only.",
+				Description:   "Configuration tenant the template belongs to, as reported by Command. Read-only: it cannot be set in configuration.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"key_archival": {
@@ -367,7 +367,7 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 				Type:          types.Int64Type,
 				Optional:      true,
 				Computed:      true,
-				Description:   "Key retention policy: 0=None, 1=SettingDriven, 2=Always, 3=Never.",
+				Description:   "Key retention policy: 0=None (Command also calls this Disabled), 1=Indefinite, 2=AfterExpiration, 3=FromIssuance.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"key_retention_days": {
@@ -381,7 +381,7 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 				Type:          types.Int64Type,
 				Optional:      true,
 				Computed:      true,
-				Description:   "Bitmask of allowed enrollment types: 0=none (disabled), 1=PFX, 2=CSR, 3=both. Setting to 0 effectively disables the template. Deprecated in Command v25+ (use enrollment patterns).",
+				Description:   "Bitmask of allowed enrollment types: 1=PFX enrollment, 2=CSR enrollment, 4=CSR generation. Add the values to combine them (0=none, 3=PFX and CSR enrollment, 7=all three). Setting to 0 effectively disables the template. Command deprecates this template field in v25+ in favor of enrollment patterns.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"use_allowed_requesters": {
@@ -598,7 +598,7 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"algorithm": {
-							Description: "Name of the key algorithm (for example `RSA` or `ECC`).",
+							Description: "Name of the key algorithm as reported by Command (for example `RSA`, `ECDSA`, `Ed25519` or `Ed448`).",
 							Type:        types.StringType,
 							Computed:    true,
 						},
@@ -608,7 +608,7 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 							Computed:    true,
 						},
 						"curves": {
-							Description: "Curve names supported for the algorithm (ECC only).",
+							Description: "Curve OIDs supported for the algorithm, where applicable (for example for `ECDSA`).",
 							Type:        types.ListType{ElemType: types.StringType},
 							Computed:    true,
 						},

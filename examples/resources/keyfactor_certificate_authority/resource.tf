@@ -1,4 +1,9 @@
 # Third-party CA (EJBCA) with OAuth authentication
+variable "ejbca_client_secret" {
+  type      = string
+  sensitive = true
+}
+
 resource "keyfactor_certificate_authority" "ejbca" {
   logical_name         = "My-EJBCA-CA"
   host_name            = "https://ejbca.example.com:8443/ejbca"

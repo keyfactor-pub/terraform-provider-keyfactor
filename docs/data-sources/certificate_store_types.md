@@ -46,7 +46,7 @@ output "k8s_store_type_ids" {
 
 ### Read-Only
 
-- `id` (String) Identifier of this data source instance, required by the Terraform framework. It carries no information about the agents or store types returned.
+- `id` (String) Identifier of this data source instance, required by the Terraform framework. It carries no information about the store types returned.
 - `store_types` (Attributes List) List of certificate store types matching the filter criteria. (see [below for nested schema](#nestedatt--store_types))
 
 <a id="nestedatt--store_types"></a>

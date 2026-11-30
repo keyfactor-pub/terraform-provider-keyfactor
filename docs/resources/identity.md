@@ -15,7 +15,7 @@ IMPORTANT: This endpoint is for managing legacy formatted Active Directory ident
 ```terraform
 # NOTE: This resource type is deprecated as of Keyfactor Command v11 please use `keyfactor_oauth_security_claim resources`.
 resource "keyfactor_identity" "identity" {
-  account_name = "COMMAND\\your_username"                # your_domain\\your_username
+  account_name = "COMMAND\\your_username"                # your_domain\your_username (the backslash is escaped as \\ in an HCL string)
   roles        = ["EnrollPFX", "Administrator", "Nginx"] # List of existing role names to assign to the identity
 }
 ```
@@ -25,11 +25,11 @@ resource "keyfactor_identity" "identity" {
 
 ### Required
 
-- `account_name` (String) A string containing the account name for the security identity. For Active Directory user and groups, this will be in the form DOMAIN\\user or group name
+- `account_name` (String) A string containing the account name for the security identity. For Active Directory user and groups, this will be in the form DOMAIN\\user or group name. Changing this forces the identity to be replaced.
 
 ### Optional
 
-- `roles` (List of String) An array of role names or numeric role IDs that the identity is attached to. Role names are matched case-insensitively against Keyfactor Command's role names, so a declared spelling that only differs in case from the server is not reported as drift. A declared entry that parses as an integer is looked up by role ID first, falling back to a name-based lookup only if no role has that ID (this preserves resolving a role whose Name is itself a numeric string, e.g. a role literally named "123"). Resolving via the numeric-ID path always surfaces a warning in the plan/apply output, so a match found only by ID, rather than by name, is never silent. Omit to leave role membership unmanaged (preserved on update); set [] explicitly to remove all roles.
+- `roles` (List of String) An array of role names or numeric role IDs that the identity is attached to. Role names are matched case-insensitively against Keyfactor Command's role names, so a declared spelling that only differs in case from the server is not reported as drift. A declared entry that parses as an integer is looked up by role ID first, falling back to a name-based lookup only if no role has that ID (this preserves resolving a role whose Name is itself a numeric string, e.g. a role literally named "123"). Resolving via the numeric-ID path always surfaces a warning in the apply output (it is raised when the role is resolved during create or update, not at plan time), so a match found only by ID, rather than by name, is never silent. Omit to leave role membership unmanaged (preserved on update); set [] explicitly to remove all roles.
 
 ### Read-Only
 
@@ -42,5 +42,5 @@ resource "keyfactor_identity" "identity" {
 Import is supported using the following syntax:
 
 ```shell
-terraform import keyfactor_identity.identity 'mykfdomain\\myusername'  # The user/group name to import
+terraform import keyfactor_identity.identity 'mykfdomain\myusername' # The user/group name to import (single quotes keep the backslash literal)
 ```

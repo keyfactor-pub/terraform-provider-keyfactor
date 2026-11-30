@@ -15,6 +15,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	cryptoRand "crypto/rand"
 	rsa2 "crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
@@ -25,7 +26,6 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	mathRand "math/rand"
 
 	"net"
 	"net/http"
@@ -60,7 +60,41 @@ var (
 	allCharSet     = lowerCharSet + upperCharSet + numberSet
 )
 
+// passwordRandSource is the entropy source for generated passwords. It is
+// crypto/rand's Reader in production; it is a variable only so tests can
+// inject a failing reader to prove that a generation failure is returned to
+// the caller instead of producing a weak or empty password.
+var passwordRandSource io.Reader = cryptoRand.Reader
+
+// cryptoRandIntn returns a uniformly distributed random integer in [0, n)
+// drawn from passwordRandSource. crypto/rand.Int uses rejection sampling, so
+// the result is unbiased for any n (a plain `random % n` would not be).
+func cryptoRandIntn(n int) (int, error) {
+	if n <= 0 {
+		return 0, fmt.Errorf("cryptoRandIntn: n must be positive, got %d", n)
+	}
+	v, err := cryptoRand.Int(passwordRandSource, big.NewInt(int64(n)))
+	if err != nil {
+		return 0, fmt.Errorf("reading from the system random number generator: %w", err)
+	}
+	return int(v.Int64()), nil
+}
+
+// randomCharFrom returns one character chosen uniformly at random from set.
+func randomCharFrom(set string) (byte, error) {
+	idx, err := cryptoRandIntn(len(set))
+	if err != nil {
+		return 0, err
+	}
+	return set[idx], nil
+}
+
 // generatePassword creates a random password with specified requirements.
+//
+// Every random choice (each character and the final shuffle) is drawn from
+// crypto/rand, because these passwords protect PFX/JKS/ZIP private-key
+// material. math/rand must never be used here: it is a deterministic,
+// predictable generator.
 //
 // Parameters:
 //   - passwordLength: The total length of the password to generate
@@ -70,39 +104,54 @@ var (
 //
 // Returns:
 //   - A string containing the generated password meeting all specified requirements
-func generatePassword(passwordLength, minSpecialChar, minNum, minUpperCase int) string {
+//   - An error if the system random number generator fails; no partial or weaker password is
+//     ever returned in that case
+func generatePassword(passwordLength, minSpecialChar, minNum, minUpperCase int) (string, error) {
 	var password strings.Builder
 
+	// appendRandom appends count characters drawn uniformly from set.
+	appendRandom := func(set string, count int) error {
+		for i := 0; i < count; i++ {
+			c, err := randomCharFrom(set)
+			if err != nil {
+				return err
+			}
+			password.WriteByte(c)
+		}
+		return nil
+	}
+
 	//Set special character
-	for i := 0; i < minSpecialChar; i++ {
-		random := mathRand.Intn(len(specialCharSet))
-		password.WriteString(string(specialCharSet[random]))
+	if err := appendRandom(specialCharSet, minSpecialChar); err != nil {
+		return "", err
 	}
 
 	//Set numeric
-	for i := 0; i < minNum; i++ {
-		random := mathRand.Intn(len(numberSet))
-		password.WriteString(string(numberSet[random]))
+	if err := appendRandom(numberSet, minNum); err != nil {
+		return "", err
 	}
 
 	//Set uppercase
-	for i := 0; i < minUpperCase; i++ {
-		random := mathRand.Intn(len(upperCharSet))
-		password.WriteString(string(upperCharSet[random]))
+	if err := appendRandom(upperCharSet, minUpperCase); err != nil {
+		return "", err
 	}
 
 	remainingLength := passwordLength - minSpecialChar - minNum - minUpperCase
-	for i := 0; i < remainingLength; i++ {
-		random := mathRand.Intn(len(allCharSet))
-		password.WriteString(string(allCharSet[random]))
+	if err := appendRandom(allCharSet, remainingLength); err != nil {
+		return "", err
 	}
-	inRune := []rune(password.String())
-	mathRand.Shuffle(
-		len(inRune), func(i, j int) {
-			inRune[i], inRune[j] = inRune[j], inRune[i]
-		},
-	)
-	return string(inRune)
+
+	// Fisher-Yates shuffle with crypto-random indices, so the position of
+	// the guaranteed special/digit/uppercase characters is not predictable.
+	chars := []byte(password.String())
+	for i := len(chars) - 1; i > 0; i-- {
+		j, err := cryptoRandIntn(i + 1)
+		if err != nil {
+			return "", err
+		}
+		chars[i], chars[j] = chars[j], chars[i]
+	}
+	return string(chars), nil
 }
 
 // Gets the value of an environment variable or skips the test if the variable is not set.
@@ -1257,12 +1306,20 @@ func recoverOrDownloadCertificate(
 	// Attempt private key recovery
 	diags := diag.Diagnostics{}
 	if password == "" {
-		password = generatePassword(
+		generated, pwErr := generatePassword(
 			PFXPasswordLength,
 			PFXPasswordSpecialChars,
 			PFXPasswordDigits,
 			PFXPasswordUpperCases,
 		)
+		if pwErr != nil {
+			diags.AddError(
+				"Unable to generate a recovery password",
+				fmt.Sprintf("Generating a random password for private key recovery failed: %s", pwErr),
+			)
+			return "", "", "", nil, diags
+		}
+		password = generated
 	}
 	tflog.Debug(ctx, "Calling recoverPrivateKeyFromKeyfactorCommand()")
 	pKeyPEM, leafPEM, chainPEM, rawBytes, diags = recoverPrivateKeyFromKeyfactorCommand(

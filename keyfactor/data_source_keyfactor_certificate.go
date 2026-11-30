@@ -429,12 +429,20 @@ func (r dataSourceCertificate) Read(
 
 	keyPassword := state.KeyPassword.Value
 	if state.KeyPassword.Null || state.KeyPassword.Value == "" {
-		keyPassword = generatePassword(
+		generated, pwErr := generatePassword(
 			PFXPasswordLength,
 			PFXPasswordSpecialChars,
 			PFXPasswordDigits,
 			PFXPasswordUpperCases,
 		)
+		if pwErr != nil {
+			response.Diagnostics.AddError(
+				ERR_SUMMARY_CERTIFICATE_RESOURCE_READ,
+				fmt.Sprintf("Unable to generate a private key recovery password: %s", pwErr),
+			)
+			return
+		}
+		keyPassword = generated
 	}
 
 	leafPEM, chainPEM, pKeyPEM, rawData, rDiags := recoverOrDownloadCertificate(

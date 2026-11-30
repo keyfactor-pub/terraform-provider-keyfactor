@@ -3329,7 +3329,7 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 		var (
 			pfxErr error
 		)
-		pKeyPEM, leafPEM, pChain, pfxErr = api.UnpackPkcs12(
+		pKeyPEM, leafPEM, pChain, pfxErr = unpackPKCS12(
 			enrollResponse.CertificateInformation.PKCS12Blob,
 			lookupPassword,
 		)

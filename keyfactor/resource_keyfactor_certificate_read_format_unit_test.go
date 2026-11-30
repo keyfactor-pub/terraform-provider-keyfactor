@@ -257,3 +257,17 @@ func TestUnitCertificateResourceUpdate_FormatChangeKeystoreOpensWithEnrollmentPa
 		assert.Equal(t, "pfx", out.CertificateFormat.Value)
 	})
 }
+
+// DER is accepted as a CSR enrollment format but nothing produces it: the certificate attributes are PEM
+// whatever the value. The description listed it as a valid CSR option, with no hint that it has no effect.
+func TestUnitCertificateResource_CertificateFormatDescriptionSaysDERIsNotImplemented(t *testing.T) {
+	schema, d := resourceCommandCertificateType{}.GetSchema(context.Background())
+	require.False(t, d.HasError(), "%v", d)
+
+	desc := schema.Attributes["certificate_format"].Description
+	assert.Contains(t, desc, "`PEM` and `DER`", "DER is still accepted")
+	assert.Contains(t, desc, "`DER` is not implemented")
+	assert.Contains(t, desc, "returned in PEM")
+	assert.NotContains(t, desc, "Valid CSR enrollment options are")
+	assert.True(t, stringContains(VALID_CSR_CERTIFICATE_FORMATS, "DER"), "the validation still accepts DER")
+}

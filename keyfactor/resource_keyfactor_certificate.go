@@ -406,7 +406,7 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				Description: "Optional: The output format to return the enrolled certificate in. " +
 					"Valid PFX enrollment options are: `PEM`, `PFX`, `JKS` and `ZIP` (case-insensitive). " +
 					"`STORE` is also accepted for PFX enrollment, but it is an internal value that behaves the same as `PEM` (it is what an unset value resolves to) and should not be set. " +
-					"Valid CSR enrollment options are `PEM` and `DER`. Defaults to: `PEM`",
+					"CSR enrollment accepts `PEM` and `DER`, but the certificate is returned in PEM either way: `DER` is not implemented, and the certificate attributes (`certificate_pem`, `certificate_chain` and `ca_certificate`) are always PEM. Defaults to: `PEM`",
 				//Validators: []tfsdk.AttributeValidator{},
 			},
 			"metadata": {

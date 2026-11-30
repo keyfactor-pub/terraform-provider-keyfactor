@@ -71,7 +71,7 @@ func (r dataSourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Sche
 			"agent_identifier": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Can be either ClientMachine or the Keyfactor Command GUID of the orchestrator to use for managing the certificate store. The agent must support the certificate store type and be approved.",
+				Description: "Keyfactor Command GUID of the orchestrator assigned to the certificate store, as returned by Command (read-only). This is the same value as `agent_id`.",
 			},
 			"agent_assigned": {
 				Type:     types.BoolType,

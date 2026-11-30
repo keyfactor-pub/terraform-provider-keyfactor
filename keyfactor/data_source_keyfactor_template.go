@@ -17,12 +17,12 @@ type dataSourceCertificateTemplateType struct{}
 func (d dataSourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Schema, diag.Diagnostics) {
 	// Build from the resource schema, adding identifier and making all fields Computed.
 	return tfsdk.Schema{
-		Description: "Reads a Keyfactor Command Certificate Template by name (common name or display name) or integer ID.",
+		Description: "Reads a Keyfactor Command Certificate Template by integer ID, common name, template name or display name.",
 		Attributes: map[string]tfsdk.Attribute{
 			"identifier": {
 				Type:        types.StringType,
 				Required:    true,
-				Description: "Common name, display name, or integer ID of the template to look up.",
+				Description: "Integer ID, common name, template name or display name of the template to look up. A value made up only of digits is always treated as the integer ID. Names are matched case-insensitively against the common name, template name and display name; if more than one template matches, the first one Command returns is used. The data source fails if no template matches.",
 			},
 			"id": {
 				Type:        types.Int64Type,
@@ -70,7 +70,7 @@ func (d dataSourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.S
 				Computed:    true,
 			},
 			"configuration_tenant": {
-				Description: "Configuration tenant of the template.",
+				Description: "Configuration tenant the template belongs to, as reported by Command.",
 				Type:        types.StringType,
 				Computed:    true,
 			},
@@ -85,7 +85,7 @@ func (d dataSourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.S
 				Computed:    true,
 			},
 			"key_retention": {
-				Description: "Key retention policy: 0=None, 1=SettingDriven, 2=Always, 3=Never.",
+				Description: "Key retention policy: 0=None (Command also calls this Disabled), 1=Indefinite, 2=AfterExpiration, 3=FromIssuance.",
 				Type:        types.Int64Type,
 				Computed:    true,
 			},
@@ -97,7 +97,7 @@ func (d dataSourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.S
 			"allowed_enrollment_types": {
 				Type:        types.Int64Type,
 				Computed:    true,
-				Description: "Bitmask: 0=none, 1=PFX, 2=CSR, 3=both.",
+				Description: "Bitmask of allowed enrollment types: 1=PFX enrollment, 2=CSR enrollment, 4=CSR generation. Add the values to combine them (0=none, 3=PFX and CSR enrollment, 7=all three). Command deprecates this template field in v25+ in favor of enrollment patterns.",
 			},
 			"use_allowed_requesters": {
 				Description: "Whether enrollment is restricted to specific requesters.",
@@ -185,9 +185,9 @@ func (d dataSourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.S
 				Description: "Supported key algorithms reported by the CA.",
 				Computed:    true,
 				Attributes: tfsdk.ListNestedAttributes(map[string]tfsdk.Attribute{
-					"algorithm":   {Type: types.StringType, Computed: true, Description: "Name of the key algorithm (for example `RSA` or `ECC`)."},
+					"algorithm":   {Type: types.StringType, Computed: true, Description: "Name of the key algorithm as reported by Command (for example `RSA`, `ECDSA`, `Ed25519` or `Ed448`)."},
 					"bit_lengths": {Type: types.ListType{ElemType: types.Int64Type}, Computed: true, Description: "Key bit lengths supported for the algorithm."},
-					"curves":      {Type: types.ListType{ElemType: types.StringType}, Computed: true, Description: "Curve names supported for the algorithm (ECC only)."},
+					"curves":      {Type: types.ListType{ElemType: types.StringType}, Computed: true, Description: "Curve OIDs supported for the algorithm, where applicable (for example for `ECDSA`)."},
 				}),
 			},
 

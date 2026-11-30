@@ -568,13 +568,17 @@ func (r dataSourceCertificate) Read(
 	revoked, expired, _, cDiags = checkCertDiags(ctx, certGetResp, warningDays, leaf)
 	response.Diagnostics.Append(cDiags...)
 
-	var revEffDate string
+	var (
+		revEffDate string
+		requestID  int
+	)
 	if certGetResp != nil {
 		caName = certGetResp.CertificateAuthorityName
 		certificateID = certGetResp.Id
 		templateName = certGetResp.TemplateName
 		metadata = flattenMetadata(certGetResp.Metadata)
 		revEffDate = certGetResp.RevocationEffDate
+		requestID = certGetResp.CertRequestId
 	}
 
 	tflog.Debug(ctx, "Creating state object for certificate.")
@@ -621,6 +625,7 @@ func (r dataSourceCertificate) Read(
 		},
 		Metadata:            metadata,
 		CertificateId:       types.Int64{Value: int64(certificateID), Null: isNullId(certificateID)},
+		RequestId:           types.Int64{Value: int64(requestID), Null: isNullId(requestID)},
 		CollectionId:        state.CollectionId,
 		FriendlyName:        state.FriendlyName,
 		UseCNAsFriendlyName: state.UseCNAsFriendlyName,

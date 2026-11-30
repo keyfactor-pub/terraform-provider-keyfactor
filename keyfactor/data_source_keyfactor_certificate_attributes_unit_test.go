@@ -1,7 +1,9 @@
 package keyfactor
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/Keyfactor/keyfactor-go-client/v3/api"
 	"github.com/stretchr/testify/assert"
@@ -65,5 +67,62 @@ func TestUnitDataSourceCertificate_CommandRequestIDIsPopulated(t *testing.T) {
 
 		require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
 		assert.True(t, out.RequestId.Null, "a zero request ID is reported as null")
+	})
+}
+
+// is_expired must report whether the certificate is expired. checkCertDiags returns (revoked, expiring,
+// expired), and the data source bound the second result, "expiring", to is_expired: a certificate inside
+// the warning window reported is_expired = true, and a certificate that had really expired reported false.
+func TestUnitDataSourceCertificate_IsExpiredReportsExpiry(t *testing.T) {
+	t.Run("valid for a long time", func(t *testing.T) {
+		f := newFakeCertLookupCommandValidity(t, time.Now().Add(-time.Hour), time.Now().Add(365*24*time.Hour))
+		resp, out := f.lookup(t, "", "")
+
+		require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+		assert.False(t, out.IsExpired.Value)
+	})
+
+	t.Run("expiring inside the warning window is not expired", func(t *testing.T) {
+		f := newFakeCertLookupCommandValidity(t, time.Now().Add(-time.Hour), time.Now().Add(10*24*time.Hour))
+		resp, out := f.lookup(t, "", "")
+
+		require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+		assert.False(t, out.IsExpired.Value, "a certificate that is only about to expire is not expired")
+	})
+
+	t.Run("expired", func(t *testing.T) {
+		f := newFakeCertLookupCommandValidity(t, time.Now().Add(-48*time.Hour), time.Now().Add(-time.Hour))
+		resp, out := f.lookup(t, "", "")
+
+		require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+		assert.True(t, out.IsExpired.Value, "an expired certificate must report is_expired = true")
+	})
+}
+
+// checkCertDiags tolerates a nil Command response (it warns that revocation cannot be checked) but then
+// dereferenced it for the thumbprint in the expired and expiring warnings.
+func TestUnitCheckCertDiags_NilCommandResponseDoesNotPanic(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("expired", func(t *testing.T) {
+		f := newFakeCertLookupCommandValidity(t, time.Now().Add(-48*time.Hour), time.Now().Add(-time.Hour))
+		require.NotPanics(t, func() {
+			revoked, expiring, expired, diags := checkCertDiags(ctx, nil, DEFAULT_EXPIRY_WARNING_DAYS, f.cert)
+			assert.False(t, revoked)
+			assert.False(t, expiring)
+			assert.True(t, expired)
+			assert.False(t, diags.HasError())
+		})
+	})
+
+	t.Run("expiring", func(t *testing.T) {
+		f := newFakeCertLookupCommandValidity(t, time.Now().Add(-time.Hour), time.Now().Add(10*24*time.Hour))
+		require.NotPanics(t, func() {
+			revoked, expiring, expired, diags := checkCertDiags(ctx, nil, DEFAULT_EXPIRY_WARNING_DAYS, f.cert)
+			assert.False(t, revoked)
+			assert.True(t, expiring)
+			assert.False(t, expired)
+			assert.False(t, diags.HasError())
+		})
 	})
 }

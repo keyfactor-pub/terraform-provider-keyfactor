@@ -2913,6 +2913,17 @@ func checkCertDiags(
 		}
 	}
 
+	// How the warnings name the certificate. cert is nil when Command's response is not available (see the
+	// warning above), so fall back to the thumbprint of the parsed certificate.
+	certLabel := "unknown"
+	if cert != nil && cert.Thumbprint != "" {
+		certLabel = cert.Thumbprint
+	} else if leaf != nil {
+		if tp, tpErr := api.GetCertificateThumbprint(leaf); tpErr == nil && tp != "" {
+			certLabel = tp
+		}
+	}
+
 	var expDate *string
 	expired, expDate = isExpired(ctx, leaf)
 	if expired {
@@ -2920,7 +2931,7 @@ func checkCertDiags(
 		diags.AddWarning(
 			"Certificate Expired",
 			fmt.Sprintf(
-				"Certificate '%s' is expired as of %s. Please renew the certificate.", cert.Thumbprint, *expDate,
+				"Certificate '%s' is expired as of %s. Please renew the certificate.", certLabel, *expDate,
 			),
 		)
 		return revoked, expiring, expired, diags
@@ -2935,7 +2946,7 @@ func checkCertDiags(
 			"Certificate Expiring Soon",
 			fmt.Sprintf(
 				"Certificate '%s' is expiring soon on `%s` in `%d` days. Please renew the certificate.",
-				cert.Thumbprint,
+				certLabel,
 				*expDate,
 				*remDays,
 			),

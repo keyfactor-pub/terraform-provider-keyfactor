@@ -49,7 +49,7 @@ resource "keyfactor_role" "kf_terraform_role" {
 ### Required
 
 - `description` (String) A string containing the description of the role in Keyfactor
-- `name` (String) An string associated with a Keyfactor security role.
+- `name` (String) A string associated with a Keyfactor security role.
 
 ### Optional
 

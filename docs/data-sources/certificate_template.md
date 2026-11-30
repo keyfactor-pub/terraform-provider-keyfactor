@@ -3,12 +3,12 @@
 page_title: "keyfactor_certificate_template Data Source - terraform-provider-keyfactor"
 subcategory: ""
 description: |-
-  Reads a Keyfactor Command Certificate Template by name (common name or display name) or integer ID.
+  Reads a Keyfactor Command Certificate Template by integer ID, common name, template name or display name.
 ---
 
 # keyfactor_certificate_template (Data Source)
 
-Reads a Keyfactor Command Certificate Template by name (common name or display name) or integer ID.
+Reads a Keyfactor Command Certificate Template by integer ID, common name, template name or display name.
 
 ## Example Usage
 
@@ -29,16 +29,16 @@ data "keyfactor_certificate_template" "by_id" {
 
 ### Required
 
-- `identifier` (String) Common name, display name, or integer ID of the template to look up.
+- `identifier` (String) Integer ID, common name, template name or display name of the template to look up. A value made up only of digits is always treated as the integer ID. Names are matched case-insensitively against the common name, template name and display name; if more than one template matches, the first one Command returns is used. The data source fails if no template matches.
 
 ### Read-Only
 
 - `allow_one_click_renewals` (Boolean) Whether one-click renewals are allowed.
-- `allowed_enrollment_types` (Number) Bitmask: 0=none, 1=PFX, 2=CSR, 3=both.
+- `allowed_enrollment_types` (Number) Bitmask of allowed enrollment types: 1=PFX enrollment, 2=CSR enrollment, 4=CSR generation. Add the values to combine them (0=none, 3=PFX and CSR enrollment, 7=all three). Command deprecates this template field in v25+ in favor of enrollment patterns.
 - `allowed_requesters` (List of String) List of security roles allowed to enroll.
 - `certificate_cleanup_enabled` (Boolean) Whether expired certificate cleanup is enabled (Command v25+).
 - `common_name` (String) Short name (common name) of the template.
-- `configuration_tenant` (String) Configuration tenant of the template.
+- `configuration_tenant` (String) Configuration tenant the template belongs to, as reported by Command.
 - `delete_with_archived_key` (Boolean) Whether to delete certificates with archived keys during cleanup (Command v25+).
 - `display_name` (String) Display name of the template as defined in the CA.
 - `enrollment_fields` (Attributes List) Custom enrollment fields for CSR/PFX enrollment. (see [below for nested schema](#nestedatt--enrollment_fields))
@@ -48,7 +48,7 @@ data "keyfactor_certificate_template" "by_id" {
 - `id` (Number) Integer ID of the certificate template.
 - `key_algorithms` (Attributes List) Supported key algorithms reported by the CA. (see [below for nested schema](#nestedatt--key_algorithms))
 - `key_archival` (Boolean) Whether key archival is configured on the template.
-- `key_retention` (Number) Key retention policy: 0=None, 1=SettingDriven, 2=Always, 3=Never.
+- `key_retention` (Number) Key retention policy: 0=None (Command also calls this Disabled), 1=Indefinite, 2=AfterExpiration, 3=FromIssuance.
 - `key_retention_days` (Number) Number of days to retain private keys.
 - `key_size` (String) Minimum key size from the CA.
 - `key_type` (String) Key type from the CA (e.g. RSA, ECC).
@@ -92,9 +92,9 @@ Read-Only:
 
 Read-Only:
 
-- `algorithm` (String) Name of the key algorithm (for example `RSA` or `ECC`).
+- `algorithm` (String) Name of the key algorithm as reported by Command (for example `RSA`, `ECDSA`, `Ed25519` or `Ed448`).
 - `bit_lengths` (List of Number) Key bit lengths supported for the algorithm.
-- `curves` (List of String) Curve names supported for the algorithm (ECC only).
+- `curves` (List of String) Curve OIDs supported for the algorithm, where applicable (for example for `ECDSA`).
 
 
 <a id="nestedatt--metadata_fields"></a>

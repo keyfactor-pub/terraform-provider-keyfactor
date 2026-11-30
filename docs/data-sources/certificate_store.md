@@ -19,7 +19,7 @@ provider "keyfactor" {
   hostname = "mykfinstance.kfdelivery.com"
 }
 
-# Both client_machine and store_path are required to do a lookup
+# Look the store up by client_machine and store_path (both are required unless `id` is set)
 data "keyfactor_certificate_store" "k8s_cluster_store_lookup" {
   client_machine = "192.168.0.4"
   store_path     = "/home/azureuser/certs"
@@ -49,7 +49,7 @@ data "keyfactor_certificate_store" "k8s_cluster_store_lookup" {
 ### Read-Only
 
 - `agent_id` (String) String indicating the Keyfactor Command GUID of the orchestrator assigned to the certificate store.
-- `agent_identifier` (String) Can be either ClientMachine or the Keyfactor Command GUID of the orchestrator to use for managing the certificate store. The agent must support the certificate store type and be approved.
+- `agent_identifier` (String) Keyfactor Command GUID of the orchestrator assigned to the certificate store, as returned by Command (read-only). This is the same value as `agent_id`.
 - `container_id` (Number) Container identifier of the store's associated certificate store container.
 - `display_name` (String) Display name of the certificate store.
 - `server_password` (String, Sensitive) The password to access the host of the certificate store. In Keyfactor Command this is the `ServerPassword` field found in the store type `Properties`. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.

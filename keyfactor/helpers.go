@@ -2752,6 +2752,23 @@ func effectiveCertificateFormat(format string) string {
 	return f
 }
 
+// keystoreRecoveryPassword returns the password to recover a certificate's keystore with when the resource
+// already holds one: the configured key_password, otherwise the enrollment_password kept in state (which is
+// the password the stored pfx, jks and zip were protected with at enrollment). It returns "" when neither is
+// set, and the caller then has to generate one.
+//
+// Recovering with anything else leaves enrollment_password (which the resource keeps as it is) unable to
+// open the refreshed keystore.
+func keystoreRecoveryPassword(keyPassword, enrollmentPassword types.String) string {
+	if !keyPassword.IsNull() && !keyPassword.IsUnknown() && keyPassword.Value != "" {
+		return keyPassword.Value
+	}
+	if !enrollmentPassword.IsNull() && !enrollmentPassword.IsUnknown() && enrollmentPassword.Value != "" {
+		return enrollmentPassword.Value
+	}
+	return ""
+}
+
 // determineCertificateIdType determines if the given ID is a certificate Thumbprint or CN.
 func determineCertificateIdType(certID string) (thumbprint, commonName string) {
 	if len(certID) == CERTIFICATE_THUMBPRINT_LENGTH {

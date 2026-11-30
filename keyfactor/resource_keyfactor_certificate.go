@@ -1022,12 +1022,32 @@ func (r resourceCommandCertificate) Read(
 		certificateFormat = DEFAULT_CERTIFICATE_ENROLLMENT_FORMAT
 	}
 	outputFormat := effectiveCertificateFormat(certificateFormat)
+
+	// The password the keystore is recovered with: key_password, else the enrollment_password already in
+	// state (it is kept as it is below, so it has to be the one that protects the refreshed pfx, jks and
+	// zip). RecoverCertificate requires a non-empty password (it encrypts the PFX response with it), so
+	// generate one if neither stored password is available.
+	recoverPassword := keystoreRecoveryPassword(state.KeyPassword, state.EnrollmentPassword)
+	generatedRecoverPassword := false
+	if recoverPassword == "" {
+		generated, pwErr := generatePassword(PFXPasswordLength, PFXPasswordSpecialChars, PFXPasswordDigits, PFXPasswordUpperCases)
+		if pwErr != nil {
+			response.Diagnostics.AddError(
+				ERR_SUMMARY_CERTIFICATE_RESOURCE_READ,
+				fmt.Sprintf("Unable to generate a private key recovery password: %s", pwErr),
+			)
+			return
+		}
+		recoverPassword = generated
+		generatedRecoverPassword = true
+	}
+
 	// Attempt to recover or download certificate from Command
 	leafPEM, chainPEM, pKeyPEM, rawData, rDiags := recoverOrDownloadCertificate(
 		ctx,
 		certificateID,
 		collectionIdInt,
-		state.KeyPassword.Value,
+		recoverPassword,
 		r.p.client,
 		certificateFormat,
 	)
@@ -1036,25 +1056,8 @@ func (r resourceCommandCertificate) Read(
 	// do a secondary PFX recovery attempt so that private_key stays populated in
 	// state and drift-check doesn't report "changed outside Terraform".
 	if pKeyPEM == "" && certGetResp != nil && certGetResp.HasPrivateKey {
-		recoverPwd := state.KeyPassword.Value
-		if recoverPwd == "" {
-			recoverPwd = state.EnrollmentPassword.Value
-		}
-		// RecoverCertificate requires a non-empty password (it encrypts the PFX
-		// response with it). Generate one if neither stored password is available.
-		if recoverPwd == "" {
-			generated, pwErr := generatePassword(PFXPasswordLength, PFXPasswordSpecialChars, PFXPasswordDigits, PFXPasswordUpperCases)
-			if pwErr != nil {
-				response.Diagnostics.AddError(
-					ERR_SUMMARY_CERTIFICATE_RESOURCE_READ,
-					fmt.Sprintf("Unable to generate a private key recovery password: %s", pwErr),
-				)
-				return
-			}
-			recoverPwd = generated
-		}
 		pKeyPEM, _, _, _, _ = recoverPrivateKeyFromKeyfactorCommand(
-			ctx, certificateID, collectionIdInt, recoverPwd, r.p.client, "PFX",
+			ctx, certificateID, collectionIdInt, recoverPassword, r.p.client, "PFX",
 		)
 	}
 
@@ -1465,6 +1468,13 @@ func (r resourceCommandCertificate) Read(
 		result.PEMCACert = types.String{Value: chainPEM, Null: isNullString(chainPEM)}
 		result.PEMChain = types.String{Value: fullChain, Null: isNullString(fullChain)}
 		result.PrivateKey = types.String{Value: pKeyPEM, Null: isNullString(pKeyPEM)}
+	}
+
+	// No password was stored, so the keystore that was just recovered is protected by the one generated
+	// above: report it as enrollment_password, or nothing could open the stored pfx, jks or zip. (For PEM
+	// the password protects nothing that is stored, so enrollment_password is left as it is.)
+	if generatedRecoverPassword && rawData != nil && *rawData != "" && (outputFormat == "PFX" || outputFormat == "JKS" || outputFormat == "ZIP") {
+		result.EnrollmentPassword = types.String{Value: recoverPassword}
 	}
 
 	// ca_certificate is public issuer information that never changes for a given
@@ -1951,7 +1961,9 @@ func (r resourceCommandCertificate) Update(
 				ctx,
 				int(state.CertificateId.Value),
 				int(plan.CollectionId.Value),
-				plan.KeyPassword.Value,
+				// Update keeps enrollment_password as it is, so the new keystore has to be protected by it
+				// when key_password is not set.
+				keystoreRecoveryPassword(plan.KeyPassword, state.EnrollmentPassword),
 				r.p.client,
 				effectivePlanFmt,
 			)

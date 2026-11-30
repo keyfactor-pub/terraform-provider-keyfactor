@@ -227,6 +227,7 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Optional: true,
 				Description: fmt.Sprintf(
 					"Skip TLS verification when connecting to Keyfactor Command API and identity provider. "+
+						"A value set here, `true` or `false`, always takes precedence over the environment variable. "+
 						DefaultValMsg+" "+EnvVarUsage, false, auth_providers.EnvKeyfactorSkipVerify,
 				),
 			},
@@ -455,19 +456,23 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 	}
 	ctx = tflog.SetField(ctx, "api_path", apiPath)
 
-	tflog.Debug(ctx, "Resolving TLS skip verify from environment variables")
-	skipVerify, svOk := os.LookupEnv(auth_providers.EnvKeyfactorSkipVerify)
-	var skipVerifyBool bool
-	if c.SkipTLSVerify.Value {
-		tflog.Debug(ctx, "Using TLS skip verify from provider configuration")
-		skipVerifyBool = true
-	} else if svOk {
-		//convert to bool
-		tflog.Debug(ctx, "Using TLS skip verify from environment variables")
-		skipVerify = strings.ToLower(skipVerify)
-		skipVerifyBool = skipVerify == "true" || skipVerify == "1" || skipVerify == "yes" || skipVerify == "y" || skipVerify == "t"
+	// Precedence: provider configuration (true or false) > environment variable > false.
+	tflog.Debug(ctx, "Resolving TLS skip verify from provider configuration and environment variables")
+	skipVerifyEnv, svOk := os.LookupEnv(auth_providers.EnvKeyfactorSkipVerify)
+	skipVerifyBool, skipVerifyLog := resolveSkipTLSVerify(c.SkipTLSVerify, skipVerifyEnv, svOk)
+	tflog.Debug(ctx, skipVerifyLog)
+	if skipVerifyBool {
+		tflog.Warn(ctx, "TLS certificate verification is disabled for connections to Keyfactor Command and its identity provider")
 	}
-	ctx = tflog.SetField(ctx, "skip_verify", skipVerify)
+	// keyfactor-auth-client-go re-reads KEYFACTOR_SKIP_VERIFY on every authentication and lets it override what
+	// is configured here; make it agree with the decision above (see syncSkipVerifyEnv).
+	if svErr := syncSkipVerifyEnv(skipVerifyBool, svOk); svErr != nil {
+		errMsg := fmt.Sprintf("unable to apply `skip_tls_verify` to the %s environment variable: %s", auth_providers.EnvKeyfactorSkipVerify, svErr)
+		tflog.Error(ctx, errMsg)
+		d.AddError("TLS configuration error", errMsg)
+		return nil, d
+	}
+	ctx = tflog.SetField(ctx, "skip_verify", skipVerifyBool)
 
 	tflog.Debug(ctx, "Resolving command client timeout from environment variables")
 	clientTimeoutStr, tOk := os.LookupEnv(auth_providers.EnvKeyfactorClientTimeout)

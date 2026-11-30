@@ -54,6 +54,7 @@
 - fix: the `keyfactor_certificate` data source now populates `certificate_template` whenever Command returns the certificate's template name; before, it was always null, because the attribute was also cleared whenever an enrollment pattern value was present and that value is always set (`0` when the certificate has no pattern)
 - fix: the `keyfactor_certificate` data source now populates `command_request_id` from the certificate's Command request ID; it was never set, so it was always `0`. It is null when Command returns no request ID
 - fix: the `keyfactor_certificate` data source's `is_expired` now reports whether the certificate has expired. It was bound to the "expiring soon" result instead, so a certificate inside the `expiry_warning_days` window reported `is_expired = true` and a certificate that had actually expired reported `false`. The expired and expiring warnings also no longer fail with a nil pointer dereference when Command's certificate response is not available
+- fix: the `keyfactor_certificate` resource now refreshes a `certificate_format` written in lower or mixed case (`pfx`, `Jks`) as that format. `Read` only recognised the upper-case values, so `pfx` refreshed as PEM and `pfx`, `jks` and `zip` read back null; the configured value is still stored as written
 - chore: the `keyfactor_certificate` data source's `csr` attribute is deprecated. It was never populated, and Command does not return a certificate's CSR when it is looked up; it is always null
 
 ## Certificate Deployments

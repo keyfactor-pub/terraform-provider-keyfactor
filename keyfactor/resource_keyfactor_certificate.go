@@ -1014,10 +1014,14 @@ func (r resourceCommandCertificate) Read(
 		tflog.Warn(ctx, fmt.Sprintf("Failed to retrieve certificate from GET /Certificates/%d", certificateID))
 	}
 
-	certificateFormat := state.CertificateFormat.Value
+	// certificate_format is not case-sensitive and is stored as it was written ("pfx"), so the value is
+	// normalised before anything branches on it: certificateFormat is what Command is asked for, and
+	// outputFormat ("PEM" for an unset or STORE format) decides which attributes are populated.
+	certificateFormat := strings.ToUpper(strings.TrimSpace(state.CertificateFormat.Value))
 	if certificateFormat == "" {
 		certificateFormat = DEFAULT_CERTIFICATE_ENROLLMENT_FORMAT
 	}
+	outputFormat := effectiveCertificateFormat(certificateFormat)
 	// Attempt to recover or download certificate from Command
 	leafPEM, chainPEM, pKeyPEM, rawData, rDiags := recoverOrDownloadCertificate(
 		ctx,
@@ -1436,7 +1440,7 @@ func (r resourceCommandCertificate) Read(
 		result.OrganizationalUnit = state.OrganizationalUnit
 	}
 
-	switch certificateFormat {
+	switch outputFormat {
 	case "PEM":
 		result.PEM = types.String{Value: leafPEM, Null: isNullString(leafPEM)}
 		result.PEMCACert = types.String{Value: chainPEM, Null: isNullString(chainPEM)}
@@ -1456,7 +1460,7 @@ func (r resourceCommandCertificate) Read(
 		}
 	default:
 		// should never happen due to validation
-		tflog.Warn(ctx, fmt.Sprintf("Unknown certificate format '%s'", certificateFormat))
+		tflog.Warn(ctx, fmt.Sprintf("Unknown certificate format '%s'", state.CertificateFormat.Value))
 		result.PEM = types.String{Value: leafPEM, Null: isNullString(leafPEM)}
 		result.PEMCACert = types.String{Value: chainPEM, Null: isNullString(chainPEM)}
 		result.PEMChain = types.String{Value: fullChain, Null: isNullString(fullChain)}

@@ -111,8 +111,36 @@ func serveOrchestratorJobs(w http.ResponseWriter, r *http.Request, scheduled []a
 		}
 	}
 	lo, hi := paged(len(rows))
-	out := append([]api.JobHistoryEntry{}, rows[lo:hi]...)
+	out := make([]map[string]interface{}, 0, hi-lo)
+	for _, h := range rows[lo:hi] {
+		out = append(out, historyRowWire(h))
+	}
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+// historyRowWire is a JobHistory row the way Command's v1 endpoint serializes it: Status and Result as the
+// enum NAMES ("Completed", "Success"), not as numbers (verified against Command 25.5.1 on kfclab). The fake
+// used to marshal api.JobHistoryEntry directly (numbers), which hid that the client could not decode the real
+// response.
+func historyRowWire(h api.JobHistoryEntry) map[string]interface{} {
+	statusNames := map[int]string{
+		api.JobStatusInProcess: "InProcess", api.JobStatusCompleted: "Completed", api.JobStatusCompletedWillRetry: "CompletedWillRetry",
+	}
+	resultNames := map[int]string{
+		api.JobResultSuccess: "Success", api.JobResultWarning: "Warning", api.JobResultFailure: "Failure",
+	}
+	name := func(names map[int]string, v int) string {
+		if n, ok := names[v]; ok {
+			return n
+		}
+		return "Unknown"
+	}
+	return map[string]interface{}{
+		"JobHistoryId": h.JobHistoryId, "JobId": h.JobId, "JobType": h.JobType, "AgentMachine": h.AgentMachine,
+		"ClientMachine": h.ClientMachine, "StorePath": h.StorePath, "OperationStart": h.OperationStart,
+		"OperationEnd": h.OperationEnd, "Message": h.Message,
+		"Status": name(statusNames, h.Status), "Result": name(resultNames, h.Result),
+	}
 }
 
 // stateModel reads the deployment out of a state.

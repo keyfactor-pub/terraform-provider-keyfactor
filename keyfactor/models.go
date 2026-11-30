@@ -263,6 +263,27 @@ type DataCommandCertificate struct {
 // Must be called before every State.Set() on a CommandCertificate.
 func (c *CommandCertificate) syncTfId() { c.TfId = c.ID }
 
+// setKeystore stores data, a recovered keystore, as the pfx, jks or zip attribute that matches format, and
+// reports whether it did. It stores nothing, and reports false, when there is no data or format is not a
+// keystore format.
+func (c *CommandCertificate) setKeystore(format string, data *string) bool {
+	if data == nil || *data == "" {
+		return false
+	}
+	value := types.String{Value: *data}
+	switch effectiveCertificateFormat(format) {
+	case "PFX":
+		c.PFX = value
+	case "JKS":
+		c.JKS = value
+	case "ZIP":
+		c.Zip = value
+	default:
+		return false
+	}
+	return true
+}
+
 // syncTfId copies the ID (identifier) value to the TfId (id) field.
 // Must be called before every State.Set() on a DataCommandCertificate.
 func (c *DataCommandCertificate) syncTfId() { c.TfId = c.ID }

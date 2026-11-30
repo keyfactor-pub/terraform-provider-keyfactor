@@ -562,10 +562,10 @@ func (r dataSourceCertificate) Read(
 	var (
 		revoked bool
 		expired bool
-		//expiring bool
-		cDiags diag.Diagnostics
+		cDiags  diag.Diagnostics
 	)
-	revoked, expired, _, cDiags = checkCertDiags(ctx, certGetResp, warningDays, leaf)
+	// checkCertDiags returns (revoked, expiring, expired, diags): is_expired is the third value, not the second.
+	revoked, _, expired, cDiags = checkCertDiags(ctx, certGetResp, warningDays, leaf)
 	response.Diagnostics.Append(cDiags...)
 
 	var (

@@ -6,3 +6,7 @@ terraform.tfstate.backup
 tf_state.json
 _import_pairs.txt
 .ed448_key.pem
+expiry_revoke_check/.bin/
+expiry_revoke_check/.terraformrc
+expiry_revoke_check/out/
+*.tfplan

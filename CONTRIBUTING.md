@@ -24,6 +24,48 @@ compile the provider, run `make build`, which will build the provider and place 
 The provider is configured to support debugging with a supported IDE or debugger. To enable this support, the binary
 can either be run with the `-debug` flag, or a supported [GoLang IDE can be configured](https://opencredo.com/blogs/running-a-terraform-provider-with-a-debugger/).
 
+### Docs gate
+The registry docs in `docs/` are generated (`make tfdocs`) from the provider schema, `templates/` and `examples/`, and
+must be current before anything is pushed or merged.
+
+| Target | Purpose |
+|--------|---------|
+| `make tfdocs` | Regenerate `docs/` with the pinned `tfplugindocs` (`TFPLUGINDOCS_VERSION` in `GNUmakefile`; works in git worktrees and on any architecture) and format `examples/` |
+| `make docs-check` | Format-check `examples/`, regenerate, validate, and fail if `docs/` or `examples/` differ from `HEAD`. CI (`generate` job) runs exactly this |
+| `make install-githooks` | Opt in to `githooks/pre-push`, which runs `make docs-check` before every push (`git push --no-verify` bypasses it; CI still checks) |
+| `make test-docs-gate` | Tests for the gate scripts (no network, no lab) |
+
+Never run a locally installed `tfplugindocs` and never pass `--provider-name keyfactor`: the Makefile passes
+`--provider-name terraform-provider-keyfactor` so every `page_title` stays stable.
+
+**Claude Code sessions** additionally require a clean docs review before `git push`, `gh pr create` and `gh pr merge`.
+The review is performed by the `tf-docs-reviewer` agent, which records an untracked marker (keyed on a hash of
+`docs/` + `examples/` + the `HEAD` tree, stored under the git common dir) with `make docs-review-mark`. Any review
+finding blocks until fixed or explicitly waived by the user. `make docs-review-scope` lists the pages to review
+(incremental since the last marker on the branch, or full) and `make docs-review-status` reports the marker state.
+`make docs-review-mark` is for the reviewer agent only, after a clean review; do not run it to get past the gate.
+The hook (`.claude/hooks/docs-gate.sh`) enforces that the steps happened, not that the review was correct; CI
+(`make docs-check`) is the deterministic backstop for generation. Register the hook in `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/docs-gate.sh",
+            "timeout": 900
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
 ### Running Acceptance Tests
 The Terraform Acceptance tests can be run using
 ```bash

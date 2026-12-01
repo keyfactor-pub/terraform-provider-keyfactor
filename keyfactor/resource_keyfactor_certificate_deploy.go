@@ -226,7 +226,7 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 				Type:          types.StringType,
 				Optional:      true,
 				Sensitive:     true,
-				Description:   "Password that protects PFX certificate, if the certificate was enrolled using PFX enrollment, or is password protected in general. This value cannot change, and Terraform will throw an error if a change is attempted.",
+				Description:   "Password that protects PFX certificate, if the certificate was enrolled using PFX enrollment, or is password protected in general. Changing this value forces the deployment to be replaced (destroyed and re-created).",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"job_parameters": {

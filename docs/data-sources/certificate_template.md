@@ -193,5 +193,3 @@ Read-Only:
 - `error` (String)
 - `regex` (String)
 - `subject_part` (String)
-
-

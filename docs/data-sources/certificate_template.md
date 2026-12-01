@@ -60,7 +60,7 @@ data "keyfactor_certificate_template" "by_id" {
 - `requires_approval` (Boolean) Whether certificate enrollments require approval.
 - `template_defaults` (Attributes List) Default values for subject fields. (see [below for nested schema](#nestedatt--template_defaults))
 - `template_name` (String) Display name of the template.
-- `template_policy` (Attributes) Enrollment policy settings for the template. (see [below for nested schema](#nestedatt--template_policy))
+- `template_policy` (Attributes) Enrollment policy settings of the template, as reported by Command. Output only: this attribute is computed and cannot be set in configuration. (see [below for nested schema](#nestedatt--template_policy))
 - `template_regexes` (Attributes List) Subject field regex validation rules. (see [below for nested schema](#nestedatt--template_regexes))
 - `time_after_expiration` (Number) Time after expiration before cleanup eligibility (Command v25+).
 - `time_after_expiration_units` (Number) Units for time_after_expiration: 0=Days, 1=Weeks, 2=Months (Command v25+).
@@ -123,23 +123,20 @@ Read-Only:
 <a id="nestedatt--template_policy"></a>
 ### Nested Schema for `template_policy`
 
-Optional:
+Read-Only:
 
 - `allow_key_reuse` (Boolean) Whether certificate key reuse is allowed.
 - `allow_wildcards` (Boolean) Whether wildcard SANs are allowed.
 - `certificate_owner_role` (Number) Certificate owner role: 0=None, 1=Requester, 2=Specified.
 - `default_certificate_owner_role_id` (Number) ID of the default certificate owner role.
+- `default_certificate_owner_role_name` (String) Name of the default certificate owner role (read-only).
 - `key_info` (Attributes) Key algorithm constraints for enrollment policy. (see [below for nested schema](#nestedatt--template_policy--key_info))
 - `rfc_enforcement` (Boolean) Whether RFC enforcement (require DNS SAN) is enabled.
-
-Read-Only:
-
-- `default_certificate_owner_role_name` (String) Name of the default certificate owner role (read-only).
 
 <a id="nestedatt--template_policy--key_info"></a>
 ### Nested Schema for `template_policy.key_info`
 
-Optional:
+Read-Only:
 
 - `ecdsa` (Attributes) ECDSA key constraints. (see [below for nested schema](#nestedatt--template_policy--key_info--ecdsa))
 - `ed25519` (Attributes) Ed25519 key constraints. (see [below for nested schema](#nestedatt--template_policy--key_info--ed25519))
@@ -149,7 +146,7 @@ Optional:
 <a id="nestedatt--template_policy--key_info--ecdsa"></a>
 ### Nested Schema for `template_policy.key_info.ecdsa`
 
-Optional:
+Read-Only:
 
 - `bit_lengths` (List of Number) Allowed ECDSA bit lengths.
 - `curves` (List of String) Allowed ECDSA curve OIDs.
@@ -158,7 +155,7 @@ Optional:
 <a id="nestedatt--template_policy--key_info--ed25519"></a>
 ### Nested Schema for `template_policy.key_info.ed25519`
 
-Optional:
+Read-Only:
 
 - `bit_lengths` (List of Number) Allowed Ed25519 bit lengths.
 - `curves` (List of String) Allowed curves (unused for Ed25519).
@@ -167,7 +164,7 @@ Optional:
 <a id="nestedatt--template_policy--key_info--ed448"></a>
 ### Nested Schema for `template_policy.key_info.ed448`
 
-Optional:
+Read-Only:
 
 - `bit_lengths` (List of Number) Allowed Ed448 bit lengths.
 - `curves` (List of String) Allowed curves (unused for Ed448).
@@ -176,7 +173,7 @@ Optional:
 <a id="nestedatt--template_policy--key_info--rsa"></a>
 ### Nested Schema for `template_policy.key_info.rsa`
 
-Optional:
+Read-Only:
 
 - `bit_lengths` (List of Number) Allowed RSA bit lengths.
 - `curves` (List of String) Allowed curves (unused for RSA).

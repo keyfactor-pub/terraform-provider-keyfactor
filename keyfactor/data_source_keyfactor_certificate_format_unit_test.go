@@ -67,6 +67,13 @@ type fakeCertLookupCommand struct {
 	cert *x509.Certificate
 	key  *ecdsa.PrivateKey
 
+	// adjustGet, when set, edits the GET /Certificates/{id} response the fake serves (its template name,
+	// request ID, ...), on top of the defaults.
+	adjustGet func(*api.GetCertificateResponse)
+
+	// emptyKeystore makes a recovery answer with no keystore data (nothing for Command to recover).
+	emptyKeystore bool
+
 	mu          sync.Mutex
 	recoveries  int
 	password    string
@@ -75,13 +82,19 @@ type fakeCertLookupCommand struct {
 
 func newFakeCertLookupCommand(t *testing.T) *fakeCertLookupCommand {
 	t.Helper()
+	return newFakeCertLookupCommandValidity(t, time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour))
+}
+
+// newFakeCertLookupCommandValidity is newFakeCertLookupCommand with a certificate valid between notBefore and notAfter.
+func newFakeCertLookupCommandValidity(t *testing.T, notBefore, notAfter time.Time) *fakeCertLookupCommand {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(42),
 		Subject:      pkix.Name{CommonName: "lookup.example.com"},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(24 * time.Hour),
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
 		DNSNames:     []string{"lookup.example.com"},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
@@ -104,6 +117,10 @@ func (f *fakeCertLookupCommand) server(t *testing.T) *httptest.Server {
 			f.password = body.Password
 			f.formatAsked = r.Header.Get("x-certificateformat")
 			f.mu.Unlock()
+			if f.emptyKeystore {
+				_ = json.NewEncoder(w).Encode(map[string]string{"PFX": "", "FileName": "cert"})
+				return
+			}
 			pfx, err := pkcs12.Encode(rand.Reader, f.key, f.cert, nil, body.Password)
 			if err != nil {
 				w.WriteHeader(http.StatusInternalServerError)
@@ -111,12 +128,16 @@ func (f *fakeCertLookupCommand) server(t *testing.T) *httptest.Server {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]string{"PFX": base64.StdEncoding.EncodeToString(pfx), "FileName": "cert"})
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/Certificates/"):
-			_ = json.NewEncoder(w).Encode(api.GetCertificateResponse{
+			resp := api.GetCertificateResponse{
 				Id:           7,
 				Thumbprint:   "AABBCC",
 				SerialNumber: "42",
 				ContentBytes: base64.StdEncoding.EncodeToString(f.cert.Raw),
-			})
+			}
+			if f.adjustGet != nil {
+				f.adjustGet(&resp)
+			}
+			_ = json.NewEncoder(w).Encode(resp)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"Message":"not found"}`))
@@ -340,4 +361,29 @@ func TestUnitDataSourceCertificate_PEMMatchesTheCertificate(t *testing.T) {
 	block, _ := pem.Decode([]byte(out.PEM.Value))
 	require.NotNil(t, block)
 	assert.Equal(t, f.cert.Raw, block.Bytes)
+}
+
+// When Command returns no keystore data the pfx, jks or zip attribute is null, and enrollment_password must
+// not report the password that was generated for the recovery: it protects nothing that is returned. The
+// keystore branches only checked that the recovered data was not nil, so an empty keystore was reported
+// as null alongside a generated password, as the resource's `*rawData != ""` guard already prevents.
+//
+// Only ZIP can be exercised: keyfactor-go-client's RecoverCertificate dereferences a nil error (and panics)
+// when the PFX field of the response is empty for the PFX and JKS formats, before it returns the empty data,
+// so those two guards cannot be reached through the client.
+func TestUnitDataSourceCertificate_EmptyKeystoreReportsNoPassword(t *testing.T) {
+	for _, format := range []string{"ZIP"} {
+		t.Run(format, func(t *testing.T) {
+			f := newFakeCertLookupCommand(t)
+			f.emptyKeystore = true
+			resp, out := f.lookup(t, format, "")
+
+			require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+			assert.Equal(t, 1, f.recoveries, "the keystore was requested")
+			assert.False(t, isSet(out.PFX), "pfx")
+			assert.False(t, isSet(out.JKS), "jks")
+			assert.False(t, isSet(out.Zip), "zip")
+			assert.True(t, out.EnrollmentPassword.Null, "no generated password is reported with a null keystore")
+		})
+	}
 }

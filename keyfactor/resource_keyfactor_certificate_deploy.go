@@ -273,9 +273,11 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"redeploy": {
-				Type:        types.BoolType,
-				Optional:    true,
-				Description: "If true, the certificate will be redeployed to the store. If false, the certificate will be deployed only if it is not already deployed to the store.",
+				Type:     types.BoolType,
+				Optional: true,
+				Description: "Changing `redeploy` to `true` (from unset or `false`) replaces the deployment: it is destroyed (the certificate is removed from the store unless `skip_removal` is set) and created again. " +
+					"Leaving it `true` on later applies does nothing further, and changing it from `true` to `false` or unset does not replace the deployment. " +
+					"It does not change how a deployment is created: a certificate that is already deployed to the store (and alias) is adopted, with a warning, whatever the value of `redeploy`; it is not deployed again.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{
 					tfsdk.RequiresReplaceIf(
 						// The conditional function

@@ -121,6 +121,29 @@ Override any lab setting on the command line:
 make KEYFACTOR_ENV_FILE=~/.env_prod LAB_CA="PROD-OpenBao-PKI" LAB_PATTERN="" lifecycle
 ```
 
+### Expiry and revocation check (opt-in)
+
+`make lab-expiry-revoke-check` is **not** part of the harness. It uses its own small configuration in
+`expiry_revoke_check/` to show what makes `keyfactor_certificate` plan a replacement when a certificate is
+revoked or inside its renewal window. It enrolls five test certificates, revokes three of them out of band
+(`POST /Certificates/Revoke`), records `terraform plan` before and after (the second time with
+`renew_days` widened past the certificate's remaining validity), prints one row per case, and always ends by
+destroying everything and listing each certificate id with its final Command state.
+
+```bash
+make lab-expiry-revoke-check \
+  KEYFACTOR_ENV_FILE=<env file> \
+  EXPIRY_PROVIDER_BIN_DIR=<dir for the dev provider build> \
+  EXPIRY_OUT=<dir for plans and logs; they hold private keys, delete afterwards>
+```
+
+What it shows on the kfclab (30-day certificates): a revoked certificate plans no changes whether or not
+`renewal_config` is set (`is_revoked` is informational); a certificate inside the renewal window with
+`renewal_config` plans a replacement forced by `renewal_config.renew_eligible`, revoked or not; a certificate
+without `renewal_config` plans no changes. A certificate that has really expired cannot be produced on that lab
+without changing shared templates, so expiry is covered by the "inside the window" case, which takes the same
+code path (time left <= window).
+
 ## Certificate inventory
 
 | Resource | Common name | Key algorithm |

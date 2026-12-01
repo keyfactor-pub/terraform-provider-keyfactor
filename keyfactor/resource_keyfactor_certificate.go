@@ -476,7 +476,7 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 				Type:          types.StringType,
 				Computed:      true,
 				Sensitive:     true,
-				Description:   "PEM formatted private key, returned if the certificate template has KeyRetention set to a value other than None and the certificate was not enrolled using a CSR. The PEM type depends on the key algorithm: `RSA PRIVATE KEY` (PKCS#1) for RSA keys, `EC PRIVATE KEY` (SEC1) for ECC keys, and `OPENSSH PRIVATE KEY` for Ed25519 keys (the block holds the raw key seed).",
+				Description:   "PEM formatted private key, returned if the certificate template has KeyRetention set to a value other than None and the certificate was not enrolled using a CSR. The PEM type depends on the key algorithm: `RSA PRIVATE KEY` (PKCS#1) for RSA keys, `EC PRIVATE KEY` (SEC1) for ECC keys, and `PRIVATE KEY` (PKCS#8) for Ed25519 keys.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{privateKeyPlanModifier{}},
 			},
 			"enrollment_password": {
@@ -1039,7 +1039,15 @@ func (r resourceCommandCertificate) Read(
 		// RecoverCertificate requires a non-empty password (it encrypts the PFX
 		// response with it). Generate one if neither stored password is available.
 		if recoverPwd == "" {
-			recoverPwd = generatePassword(PFXPasswordLength, PFXPasswordSpecialChars, PFXPasswordDigits, PFXPasswordUpperCases)
+			generated, pwErr := generatePassword(PFXPasswordLength, PFXPasswordSpecialChars, PFXPasswordDigits, PFXPasswordUpperCases)
+			if pwErr != nil {
+				response.Diagnostics.AddError(
+					ERR_SUMMARY_CERTIFICATE_RESOURCE_READ,
+					fmt.Sprintf("Unable to generate a private key recovery password: %s", pwErr),
+				)
+				return
+			}
+			recoverPwd = generated
 		}
 		pKeyPEM, _, _, _, _ = recoverPrivateKeyFromKeyfactorCommand(
 			ctx, certificateID, collectionIdInt, recoverPwd, r.p.client, "PFX",
@@ -2195,7 +2203,15 @@ func (r resourceCommandCertificate) ImportState(
 		// uses this to encrypt the PFX response (it is NOT the original enrollment
 		// password). Any non-empty password works. We store it as EnrollmentPassword
 		// so that subsequent Read calls can re-recover the key without a reconcile apply.
-		importRecoverPwd = generatePassword(PFXPasswordLength, PFXPasswordSpecialChars, PFXPasswordDigits, PFXPasswordUpperCases)
+		var pwErr error
+		importRecoverPwd, pwErr = generatePassword(PFXPasswordLength, PFXPasswordSpecialChars, PFXPasswordDigits, PFXPasswordUpperCases)
+		if pwErr != nil {
+			response.Diagnostics.AddError(
+				ERR_SUMMARY_CERTIFICATE_RESOURCE_READ,
+				fmt.Sprintf("Unable to generate a private key recovery password for import: %s", pwErr),
+			)
+			return
+		}
 		leafPEM, chainPEM, pKeyPEM, rawData, rDiags = recoverOrDownloadCertificate(
 			ctx,
 			certificateIdInt,
@@ -2780,12 +2796,21 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 	if plan.KeyPassword.Value == "" {
 		tflog.Debug(ctx, "No password provided, generating random enrollment password.")
 
-		autoPassword = generatePassword(
+		var pwErr error
+		autoPassword, pwErr = generatePassword(
 			PFXPasswordLength,
 			PFXPasswordSpecialChars,
 			PFXPasswordDigits,
 			PFXPasswordUpperCases,
 		)
+		if pwErr != nil {
+			// Do not enroll: a PFX protected by an empty or predictable password would expose the private key.
+			diags.AddError(
+				"Unable to generate an enrollment password",
+				fmt.Sprintf("Generating a random PFX enrollment password failed, so no enrollment was submitted: %s", pwErr),
+			)
+			return nil, diags
+		}
 		lookupPassword = autoPassword
 	} else {
 		tflog.Debug(ctx, "Password provided, using provided password as enrollment password.")
@@ -3304,7 +3329,7 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 		var (
 			pfxErr error
 		)
-		pKeyPEM, leafPEM, pChain, pfxErr = api.UnpackPkcs12(
+		pKeyPEM, leafPEM, pChain, pfxErr = unpackPKCS12(
 			enrollResponse.CertificateInformation.PKCS12Blob,
 			lookupPassword,
 		)

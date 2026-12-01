@@ -363,7 +363,7 @@ certificate or deploy via the Command UI. (see [below for nested schema](#nested
 - `not_after` (String) Not After date of enrolled certificate
 - `not_before` (String) Not Before date of enrolled certificate
 - `pfx` (String, Sensitive) Base64 encoded PFX keystore containing the certificate, private key (if available), and certificate chain. Only returned if the certificate template has KeyRetention set to a value other than None.
-- `private_key` (String, Sensitive) PEM formatted private key, returned if the certificate template has KeyRetention set to a value other than None and the certificate was not enrolled using a CSR. The PEM type depends on the key algorithm: `RSA PRIVATE KEY` (PKCS#1) for RSA keys, `EC PRIVATE KEY` (SEC1) for ECC keys, and `OPENSSH PRIVATE KEY` for Ed25519 keys (the block holds the raw key seed).
+- `private_key` (String, Sensitive) PEM formatted private key, returned if the certificate template has KeyRetention set to a value other than None and the certificate was not enrolled using a CSR. The PEM type depends on the key algorithm: `RSA PRIVATE KEY` (PKCS#1) for RSA keys, `EC PRIVATE KEY` (SEC1) for ECC keys, and `PRIVATE KEY` (PKCS#8) for Ed25519 keys.
 - `revocation_effective_date` (String) The effective date of the certificate revocation
 - `serial_number` (String) Serial number of newly enrolled certificate
 - `thumbprint` (String) Thumbprint of newly enrolled certificate

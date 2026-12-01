@@ -5,7 +5,7 @@ subcategory: ""
 description: |-
   Used to schedule a certificate deployment(/management) job on Keyfactor Command using the /OrchestratorJobs/Custom
   API to deploy certificates to keyfactor_certificate_store resources.
-  !> Warning: Orchestrator agent jobs are run asynchronously outside of Terraform, and depend on orchestrator agent check in schedules. A keyfactor_certificate_deployment will not finish successfully until the destination certificate store's certificate inventory has been updated to include the deployed certificate.
+  !> Warning: Orchestrator agent jobs are run asynchronously outside of Terraform, and depend on orchestrator agent check in schedules. When the destination store has an inventory schedule configured in Command, a keyfactor_certificate_deployment will not finish successfully until the store's certificate inventory has been updated to include the deployed certificate. When the store has no inventory schedule, the provider submits the deployment job, warns that the deployment cannot be validated, and finishes without waiting for inventory.
   ~> Note: lifecycle { create_before_destroy = true } is not supported for any replacement that keeps the same certificate and alias in the same store (for example a change to include_private_key, redeploy or key_password). Creating the replacement adopts the existing store entry, and the old instance's delete then removes that entry, leaving the store without the certificate. Use the default replacement order (destroy, then create) for this resource.
   ~> Note: terraform apply -replace (or terraform taint) on a deployment whose state has skip_removal = true and include_private_key = false is not supported: Terraform plans it without consulting the provider, the delete step does not remove the existing store entry, and the replacement's create step then refuses that entry because it may contain the private key. Set skip_removal = false and apply it first. Replacements the provider can see in the plan (a change to certificate_id, certificate_store_id, certificate_alias, key_password, redeploy or include_private_key) are rejected at plan time in that situation.
   ~> Note: If the certificate is removed from the store outside Terraform, the next refresh removes the deployment from state (with a warning) and the next apply redeploys it. This is only detected when the store has an inventory schedule configured in Command, because the store inventory is what shows the removal; for a store without one the provider cannot tell a removed entry from one that has not been inventoried yet, so no drift is reported. The store inventory is only as current as the last inventory job the orchestrator ran, so a removal is not noticed until after the next inventory, and a deployment whose store has not been inventoried since it was deployed (or whose inventory is partial) can be reported as removed and redeployed on the next apply.
@@ -16,7 +16,7 @@ description: |-
 Used to schedule a certificate deployment(/management) job on Keyfactor Command using the `/OrchestratorJobs/Custom`
 API to deploy certificates to `keyfactor_certificate_store` resources.
 
-!> **Warning:** Orchestrator agent jobs are run asynchronously outside of Terraform, and depend on orchestrator agent check in schedules. A `keyfactor_certificate_deployment` *will not finish* successfully until the destination certificate store's certificate inventory has been updated to include the deployed certificate.
+!> **Warning:** Orchestrator agent jobs are run asynchronously outside of Terraform, and depend on orchestrator agent check in schedules. When the destination store has an inventory schedule configured in Command, a `keyfactor_certificate_deployment` *will not finish* successfully until the store's certificate inventory has been updated to include the deployed certificate. When the store has no inventory schedule, the provider submits the deployment job, warns that the deployment cannot be validated, and finishes without waiting for inventory.
 
 ~> **Note:** `lifecycle { create_before_destroy = true }` is not supported for any replacement that keeps the same certificate and alias in the same store (for example a change to `include_private_key`, `redeploy` or `key_password`). Creating the replacement adopts the existing store entry, and the old instance's delete then removes that entry, leaving the store without the certificate. Use the default replacement order (destroy, then create) for this resource.
 
@@ -41,11 +41,9 @@ data "keyfactor_certificate" "ca_cert" {
 
 # Deploy the CA certificate to the certificate store
 resource "keyfactor_certificate_deployment" "ca_cert_deployment" {
-  certificate_id = data.keyfactor_certificate.ca_cert.certificate_id
-  # The Keyfactor Command internal certificate ID
+  certificate_id       = data.keyfactor_certificate.ca_cert.certificate_id # The Keyfactor Command internal certificate ID
   certificate_store_id = data.keyfactor_certificate_store.my_cert_store.id # The Keyfactor Command certificate store ID
-  certificate_alias    = data.keyfactor_certificate.ca_cert.thumbprint
-  # Alias to use for the certificate in the store
+  certificate_alias    = data.keyfactor_certificate.ca_cert.thumbprint     # Alias to use for the certificate in the store
   job_parameters = {
     #Optional entry parameters to provide to the deployment job. These will only be used if the orchestrator extension supports them.
     "Region"    = "us-east-1"
@@ -65,7 +63,7 @@ resource "keyfactor_certificate_deployment" "ca_cert_deployment" {
 
 ### Optional
 
-- `certificate_alias` (String) A string providing an alias to be used for the certificate upon entry into the certificate store. The function of the alias varies depending on the certificate store type. Please ensure that the alias is lowercase, or problems can arise in Terraform Plan. If not provided deployment validation will be done by Command certificate ID.
+- `certificate_alias` (String) A string providing an alias to be used for the certificate upon entry into the certificate store. The function of the alias varies depending on the certificate store type. Please ensure that the alias is lowercase, or problems can arise in Terraform Plan. If not provided deployment validation will be done by Command certificate ID. Changing this forces the deployment to be replaced.
 - `include_private_key` (Boolean) If `true` (the default), the private key is deployed to the store along with the certificate. Set to `false` to deploy the certificate without its private key (e.g. for trust stores). With `false`, the deployment is refused if an entry already exists under the target `certificate_alias` (for this or any other certificate), because an existing entry may carry a private key that cannot be stripped. Replacing an existing entry without its private key is refused for now; see issue #211. Changing this value replaces the deployment (the existing entry is removed, then re-added), because an in-place overwrite cannot reliably strip an existing private key. It cannot be changed while `skip_removal` is `true` in the current state (apply `skip_removal = false` first). Because the replacement keeps the same certificate and alias, changing this value is not supported with `lifecycle { create_before_destroy = true }`: the replace must delete the existing deployment first (the default), see the resource description. The value must be known at plan time (use a literal or an input variable, not a value computed during apply), unless the deployment is already being replaced for another reason, because it decides whether the deployment is replaced. Removing the attribute reverts to the default of `true`.
 - `job_parameters` (Map of String) A map of entry parameters to be passed to the deployment job. These will only be used if the orchestrator extension supports them.
 - `key_password` (String, Sensitive) Password that protects PFX certificate, if the certificate was enrolled using PFX enrollment, or is password protected in general. Changing this value forces the deployment to be replaced (destroyed and re-created).

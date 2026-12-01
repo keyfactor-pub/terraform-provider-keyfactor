@@ -87,7 +87,7 @@ resource "keyfactor_certificate" "csr_pattern" {
 ### Full PFX enrollment (certificate_template — pre-v25)
 
 ```terraform
-# Full PFX enrollment with all optional fields — Command pre-v25 style.
+# PFX enrollment with the commonly used optional fields — Command pre-v25 style.
 resource "keyfactor_certificate" "pfx_full" {
   # Subject fields
   common_name         = "my.example.com"
@@ -295,19 +295,19 @@ resource "keyfactor_certificate" "csr_full" {
 
 ### Optional
 
-- `certificate_authority` (String) Name of the certificate authority to use for enrollment. Optional when using a certificate template or enrollment pattern: Command will automatically select a CA associated with the template or pattern. Required when enrolling against a standalone CA. Example: "MYCA\\My Issuing CA"
-- `certificate_enrollment_pattern` (String) Either the `name` or internal `ID` (integer) indicating the enrollment pattern to use when requesting the certificate. If this value is not provided, the default enrollment pattern defined for the template provided in the request (see the Template parameter) will be used.
+- `certificate_authority` (String) Name of the certificate authority to use for enrollment. Optional when using a certificate template or enrollment pattern: Command will automatically select a CA associated with the template or pattern. Required when enrolling against a standalone CA. Changing this forces the certificate to be replaced. Example: "MYCA\\My Issuing CA"
+- `certificate_enrollment_pattern` (String) Either the `name` or internal `ID` (integer) indicating the enrollment pattern to use when requesting the certificate. If this value is not provided, the default enrollment pattern defined for the template provided in the request (see `certificate_template`) will be used.
 
-One of either the Template or the EnrollmentPatternId is required unless the enrollment is being done against a standalone CA. If both the Template and EnrollmentPatternId are provided, the settings from the enrollment pattern take precedence. If both are specified, the enrollment will fail if the Template does not match the one defined by the specified enrollment pattern. IMPORTANT: Requires Keyfactor Command v25.1.0+
-- `certificate_format` (String) Optional: The output format to return the enrolled certificate in. Valid PFX enrollment options are: `PEM, PFX, JKS, Zip`. Valid CSR enrollment options are `PEM, DER`. Defaults to: `PEM`
-- `certificate_template` (String) A string that sets the name of the certificate template that should be used to issue the certificate. The template short name should be used. See also EnrollmentPatternId.
+At least one of `certificate_template` or `certificate_enrollment_pattern` must be set: the provider rejects a configuration that sets neither at plan time. If both are provided, the settings from the enrollment pattern take precedence, and the enrollment will fail if the template does not match the one defined by the specified enrollment pattern. IMPORTANT: Requires Keyfactor Command v25.1.0+
+- `certificate_format` (String) Optional: The output format to return the enrolled certificate in. Valid PFX enrollment options are: `PEM`, `PFX`, `JKS` and `ZIP` (case-insensitive). `STORE` is also accepted for PFX enrollment, but it is an internal value that behaves the same as `PEM` (it is what an unset value resolves to) and should not be set. Valid CSR enrollment options are `PEM` and `DER`. Defaults to: `PEM`
+- `certificate_template` (String) A string that sets the name of the certificate template that should be used to issue the certificate. The template short name should be used. See also `certificate_enrollment_pattern`.
 
-One of either the Template or the EnrollmentPatternId is required unless the enrollment is being done against a standalone CA. If both the Template and EnrollmentPatternId are provided, the settings from the enrollment pattern take precedence. If both are specified, the enrollment will fail if the Template does not match the one defined by the specified enrollment pattern.
+At least one of `certificate_template` or `certificate_enrollment_pattern` must be set: the provider rejects a configuration that sets neither at plan time. If both are provided, the settings from the enrollment pattern take precedence, and the enrollment will fail if the template does not match the one defined by the specified enrollment pattern.
 
-Important:  The template must be configured with at least one enrollment pattern in order to be used for enrollment (see POST Enrollment Patterns).
-Note:  This parameter is considered deprecated as for Keyfactor Command v25.1.0 and may be removed in a future release.
+Important:  The template must be configured with at least one enrollment pattern in order to be used for enrollment (see POST Enrollment Patterns in the Command API).
+Note:  Command deprecates this parameter as of Keyfactor Command v25.1.0 and it may be removed in a future release. The provider itself does not mark the attribute deprecated.
 - `collection_id` (Number) Optional certificate collection ID. This is required if enrollment permissions have been granted at the collection level. NOTE: This will *not* assign the cert to the specified collection ID; assignment is based the collection's associated query. For more information on collection permissions see the Keyfactor Command docs: https://software.keyfactor.com/Core-OnPrem/Current/Content/ReferenceGuide/CertificatePermissions.htm?Highlight=collection%20permissions
-- `common_name` (String) Subject common name (CN) of the certificate.
+- `common_name` (String) Subject common name (CN) of the certificate. Changing this forces the certificate to be replaced.
 - `country` (String) Subject country of the certificate
 - `csr` (String) Base-64 encoded certificate signing request (CSR)
 - `curve` (String) ECC curve name for PFX enrollment (e.g. P-256, P-384, P-521). Only relevant when key_type=ECC. Populated from the issued certificate on read. Cannot be set when `csr` is also set.
@@ -315,11 +315,11 @@ Note:  This parameter is considered deprecated as for Keyfactor Command v25.1.0 
 - `expiry_warn_days` (Number) Number of days before expiry to warn about the certificate. Defaults to 30 days.
 - `friendly_name` (String) Only applicable for PFX enrollments. A friendly name for the certificate. If not provided, the common name will be used unless `use_cn_as_friendly_name` is set to `false`.
 - `ip_sans` (List of String) List of IP addresses to use as subject alternative names of the certificate. NOTE: This field **does not work with CSR enrollments**, all SANs should be included in the CSR. Additional SANs added by the CA during enrollment **will not** be reflected in this field. Computed: on `terraform import`, this is populated from the actual certificate's SANs so that a subsequent plan matching the imported certificate's real SAN list shows no drift; declaring a different list still forces replacement. Removing this attribute from config (as opposed to changing its values) leaves it unmanaged and is a no-op; it does not force replacement.
-- `key_password` (String, Sensitive) Password used to recover the private key from Keyfactor Command. NOTE: If no value is provided a random password will be generated for key recovery. This value is not stored and does not encrypt the private key in Terraform state. Also note that if a password is provided it must meet any password complexity requirements enforced by the CA template or creation will fail. Auto-generated passwords will be of length 32 and contain a minimum of 4 of the following: uppercase, lowercase, numeric, and special characters.
+- `key_password` (String, Sensitive) Password used to recover the private key from Keyfactor Command. NOTE: If no value is provided a random password will be generated for key recovery. A configured value is kept (as a sensitive value) in the Terraform state; it does not encrypt the private key stored in state. Also note that if a password is provided it must meet any password complexity requirements enforced by the CA template or creation will fail. Auto-generated passwords follow the provider's `pfx_password_length`, `pfx_password_min_uppercases`, `pfx_password_min_digits` and `pfx_password_max_special_chars` settings (see the provider schema for the defaults).
 - `key_size` (Number) Key size in bits for PFX enrollment (e.g. 2048, 4096 for RSA; 256, 384, 521 for ECC). If omitted, the CA/template default is used. Populated from the issued certificate on read. Cannot be set when `csr` is also set.
 - `key_type` (String) Key algorithm for PFX enrollment: RSA, ECC, Ed25519, Ed448. If omitted, the CA/template default is used. Populated from the issued certificate on read. Cannot be set when `csr` is also set.
 - `locality` (String) Subject locality (L) of the certificate
-- `metadata` (Map of String) Metadata key-value pairs to be attached to certificate. Set to null or an empty map to clear all metadata on the server. Changes are applied in-place (no certificate replacement).
+- `metadata` (Map of String) Metadata key-value pairs to be attached to certificate. Omitting this attribute (null) leaves the metadata currently on the server unmanaged: it is not cleared. Changes to the declared map are applied in-place (no certificate replacement).
 - `organization` (String) Subject organization (O) of the certificate
 - `organizational_unit` (String) Subject organizational unit (OU) of the certificate
 - `owner_role_name` (String) A string containing the name of the security role assigned as the certificate owner. This name must match the existing name of the security role.
@@ -340,7 +340,7 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 **Important:** This does not deploy the updated certificate to associated certificate store locations. To deploy the updated
 certificate you must define a "keyfactor_certificate_deployment" Terraform resource that references this
 certificate or deploy via the Command UI. (see [below for nested schema](#nestedatt--renewal_config))
-- `revoke_on_destroy` (Boolean) Whether to revoke the certificate on resource `destroy`. IMPORTANT: If set to `false` the certificate will not be revoked on `destroy`ing operations. This means the certificate will need to be revoked outside of Terraform. Defaults to `true`.
+- `revoke_on_destroy` (Boolean) Whether to revoke the certificate on resource `destroy`. IMPORTANT: If set to `false` the certificate will not be revoked on `destroy`ing operations. This means the certificate will need to be revoked outside of Terraform. Revocation on destroy is also skipped when `renewal_config.revoke_on_renew` is `false`. Defaults to `true`.
 - `state` (String) Subject state (ST) of the certificate
 - `uri_sans` (List of String) List of URIs to use as subjects of the certificate. NOTE: This field **does not work with CSR enrollments**, all SANs should be included in the CSR. Additional SANs added by the CA during enrollment **will not** be reflected in this field. Computed: on `terraform import`, this is populated from the actual certificate's SANs so that a subsequent plan matching the imported certificate's real SAN list shows no drift; declaring a different list still forces replacement. Removing this attribute from config (as opposed to changing its values) leaves it unmanaged and is a no-op; it does not force replacement.
 - `use_cn_as_friendly_name` (Boolean) Only applicable for PFX enrollments. Use the common name as the friendly name for the certificate. Defaults to `true`. NOTE: Keyfactor Command must be configured to `allow custom friendly name` for this to work under `Application Settings > Enrollment > PFX`.
@@ -352,9 +352,9 @@ certificate or deploy via the Command UI. (see [below for nested schema](#nested
 - `certificate_id` (Number) Keyfactor Command certificate ID.
 - `certificate_pem` (String) PEM formatted certificate
 - `command_request_id` (Number) Keyfactor request ID.
-- `enrollment_password` (String, Sensitive) The password used during certificate issuance. Also used to unlock PFX/PKCS12 and JKS keystores. Only returned if the certificate template has KeyRetention set to a value other than None. Will use `key_password` value if specified else will generate a random password of length12 with a minimum of 4 uppercase, 4 numeric, and 0 special characters. Review this provider's schema docs for more details: https://registry.terraform.io/providers/keyfactor-pub/keyfactor/latest/docs#schema
+- `enrollment_password` (String, Sensitive) The password that protects the PKCS#12 (PFX) returned by Command when the certificate is enrolled, and that unlocks the `pfx`, `jks` and `zip` keystores. For PFX enrollment it is the `key_password` value if specified, otherwise a random password generated by the provider, and it is always stored in state, whatever the template's KeyRetention setting. It is null for CSR enrollment. After `terraform import` it is a one-time password the provider generated to recover the private key, and is set only if the private key could be recovered. Generated passwords follow the provider's `pfx_password_length`, `pfx_password_min_uppercases`, `pfx_password_min_digits` and `pfx_password_max_special_chars` settings, which default to a length of 12 with a minimum of 4 uppercase, 4 numeric, and 0 special characters.
 - `id` (String) Read-only alias of `identifier` for Terraform framework compatibility.
-- `identifier` (String) Keyfactor certificate identifier. This can be any of the following values: thumbprint, CN, or Keyfactor Command Certificate ID. If using CN to lookup the last issued certificate, the CN must be an exact match and if multiple certificates are returned the certificate that was most recently issued will be returned.
+- `identifier` (String) Read-only. Keyfactor Command identifier of the certificate managed by this resource: the Keyfactor Command certificate ID, as a string.
 - `is_expired` (Boolean) Whether the certificate is expired. When true, Terraform will plan a certificate replacement on the next apply.
 - `is_pending_revocation` (Boolean) Whether the certificate is pending revocation
 - `is_revoked` (Boolean) Whether the certificate is revoked. When true, Terraform will plan a certificate replacement on the next apply.
@@ -363,7 +363,7 @@ certificate or deploy via the Command UI. (see [below for nested schema](#nested
 - `not_after` (String) Not After date of enrolled certificate
 - `not_before` (String) Not Before date of enrolled certificate
 - `pfx` (String, Sensitive) Base64 encoded PFX keystore containing the certificate, private key (if available), and certificate chain. Only returned if the certificate template has KeyRetention set to a value other than None.
-- `private_key` (String, Sensitive) PEM formatted PKCS#1 private key imported if cert_template has KeyRetention set to a value other than None, and the certificate was not enrolled using a CSR.
+- `private_key` (String, Sensitive) PEM formatted private key, returned if the certificate template has KeyRetention set to a value other than None and the certificate was not enrolled using a CSR. The PEM type depends on the key algorithm: `RSA PRIVATE KEY` (PKCS#1) for RSA keys, `EC PRIVATE KEY` (SEC1) for ECC keys, and `OPENSSH PRIVATE KEY` for Ed25519 keys (the block holds the raw key seed).
 - `revocation_effective_date` (String) The effective date of the certificate revocation
 - `serial_number` (String) Serial number of newly enrolled certificate
 - `thumbprint` (String) Thumbprint of newly enrolled certificate
@@ -379,7 +379,7 @@ Required:
 Optional:
 
 - `force_renewal` (Boolean) Will force certificate to be renewed
-- `revoke_on_renew` (Boolean) Whether the existing certificate should be revoked on renewal.
+- `revoke_on_renew` (Boolean) Whether the existing certificate should be revoked on renewal. When `false`, the certificate is also not revoked when the resource is destroyed, regardless of `revoke_on_destroy`.
 
 Read-Only:
 

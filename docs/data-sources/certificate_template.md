@@ -3,12 +3,12 @@
 page_title: "keyfactor_certificate_template Data Source - terraform-provider-keyfactor"
 subcategory: ""
 description: |-
-  Reads a Keyfactor Command Certificate Template by name (common name or display name) or integer ID.
+  Reads a Keyfactor Command Certificate Template by integer ID, common name, template name or display name.
 ---
 
 # keyfactor_certificate_template (Data Source)
 
-Reads a Keyfactor Command Certificate Template by name (common name or display name) or integer ID.
+Reads a Keyfactor Command Certificate Template by integer ID, common name, template name or display name.
 
 ## Example Usage
 
@@ -29,52 +29,52 @@ data "keyfactor_certificate_template" "by_id" {
 
 ### Required
 
-- `identifier` (String) Common name, display name, or integer ID of the template to look up.
+- `identifier` (String) Integer ID, common name, template name or display name of the template to look up. A value made up only of digits is always treated as the integer ID. Names are matched case-insensitively against the common name, template name and display name; if more than one template matches, the first one Command returns is used. The data source fails if no template matches.
 
 ### Read-Only
 
-- `allow_one_click_renewals` (Boolean)
-- `allowed_enrollment_types` (Number) Bitmask: 0=none, 1=PFX, 2=CSR, 3=both.
-- `allowed_requesters` (List of String)
-- `certificate_cleanup_enabled` (Boolean)
+- `allow_one_click_renewals` (Boolean) Whether one-click renewals are allowed.
+- `allowed_enrollment_types` (Number) Bitmask of allowed enrollment types: 1=PFX enrollment, 2=CSR enrollment, 4=CSR generation. Add the values to combine them (0=none, 3=PFX and CSR enrollment, 7=all three). Command deprecates this template field in v25+ in favor of enrollment patterns.
+- `allowed_requesters` (List of String) List of security roles allowed to enroll.
+- `certificate_cleanup_enabled` (Boolean) Whether expired certificate cleanup is enabled (Command v25+).
 - `common_name` (String) Short name (common name) of the template.
-- `configuration_tenant` (String)
-- `delete_with_archived_key` (Boolean)
-- `display_name` (String)
-- `enrollment_fields` (Attributes List) (see [below for nested schema](#nestedatt--enrollment_fields))
-- `extended_key_usages` (Attributes List) (see [below for nested schema](#nestedatt--extended_key_usages))
-- `forest_root` (String)
-- `friendly_name` (String)
+- `configuration_tenant` (String) Configuration tenant the template belongs to, as reported by Command.
+- `delete_with_archived_key` (Boolean) Whether to delete certificates with archived keys during cleanup (Command v25+).
+- `display_name` (String) Display name of the template as defined in the CA.
+- `enrollment_fields` (Attributes List) Custom enrollment fields for CSR/PFX enrollment. (see [below for nested schema](#nestedatt--enrollment_fields))
+- `extended_key_usages` (Attributes List) Extended key usages defined on the template. (see [below for nested schema](#nestedatt--extended_key_usages))
+- `forest_root` (String) Forest root the template belongs to.
+- `friendly_name` (String) Friendly name of the template.
 - `id` (Number) Integer ID of the certificate template.
-- `key_algorithms` (Attributes List) (see [below for nested schema](#nestedatt--key_algorithms))
-- `key_archival` (Boolean)
-- `key_retention` (Number)
-- `key_retention_days` (Number)
-- `key_size` (String)
-- `key_type` (String)
-- `key_types` (String)
-- `key_usage` (Number)
-- `manageability` (Number)
-- `metadata_fields` (Attributes List) (see [below for nested schema](#nestedatt--metadata_fields))
-- `oid` (String)
-- `requires_approval` (Boolean)
-- `template_defaults` (Attributes List) (see [below for nested schema](#nestedatt--template_defaults))
+- `key_algorithms` (Attributes List) Supported key algorithms reported by the CA. (see [below for nested schema](#nestedatt--key_algorithms))
+- `key_archival` (Boolean) Whether key archival is configured on the template.
+- `key_retention` (Number) Key retention policy: 0=None (Command also calls this Disabled), 1=Indefinite, 2=AfterExpiration, 3=FromIssuance.
+- `key_retention_days` (Number) Number of days to retain private keys.
+- `key_size` (String) Minimum key size from the CA.
+- `key_type` (String) Key type from the CA (e.g. RSA, ECC).
+- `key_types` (String) Human-readable list of all supported key types.
+- `key_usage` (Number) Key usage bitmask.
+- `manageability` (Number) Manageability level of the template (Command v25+).
+- `metadata_fields` (Attributes List) Metadata field associations for the template. (see [below for nested schema](#nestedatt--metadata_fields))
+- `oid` (String) OID of the template.
+- `requires_approval` (Boolean) Whether certificate enrollments require approval.
+- `template_defaults` (Attributes List) Default values for subject fields. (see [below for nested schema](#nestedatt--template_defaults))
 - `template_name` (String) Display name of the template.
-- `template_policy` (Attributes) (see [below for nested schema](#nestedatt--template_policy))
-- `template_regexes` (Attributes List) (see [below for nested schema](#nestedatt--template_regexes))
-- `time_after_expiration` (Number)
-- `time_after_expiration_units` (Number)
-- `use_allowed_requesters` (Boolean)
+- `template_policy` (Attributes) Enrollment policy settings for the template. (see [below for nested schema](#nestedatt--template_policy))
+- `template_regexes` (Attributes List) Subject field regex validation rules. (see [below for nested schema](#nestedatt--template_regexes))
+- `time_after_expiration` (Number) Time after expiration before cleanup eligibility (Command v25+).
+- `time_after_expiration_units` (Number) Units for time_after_expiration: 0=Days, 1=Weeks, 2=Months (Command v25+).
+- `use_allowed_requesters` (Boolean) Whether enrollment is restricted to specific requesters.
 
 <a id="nestedatt--enrollment_fields"></a>
 ### Nested Schema for `enrollment_fields`
 
 Read-Only:
 
-- `data_type` (Number)
-- `id` (Number)
-- `name` (String)
-- `options` (List of String)
+- `data_type` (Number) Data type of the enrollment field: 1=String, 2=MultiValue.
+- `id` (Number) Keyfactor Command ID of the enrollment field.
+- `name` (String) Name of the custom enrollment field.
+- `options` (List of String) Allowed values for the field when `data_type` is multi-value.
 
 
 <a id="nestedatt--extended_key_usages"></a>
@@ -82,9 +82,9 @@ Read-Only:
 
 Read-Only:
 
-- `display_name` (String)
-- `id` (Number)
-- `oid` (String)
+- `display_name` (String) Display name of the extended key usage.
+- `id` (Number) Keyfactor Command ID of the extended key usage.
+- `oid` (String) Object identifier (OID) of the extended key usage.
 
 
 <a id="nestedatt--key_algorithms"></a>
@@ -92,9 +92,9 @@ Read-Only:
 
 Read-Only:
 
-- `algorithm` (String)
-- `bit_lengths` (List of Number)
-- `curves` (List of String)
+- `algorithm` (String) Name of the key algorithm as reported by Command (for example `RSA`, `ECDSA`, `Ed25519` or `Ed448`).
+- `bit_lengths` (List of Number) Key bit lengths supported for the algorithm.
+- `curves` (List of String) Curve OIDs supported for the algorithm, where applicable (for example for `ECDSA`).
 
 
 <a id="nestedatt--metadata_fields"></a>
@@ -102,13 +102,13 @@ Read-Only:
 
 Read-Only:
 
-- `case_sensitive` (Boolean)
-- `default_value` (String)
-- `enrollment` (Number)
-- `id` (Number)
-- `message` (String)
-- `metadata_id` (Number)
-- `validation` (String)
+- `case_sensitive` (Boolean) Whether the validation regex is case sensitive.
+- `default_value` (String) Default value for the metadata field.
+- `enrollment` (Number) Enrollment requirement: 0=None, 1=Optional, 2=Required.
+- `id` (Number) Keyfactor Command ID of the template metadata field association.
+- `message` (String) Message shown when a value fails the validation regex.
+- `metadata_id` (Number) ID of the metadata field definition.
+- `validation` (String) Regular expression used to validate values of the metadata field.
 
 
 <a id="nestedatt--template_defaults"></a>
@@ -116,8 +116,8 @@ Read-Only:
 
 Read-Only:
 
-- `subject_part` (String)
-- `value` (String)
+- `subject_part` (String) Subject part the default value applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`).
+- `value` (String) Default value for the subject part.
 
 
 <a id="nestedatt--template_policy"></a>
@@ -189,7 +189,7 @@ Optional:
 
 Read-Only:
 
-- `case_sensitive` (Boolean)
-- `error` (String)
-- `regex` (String)
-- `subject_part` (String)
+- `case_sensitive` (Boolean) Whether the regex match is case sensitive.
+- `error` (String) Error message shown when the value does not match the regex.
+- `regex` (String) Regular expression that the value of the subject part must match.
+- `subject_part` (String) Subject part the regex applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`).

@@ -31,13 +31,6 @@ output "existing_oauth_role" {
     permission_set_id = data.keyfactor_oauth_security_role.existing_oauth_role.permission_set_id
     permissions       = data.keyfactor_oauth_security_role.existing_oauth_role.permissions
     email_address     = data.keyfactor_oauth_security_role.existing_oauth_role.email_address
-    claims = [data.keyfactor_oauth_security_role.existing_oauth_role.claims != null ?
-      [for claim in data.keyfactor_oauth_security_role.existing_oauth_role.claims : {
-        description                    = claim.description
-        claim_type                     = claim.claim_type
-        claim_value                    = claim.claim_value
-        provider_authentication_scheme = claim.provider_authentication_scheme
-    }] : []]
   }
 }
 ```
@@ -47,11 +40,11 @@ output "existing_oauth_role" {
 
 ### Required
 
-- `name` (String) Description of the security role
+- `name` (String) Name of the OAuth security role to look up.
 
 ### Read-Only
 
-- `description` (String) A string containing the description of the OAuth security claim in Keyfactor
+- `description` (String) A string containing the description of the OAuth security role in Keyfactor
 - `email_address` (String) Email address associated with the OAuth security role in Keyfactor
 - `id` (Number) Internal ID of the role.
 - `immutable` (Boolean) Indicates whether the OAuth security role in Keyfactor is immutable. If true, the role cannot be modified or deleted. This is typically used for system-defined roles that are essential for the operation of Keyfactor.

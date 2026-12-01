@@ -34,10 +34,10 @@ For full information on enrollment patterns view the [product documentation](htt
 
 ### Optional
 
-- `allowed_enrollment_types` (Number) Bitmask of enrollment types allowed for the enrollment pattern: 1=CSR, 2=PFX, 3=both.
+- `allowed_enrollment_types` (Number) Bitmask of enrollment types allowed for the enrollment pattern: 1=PFX enrollment, 2=CSR enrollment, 4=CSR generation. Add the values to combine them (0=none, 3=PFX and CSR enrollment, 7=all three).
 - `associated_role_names` (Set of String) Names of the security roles associated with the enrollment pattern. Only users holding one of these roles will be able to use the enrollment pattern if use_ad_permissions is false. Modeled as a set (not a list) because Command doesn't guarantee the order it returns them in; the value is re-derived from associated_roles on every refresh, so out-of-band changes may show up as drift.
-- `associated_roles` (Attributes List) The security roles associated with the enrollment pattern (read-only, expanded from associated_role_names). (see [below for nested schema](#nestedatt--associated_roles))
-- `certificate_authorities` (Attributes List) The certificate authorities to which the enrollment pattern is restricted (read-only, expanded from certificate_authority_ids). (see [below for nested schema](#nestedatt--certificate_authorities))
+- `associated_roles` (Attributes List) The security roles associated with the enrollment pattern (computed mirror of `associated_role_names`; do not set this attribute). (see [below for nested schema](#nestedatt--associated_roles))
+- `certificate_authorities` (Attributes List) The certificate authorities to which the enrollment pattern is restricted (computed mirror of `certificate_authority_ids`; do not set this attribute). (see [below for nested schema](#nestedatt--certificate_authorities))
 - `certificate_authority_ids` (Set of Number) IDs of the certificate authorities to which the enrollment pattern is restricted, if applicable (see restrict_cas). Modeled as a set (not a list) because Command doesn't guarantee the order it returns them in; the value is re-derived from certificate_authorities on every refresh, so out-of-band changes may show up as drift.
 - `defaults` (Attributes List) Default subject values specific to this enrollment pattern. These take precedence over system-wide default subject settings. (see [below for nested schema](#nestedatt--defaults))
 - `description` (String) A description of the enrollment pattern.
@@ -47,8 +47,8 @@ For full information on enrollment patterns view the [product documentation](htt
 - `policies` (Attributes) Individual policy settings for the enrollment pattern. Policies defined here take precedence over system-wide policies. Keyfactor Command requires a Policies object on every create/update; if this attribute is left undeclared, the provider still sends an empty policy object so server-side defaults apply. (see [below for nested schema](#nestedatt--policies))
 - `regexes` (Attributes List) Regular expressions specific to this enrollment pattern, used to validate subject data. Regular expressions defined here take precedence over system-wide regular expressions. (see [below for nested schema](#nestedatt--regexes))
 - `restrict_cas` (Boolean) Whether the enrollment pattern should be restricted to the certificate authorities listed in certificate_authority_ids. If true, at least one CA must be configured.
-- `template` (Attributes) The certificate template associated with the enrollment pattern (read-only, expanded from template_id). (see [below for nested schema](#nestedatt--template))
-- `template_default` (Boolean) Whether this enrollment pattern is the default pattern for the associated template. A certificate template can have only one default enrollment pattern, which is required for the template to be used for enrollment. If no other enrollment pattern for the template exists or is marked as default, this option is automatically enabled when a new pattern is created. ~> If this is the very first enrollment pattern created for its template, Command may automatically mark it as the default regardless of an explicit `template_default = false` here; this provider cannot detect that case ahead of time, so declaring `template_default = false` for what may turn out to be a template's first pattern carries a risk of "Provider produced inconsistent result after apply". Leaving this attribute undeclared avoids the risk entirely.
+- `template` (Attributes) The certificate template associated with the enrollment pattern (computed mirror of `template_id`; do not set this attribute). (see [below for nested schema](#nestedatt--template))
+- `template_default` (Boolean) Whether this enrollment pattern is the default pattern for the associated template. A certificate template can have only one default enrollment pattern, which is required for the template to be used for enrollment. If no other enrollment pattern for the template exists or is marked as default, this option is automatically enabled when a new pattern is created. Note: if this is the very first enrollment pattern created for its template, Command may automatically mark it as the default regardless of an explicit `template_default = false` here; this provider cannot detect that case ahead of time, so declaring `template_default = false` for what may turn out to be a template's first pattern carries a risk of "Provider produced inconsistent result after apply". Leaving this attribute undeclared avoids the risk entirely.
 - `use_ad_permissions` (Boolean) Whether Active Directory permissions should be used for certificate enrollment authorization (true) or whether Keyfactor Command security roles should be used (false). If false, at least one value must be provided for associated_role_names.
 
 ### Read-Only
@@ -60,8 +60,8 @@ For full information on enrollment patterns view the [product documentation](htt
 
 Read-Only:
 
-- `id` (Number)
-- `name` (String)
+- `id` (Number) Keyfactor Command ID of the security role.
+- `name` (String) Name of the security role.
 
 
 <a id="nestedatt--certificate_authorities"></a>
@@ -69,10 +69,10 @@ Read-Only:
 
 Read-Only:
 
-- `configuration_tenant` (String)
-- `host_name` (String)
-- `id` (Number)
-- `logical_name` (String)
+- `configuration_tenant` (String) Configuration tenant of the certificate authority.
+- `host_name` (String) Host name of the certificate authority.
+- `id` (Number) Keyfactor Command ID of the certificate authority.
+- `logical_name` (String) Logical name of the certificate authority.
 
 
 <a id="nestedatt--defaults"></a>
@@ -80,8 +80,8 @@ Read-Only:
 
 Required:
 
-- `subject_part` (String)
-- `value` (String)
+- `subject_part` (String) Subject part the default value applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`).
+- `value` (String) Default value for the subject part.
 
 
 <a id="nestedatt--enrollment_fields"></a>
@@ -90,11 +90,11 @@ Required:
 Required:
 
 - `data_type` (Number) 1=String, 2=MultiValue.
-- `name` (String)
+- `name` (String) Name of the custom enrollment field.
 
 Optional:
 
-- `options` (List of String)
+- `options` (List of String) Allowed values for the field when it is a multiple-choice field.
 
 
 <a id="nestedatt--metadata_fields"></a>
@@ -106,11 +106,11 @@ Required:
 
 Optional:
 
-- `case_sensitive` (Boolean)
-- `default_value` (String)
+- `case_sensitive` (Boolean) Whether the validation regex is case sensitive.
+- `default_value` (String) Default value for the metadata field.
 - `enrollment` (Number) Enrollment requirement: 0=None, 1=Optional, 2=Required.
-- `message` (String)
-- `validation` (String)
+- `message` (String) Message shown when a value fails the validation regex.
+- `validation` (String) Regular expression used to validate values of the metadata field.
 
 
 <a id="nestedatt--policies"></a>
@@ -163,13 +163,13 @@ Optional:
 
 Required:
 
-- `subject_part` (String)
+- `subject_part` (String) Subject part the regex applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`).
 
 Optional:
 
-- `case_sensitive` (Boolean)
-- `error` (String)
-- `regex` (String)
+- `case_sensitive` (Boolean) Whether the regex match is case sensitive.
+- `error` (String) Error message shown when the value does not match the regex.
+- `regex` (String) Regular expression that the value of the subject part must match.
 
 
 <a id="nestedatt--template"></a>
@@ -177,9 +177,9 @@ Optional:
 
 Read-Only:
 
-- `common_name` (String)
-- `configuration_tenant` (String)
-- `friendly_name` (String)
-- `id` (Number)
-- `requires_approval` (Boolean)
-- `template_name` (String)
+- `common_name` (String) Common name of the certificate template as defined in the CA.
+- `configuration_tenant` (String) Configuration tenant of the certificate template.
+- `friendly_name` (String) Friendly name of the certificate template.
+- `id` (Number) Keyfactor Command ID of the certificate template.
+- `requires_approval` (Boolean) Whether certificate requests for the template require approval.
+- `template_name` (String) Short name of the certificate template.

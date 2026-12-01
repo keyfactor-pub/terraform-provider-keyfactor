@@ -223,7 +223,7 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				Optional: true,
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 				Sensitive:   true,
-				Description: "Password used to recover the private key from Keyfactor Command. NOTE: If no value is provided a random password will be generated for key recovery. This value is not stored and does not encrypt the private key in Terraform state. Also note that if a password is provided it must meet any password complexity requirements enforced by the CA template or creation will fail. Auto-generated passwords will be of length 32 and contain a minimum of 4 of the following: uppercase, lowercase, numeric, and special characters.",
+				Description: "Password used to recover the private key from Keyfactor Command. NOTE: If no value is provided a random password will be generated for key recovery. A configured value is kept (as a sensitive value) in the Terraform state; it does not encrypt the private key stored in state. Also note that if a password is provided it must meet any password complexity requirements enforced by the CA template or creation will fail. Auto-generated passwords follow the provider's `pfx_password_length`, `pfx_password_min_uppercases`, `pfx_password_min_digits` and `pfx_password_max_special_chars` settings (see the provider schema for the defaults).",
 			},
 			"common_name": {
 				Type:     types.StringType,
@@ -231,7 +231,7 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				//Required:      true,
 				Optional:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
-				Description:   "Subject common name (CN) of the certificate.",
+				Description:   "Subject common name (CN) of the certificate. Changing this forces the certificate to be replaced.",
 			},
 			"locality": {
 				Type:          types.StringType,
@@ -273,14 +273,14 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				Optional:      true,
 				Computed:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown(), tfsdk.RequiresReplace()},
-				Description:   "Name of the certificate authority to use for enrollment. Optional when using a certificate template or enrollment pattern: Command will automatically select a CA associated with the template or pattern. Required when enrolling against a standalone CA. Example: \"MYCA\\\\My Issuing CA\"",
+				Description:   "Name of the certificate authority to use for enrollment. Optional when using a certificate template or enrollment pattern: Command will automatically select a CA associated with the template or pattern. Required when enrolling against a standalone CA. Changing this forces the certificate to be replaced. Example: \"MYCA\\\\My Issuing CA\"",
 			},
 			"certificate_template": {
 				Type:          types.StringType,
 				Required:      false,
 				Optional:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{RequiresReplaceIfPreviouslySet()},
-				Description:   "A string that sets the name of the certificate template that should be used to issue the certificate. The template short name should be used. See also EnrollmentPatternId.\n\nOne of either the Template or the EnrollmentPatternId is required unless the enrollment is being done against a standalone CA. If both the Template and EnrollmentPatternId are provided, the settings from the enrollment pattern take precedence. If both are specified, the enrollment will fail if the Template does not match the one defined by the specified enrollment pattern.\n\nImportant:  The template must be configured with at least one enrollment pattern in order to be used for enrollment (see POST Enrollment Patterns).\nNote:  This parameter is considered deprecated as for Keyfactor Command v25.1.0 and may be removed in a future release.",
+				Description:   "A string that sets the name of the certificate template that should be used to issue the certificate. The template short name should be used. See also `certificate_enrollment_pattern`.\n\nAt least one of `certificate_template` or `certificate_enrollment_pattern` must be set: the provider rejects a configuration that sets neither at plan time. If both are provided, the settings from the enrollment pattern take precedence, and the enrollment will fail if the template does not match the one defined by the specified enrollment pattern.\n\nImportant:  The template must be configured with at least one enrollment pattern in order to be used for enrollment (see POST Enrollment Patterns in the Command API).\nNote:  Command deprecates this parameter as of Keyfactor Command v25.1.0 and it may be removed in a future release. The provider itself does not mark the attribute deprecated.",
 				Validators: []tfsdk.AttributeValidator{
 					atLeastOneOfValidator{otherAttr: "certificate_enrollment_pattern"},
 				},
@@ -292,7 +292,7 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				PlanModifiers: []tfsdk.AttributePlanModifier{RequiresReplaceIfPreviouslySet()},
 				Description: "Either the `name` or internal `ID` (" +
 					"integer) indicating the enrollment pattern to use when" +
-					" requesting the certificate. If this value is not provided, the default enrollment pattern defined for the template provided in the request (see the Template parameter) will be used.\n\nOne of either the Template or the EnrollmentPatternId is required unless the enrollment is being done against a standalone CA. If both the Template and EnrollmentPatternId are provided, the settings from the enrollment pattern take precedence. If both are specified, the enrollment will fail if the Template does not match the one defined by the specified enrollment pattern. IMPORTANT: Requires Keyfactor Command v25.1.0+",
+					" requesting the certificate. If this value is not provided, the default enrollment pattern defined for the template provided in the request (see `certificate_template`) will be used.\n\nAt least one of `certificate_template` or `certificate_enrollment_pattern` must be set: the provider rejects a configuration that sets neither at plan time. If both are provided, the settings from the enrollment pattern take precedence, and the enrollment will fail if the template does not match the one defined by the specified enrollment pattern. IMPORTANT: Requires Keyfactor Command v25.1.0+",
 				Validators: []tfsdk.AttributeValidator{
 					atLeastOneOfValidator{otherAttr: "certificate_template"},
 				},
@@ -356,8 +356,9 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				Type:     types.StringType,
 				Optional: true,
 				Description: "Optional: The output format to return the enrolled certificate in. " +
-					"Valid PFX enrollment options are: `PEM, PFX, JKS, " +
-					"Zip`. Valid CSR enrollment options are `PEM, DER`. Defaults to: `PEM`",
+					"Valid PFX enrollment options are: `PEM`, `PFX`, `JKS` and `ZIP` (case-insensitive). " +
+					"`STORE` is also accepted for PFX enrollment, but it is an internal value that behaves the same as `PEM` (it is what an unset value resolves to) and should not be set. " +
+					"Valid CSR enrollment options are `PEM` and `DER`. Defaults to: `PEM`",
 				//Validators: []tfsdk.AttributeValidator{},
 			},
 			"metadata": {
@@ -366,7 +367,7 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				},
 				Optional:      true,
 				Computed:      true,
-				Description:   "Metadata key-value pairs to be attached to certificate. Set to null or an empty map to clear all metadata on the server. Changes are applied in-place (no certificate replacement).",
+				Description:   "Metadata key-value pairs to be attached to certificate. Omitting this attribute (null) leaves the metadata currently on the server unmanaged: it is not cleared. Changes to the declared map are applied in-place (no certificate replacement).",
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 			},
 			"serial_number": {
@@ -400,13 +401,10 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"identifier": {
-				Type:     types.StringType,
-				Required: false,
-				Computed: true,
-				Description: "Keyfactor certificate identifier. This can be any of the following values: thumbprint, CN, " +
-					"or Keyfactor Command Certificate ID. If using CN to lookup the last issued certificate, the CN must " +
-					"be an exact match and if multiple certificates are returned the certificate that was most recently " +
-					"issued will be returned. ",
+				Type:          types.StringType,
+				Required:      false,
+				Computed:      true,
+				Description:   "Read-only. Keyfactor Command identifier of the certificate managed by this resource: the Keyfactor Command certificate ID, as a string.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"collection_id": {
@@ -478,24 +476,21 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 				Type:          types.StringType,
 				Computed:      true,
 				Sensitive:     true,
-				Description:   "PEM formatted PKCS#1 private key imported if cert_template has KeyRetention set to a value other than None, and the certificate was not enrolled using a CSR.",
+				Description:   "PEM formatted private key, returned if the certificate template has KeyRetention set to a value other than None and the certificate was not enrolled using a CSR. The PEM type depends on the key algorithm: `RSA PRIVATE KEY` (PKCS#1) for RSA keys, `EC PRIVATE KEY` (SEC1) for ECC keys, and `OPENSSH PRIVATE KEY` for Ed25519 keys (the block holds the raw key seed).",
 				PlanModifiers: []tfsdk.AttributePlanModifier{privateKeyPlanModifier{}},
 			},
 			"enrollment_password": {
 				Type:      types.StringType,
 				Computed:  true,
 				Sensitive: true,
-				Description: "The password used during certificate issuance. Also used to unlock PFX/PKCS12 and JKS" +
-					" keystores. Only returned if the certificate template has KeyRetention set to a value other than" +
-					" None. Will use `key_password` value if specified else will generate a random password of length" +
-					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_LEN) + " with a minimum of " + fmt.Sprintf(
-					"%d",
-					DEFAULT_PFX_PASSWORD_UPPER_COUNT,
-				) +
-					" uppercase, " + fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_NUMBER_COUNT) + " numeric, and " +
-					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_SPECIAL_CHAR_COUNT) + " special characters." +
-					" Review this provider's schema docs for more details: https://registry.terraform." +
-					"io/providers/keyfactor-pub/keyfactor/latest/docs#schema",
+				Description: "The password that protects the PKCS#12 (PFX) returned by Command when the certificate is enrolled, and that unlocks the `pfx`, `jks` and `zip` keystores. " +
+					"For PFX enrollment it is the `key_password` value if specified, otherwise a random password generated by the provider, and it is always stored in state, whatever the template's KeyRetention setting. " +
+					"It is null for CSR enrollment. After `terraform import` it is a one-time password the provider generated to recover the private key, and is set only if the private key could be recovered. " +
+					"Generated passwords follow the provider's `pfx_password_length`, `pfx_password_min_uppercases`, `pfx_password_min_digits` and `pfx_password_max_special_chars` settings, " +
+					"which default to a length of " + fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_LEN) + " with a minimum of " +
+					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_UPPER_COUNT) + " uppercase, " +
+					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_NUMBER_COUNT) + " numeric, and " +
+					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_SPECIAL_CHAR_COUNT) + " special characters.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 			},
 			"jks": {
@@ -583,7 +578,7 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 			"revoke_on_destroy": {
 				Type:        types.BoolType,
 				Optional:    true,
-				Description: "Whether to revoke the certificate on resource `destroy`. IMPORTANT: If set to `false` the certificate will not be revoked on `destroy`ing operations. This means the certificate will need to be revoked outside of Terraform. Defaults to `true`.",
+				Description: "Whether to revoke the certificate on resource `destroy`. IMPORTANT: If set to `false` the certificate will not be revoked on `destroy`ing operations. This means the certificate will need to be revoked outside of Terraform. Revocation on destroy is also skipped when `renewal_config.revoke_on_renew` is `false`. Defaults to `true`.",
 			},
 			"expiry_warn_days": {
 				Type:     types.Int64Type,
@@ -654,7 +649,7 @@ Triggers replacement of resource when true.
 						"revoke_on_renew": {
 							Type:        types.BoolType,
 							Optional:    true,
-							Description: "Whether the existing certificate should be revoked on renewal.",
+							Description: "Whether the existing certificate should be revoked on renewal. When `false`, the certificate is also not revoked when the resource is destroyed, regardless of `revoke_on_destroy`.",
 						},
 					},
 				),

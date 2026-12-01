@@ -116,7 +116,7 @@ func (r dataSourceAgentsType) GetSchema(_ context.Context) (tfsdk.Schema, diag.D
 			"id": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Placeholder ID for Terraform framework compatibility.",
+				Description: "Identifier of this data source instance, required by the Terraform framework. It carries no information about the agents returned.",
 			},
 			"status_filter": {
 				Type:        types.Int64Type,

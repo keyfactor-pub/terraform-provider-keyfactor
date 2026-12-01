@@ -123,7 +123,7 @@ func (d dataSourceCertStoreTypesType) GetSchema(_ context.Context) (tfsdk.Schema
 			"id": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Placeholder ID for Terraform framework compatibility.",
+				Description: "Identifier of this data source instance, required by the Terraform framework. It carries no information about the store types returned.",
 			},
 			"short_name_filter": {
 				Type:        types.StringType,

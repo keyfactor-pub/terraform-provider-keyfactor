@@ -1,16 +1,17 @@
 # Third-party CA (EJBCA) with OAuth authentication
+variable "ejbca_client_secret" {
+  type      = string
+  sensitive = true
+}
+
 resource "keyfactor_certificate_authority" "ejbca" {
   logical_name         = "My-EJBCA-CA"
-  host_name            = "http://ejbca.example.com:8082/ejbca"
+  host_name            = "https://ejbca.example.com:8443/ejbca"
   ca_type              = 1
   forest_root          = "ejbca"
   configuration_tenant = "ejbca"
 
-  allowed_enrollment_types = 3
-  key_retention            = "Indefinite"
-
-  use_allowed_requesters = true
-  allowed_requesters     = ["InstanceOwner"]
+  key_retention = "Indefinite"
 
   allow_one_click_renewals            = true
   new_end_entity_on_renew_and_reissue = true

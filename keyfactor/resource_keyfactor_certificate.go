@@ -581,9 +581,19 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 				Optional: true,
 			},
 			"is_expired": {
-				Type:        types.BoolType,
-				Computed:    true,
-				Description: "Whether the certificate is expired. When true, Terraform will plan a certificate replacement on the next apply.",
+				Type:     types.BoolType,
+				Computed: true,
+				Description: "Whether the certificate is expired, as of the last refresh. Informational only: this attribute " +
+					"does not make Terraform replace the certificate. An expired certificate is replaced on the next " +
+					"apply only when `renewal_config` is set, because an expired certificate is always inside the " +
+					"renewal window (see `renewal_config.renew_days`). Without `renewal_config`, nothing replaces an " +
+					"expired certificate, and `terraform plan` shows no changes for it. To re-enroll it, replace it " +
+					"explicitly, for example with `terraform apply -replace=<resource address>`.",
+				// NOTE: this RequiresReplaceIf never fires. The framework skips RequiresReplaceIf when the
+				// attribute is Computed and its config value is null, which is always the case here, so the
+				// replacement is driven only by renewal_config (see renewEligibleReplaceOnExpiryWindow).
+				// Confirmed for is_revoked against a real lab plan (is_expired has the same modifier shape);
+				// kept as is to leave provider behaviour unchanged.
 				PlanModifiers: []tfsdk.AttributePlanModifier{
 					tfsdk.UseStateForUnknown(),
 					tfsdk.RequiresReplaceIf(
@@ -597,9 +607,16 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 				},
 			},
 			"is_revoked": {
-				Type:        types.BoolType,
-				Computed:    true,
-				Description: "Whether the certificate is revoked. When true, Terraform will plan a certificate replacement on the next apply.",
+				Type:     types.BoolType,
+				Computed: true,
+				Description: "Whether the certificate is revoked, as of the last refresh. Informational only: this attribute " +
+					"does not make Terraform replace the certificate, and `renewal_config` does not look at revocation " +
+					"either. A revoked certificate is replaced on the next apply only when `renewal_config` is set and " +
+					"the certificate is also inside the renewal window (see `renewal_config.renew_days`). Otherwise " +
+					"`terraform plan` shows no changes for it and refresh only reports a \"Certificate Revoked\" warning. " +
+					"To re-enroll a revoked certificate that is not inside the renewal window, replace it explicitly, " +
+					"for example with `terraform apply -replace=<resource address>`.",
+				// NOTE: this RequiresReplaceIf never fires; see the note on is_expired.
 				PlanModifiers: []tfsdk.AttributePlanModifier{
 					tfsdk.UseStateForUnknown(),
 					tfsdk.RequiresReplaceIf(
@@ -681,16 +698,25 @@ Triggers replacement of resource when true.
 							},
 						},
 						"renew_days": {
-							Type:        types.Int64Type,
-							Required:    true,
-							Description: "The number of days before the certificate expires to trigger renewal.",
+							Type:     types.Int64Type,
+							Required: true,
+							Description: "The renewal window, in days. When the time left until the certificate's `not_after` is " +
+								"no more than this many days, or the certificate has already expired, the next plan " +
+								"replaces (re-enrolls) the certificate; the plan marks `renew_eligible` as forcing the " +
+								"replacement. The window is evaluated against the value in your configuration, so raising " +
+								"`renew_days` past the time the certificate has left replaces it in the same plan. " +
+								"Revocation is not considered: a revoked certificate is replaced only when it is also " +
+								"inside this window.",
 							//PlanModifiers:,
 						},
 						"renew_eligible": {
 							Type:     types.BoolType,
 							Computed: true,
-							Description: "Calculated value indicating whether the certificate is eligible for renewal" +
-								" based on `renew_days`, current date, and certificate expiry date.",
+							Description: "Calculated value indicating whether the certificate is inside the renewal window " +
+								"(the time left until `not_after` is no more than `renew_days` days, or the certificate has " +
+								"already expired), as of the last refresh. This is the attribute that forces a replacement: " +
+								"when the plan finds the certificate inside the window, it reports `renew_eligible` as " +
+								"`# forces replacement`. Revocation does not change it.",
 							PlanModifiers: []tfsdk.AttributePlanModifier{
 								replaceIfNotAfterWithinRenewalDays,
 							},
@@ -802,11 +828,23 @@ Triggers replacement of resource when true.
 				//},
 				Computed: false,
 				Description: "Configuration for certificate renewal. " +
+					"This block is what makes Terraform replace (re-enroll) a certificate that is about to expire or " +
+					"has expired: when the time left until `not_after` is no more than `renew_days` days, or the " +
+					"certificate has already expired, the next plan replaces it. Without this block nothing replaces " +
+					"a certificate for being expiring, expired or revoked; `is_expired`, `is_revoked` and " +
+					"`expiry_warn_days` only report or warn. The block does not look at revocation: a revoked " +
+					"certificate is replaced only when it is also inside the renewal window. " +
 					"IMPORTANT: This does not deploy the updated certificate to associated certificate store" +
 					" locations/endpoints. " +
 					"To deploy the updated certificate you must define a `keyfactor_certificate_deployment` resource" +
 					" or deploy via the Command UI.",
 				MarkdownDescription: `Configuration for certificate renewal.
+
+This block is what makes Terraform replace (re-enroll) a certificate that is about to expire or has expired: when the
+time left until ` + "`not_after`" + ` is no more than ` + "`renew_days`" + ` days, or the certificate has already expired, the next
+plan replaces it. Without this block nothing replaces a certificate for being expiring, expired or revoked;
+` + "`is_expired`, `is_revoked` and `expiry_warn_days`" + ` only report or warn. The block does not look at revocation: a revoked
+certificate is replaced only when it is also inside the renewal window.
 
 **Important:** This does not deploy the updated certificate to associated certificate store locations. To deploy the updated
 certificate you must define a "keyfactor_certificate_deployment" Terraform resource that references this

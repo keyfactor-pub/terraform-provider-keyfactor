@@ -131,7 +131,7 @@ Both steps verify in-place update: no store should be destroyed and re-created.
 | `k8s_pkcs12` | K8SPKCS12 | `<namespace>/tf-demo-pkcs12` |
 | `k8s_pkcs12_buddy` | K8SPKCS12 | `<namespace>/tf-demo-pkcs12-buddy` (PasswordIsK8SSecret) |
 | `k8s_ns` | K8SNS | `<namespace>` |
-| `k8s_cluster` | K8SCluster | `<namespace>` |
+| `k8s_cluster` | K8SCluster | `/` |
 
 ## Import identifier
 
@@ -148,7 +148,22 @@ terraform import keyfactor_certificate_store.k8s_tls_secret "xxxxxxxx-xxxx-xxxx-
 | K8STLSSecr / K8SSecret | *(none required)* | Cert placed into backing secret by store path |
 | K8SJKS | `jks/<keystore-alias>` | Field name `jks` set via `CertificateDataFieldName` |
 | K8SPKCS12 | `.p12/<keystore-alias>` | Field name `.p12` set via `CertificateDataFieldName` |
-| K8SCert / K8SNS / K8SCluster | *(not applicable)* | Inventory/discovery only: Add not supported |
+| K8SNS | `<tls\|opaque>/<secret_name>` or `secrets/<tls\|opaque>/<secret_name>` | Secret is created in the store's namespace. Alias required (`CustomAliasAllowed=Required`). The extension accepts both forms for Add/Remove, but Inventory reports the short `<type>/<name>` form (see below) |
+| K8SCluster | `<namespace>/secrets/<tls\|opaque>/<secret_name>` | Alias required (`CustomAliasAllowed=Required`); Inventory reports the same form |
+| K8SCert | *(not applicable)* | Inventory/discovery only: Add not supported |
+
+K8SNS and K8SCluster are **not** discovery-only: on Command 26.x their store types report
+`SupportedOperations` Add=true / Remove=true and `PrivateKeyAllowed=Optional`. This demo
+deploys to them with `ns_tls` (`tls/tf-k8s-demo-ns`) and `cluster_tls`
+(`<namespace>/secrets/tls/tf-k8s-demo-cluster`). `overwrite` is intentionally not set: Command
+only accepts `overwrite = true` for an alias it already tracks in the store inventory.
+
+`ns_opaque_longform` (`secrets/opaque/tf-k8s-demo-ns-opaque`) exercises the documented
+long K8SNS alias form but is **opt-in** (`TF_VAR_ns_long_alias_deployment=true`). The provider
+verifies a deployment by comparing the alias to the store inventory entry name exactly, and K8SNS
+Inventory reports `opaque/tf-k8s-demo-ns-opaque`, so with the long form `apply` never sees the
+entry and keeps waiting. `make lab-ns-longform-probe` exercises the long form through the Command
+API instead (Add, inventory alias check, Remove) without that wait.
 
 All `keyfactor_certificate_deployment` resources in this demo, including `tls_secret` and
 `opaque_secret` (K8STLSSecr / K8SSecret), use full inventory-based verification: `apply`

@@ -22,3 +22,12 @@ output "opaque_certificate_id" {
   description = "Command certificate ID deployed by keyfactor_certificate_deployment.opaque_secret (used by the lab-ipk-oob-* targets)."
   value       = keyfactor_certificate.demo.certificate_id
 }
+
+output "ns_cluster_deployment_aliases" {
+  description = "Aliases of the K8SNS / K8SCluster deployments (verification aid for the UO job tally and `kubectl get secret`)."
+  value = {
+    ns_tls             = keyfactor_certificate_deployment.ns_tls.certificate_alias
+    ns_opaque_longform = [for d in keyfactor_certificate_deployment.ns_opaque_longform : d.certificate_alias]
+    cluster_tls        = keyfactor_certificate_deployment.cluster_tls.certificate_alias
+  }
+}

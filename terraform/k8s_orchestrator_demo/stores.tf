@@ -213,7 +213,9 @@ resource "keyfactor_certificate_store" "k8s_pkcs12_buddy" {
 }
 
 # ---------------------------------------------------------------------------
-# K8SNS : Namespace-scoped store (discovers all secrets in a namespace)
+# K8SNS : Namespace-scoped store (inventories all secrets in a namespace and, on
+# Command 26.x, also a deployment target: Add/Remove supported, alias required --
+# see ns_tls / ns_opaque_longform in deployments.tf).
 # No KubeSecretType property : not supported by this store type.
 # ---------------------------------------------------------------------------
 resource "keyfactor_certificate_store" "k8s_ns" {
@@ -229,7 +231,9 @@ resource "keyfactor_certificate_store" "k8s_ns" {
 }
 
 # ---------------------------------------------------------------------------
-# K8SCluster : Cluster-wide store (discovers all secrets across all namespaces)
+# K8SCluster : Cluster-wide store (inventories all secrets across all namespaces and,
+# on Command 26.x, also a deployment target: Add/Remove supported, alias required --
+# see cluster_tls in deployments.tf).
 # No KubeSecretType property : not supported by this store type.
 # ---------------------------------------------------------------------------
 resource "keyfactor_certificate_store" "k8s_cluster" {

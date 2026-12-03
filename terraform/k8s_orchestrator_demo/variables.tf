@@ -101,3 +101,20 @@ variable "opaque_skip_removal" {
   default     = null
   description = "skip_removal for keyfactor_certificate_deployment.opaque_secret. null (default) leaves the attribute unset."
 }
+
+# ---------------------------------------------------------------------------
+# Opt-in K8SNS long-form alias deployment (keyfactor_certificate_deployment.ns_opaque_longform).
+#
+# The K8SNS extension accepts BOTH `<tls|opaque>/<secret_name>` and the documented
+# `secrets/<tls|opaque>/<secret_name>` for a Management Add/Remove, but its Inventory job
+# always reports the short `<type>/<name>` form. The provider's post-deploy verification
+# matches the deployment alias against the store inventory entry name exactly, so a
+# long-form alias is never found and `apply` waits (effectively) forever. The long form is
+# therefore OFF by default so `make lifecycle` terminates; the `lab-ns-longform-probe` make
+# target exercises it directly through the Command API instead.
+# ---------------------------------------------------------------------------
+variable "ns_long_alias_deployment" {
+  type        = bool
+  default     = false
+  description = "Create keyfactor_certificate_deployment.ns_opaque_longform (K8SNS alias \"secrets/opaque/<name>\"). Leave false unless the provider verifies long-form K8SNS aliases against the store inventory (see comment above): with the exact-match verification it never completes."
+}

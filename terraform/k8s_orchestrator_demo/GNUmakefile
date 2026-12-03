@@ -25,7 +25,11 @@
 ##                              (default field name "jks"; set via CertificateDataFieldName)
 ##   K8SPKCS12: alias = "<field>.p12/<keystore-alias>"
 ##                              (default field name ".p12"; override via CertificateDataFieldName)
-##   K8SCert / K8SNS / K8SCluster: inventory/discovery only; Add not supported.
+##   K8SNS: alias = "<tls|opaque>/<secret_name>" or "secrets/<tls|opaque>/<secret_name>"
+##                              (Add/Remove supported on Command 26.x; alias required)
+##   K8SCluster: alias = "<namespace>/secrets/<tls|opaque>/<secret_name>"
+##                              (Add/Remove supported on Command 26.x; alias required)
+##   K8SCert: inventory/discovery only; Add not supported.
 ##
 ## NOTE: "immediate" schedule drift:
 ##   Command treats "immediate" as a one-shot trigger. After the inventory job runs
@@ -364,6 +368,59 @@ lab-ipk-upgrade-check:
 	$(MAKE) --no-print-directory lab-ipk-upgrade-plan 2>&1 | tee $$L/s5e-plan.log; \
 	echo "==> lab-ipk-upgrade-check done; run lab-ipk-upgrade-destroy to clean up (logs in $$L)"
 
+# ---------------------------------------------------------------------------
+# K8SNS long-form alias probe (OPT-IN, not part of `lifecycle`)
+#
+# The K8SNS extension accepts a Management Add for both "<type>/<name>" and the documented
+# "secrets/<type>/<name>", but its Inventory reports the short "<type>/<name>" form. The provider
+# verifies a deployment by matching certificate_alias to the inventory entry name EXACTLY, so a
+# long-form keyfactor_certificate_deployment never verifies (see var.ns_long_alias_deployment).
+# This target exercises the long form through the Command API instead of Terraform, so it cannot
+# hang: Add -> poll the K8SNS store inventory -> report the alias Command inventories it under
+# -> Remove (by that inventory alias) -> poll until gone. Needs `make lab-apply` first.
+# Pass KUBECONFIG_LAB=<kubeconfig of the lab cluster> to also check the K8S secret.
+# If it fails midway, remove the leftover with the same API call or `kubectl delete secret`.
+# ---------------------------------------------------------------------------
+NS_PROBE_SECRET   ?= tf-k8s-demo-ns-longform-probe
+NS_PROBE_MAX_WAIT ?= 600
+NS_PROBE_INTERVAL ?= 15
+
+## lab-ns-longform-probe: Add/inventory/Remove a K8SNS long-form alias through the Command API (needs lab-apply first)
+lab-ns-longform-probe:
+	@$(LAB_ENV) \
+	 CERT_ID=$$($(TF) output -raw opaque_certificate_id) && \
+	 STORE_ID=$$($(TF) output -json store_ids | jq -r .k8s_ns) && \
+	 LONG="secrets/opaque/$(NS_PROBE_SECRET)" && \
+	 api() { ( $(KF_CURL_AUTH) $(IPK_API_CALL) "$$@" ); } && \
+	 secret_state() { S=$$(kubectl --kubeconfig $(KUBECONFIG_LAB) -n $(K8S_NAMESPACE) get secret $(NS_PROBE_SECRET) -o json 2>/dev/null) && echo "$$S" | jq -r '"present type=" + .type + " keys=" + (.data|keys|join(","))' || echo "absent (or kubectl unavailable)"; } && \
+	 poll() { START=$$(date +%s); while :; do \
+	     NAME=$$(api "$(IPK_API_BASE)/CertificateStores/$$STORE_ID/Inventory" | jq -r --arg n "$(NS_PROBE_SECRET)" '[.[]|select(.Name|endswith($$n))|.Name][0] // ""'); \
+	     ELAPSED=$$(( $$(date +%s) - START )); \
+	     echo "    t+$${ELAPSED}s inventory alias: '$$NAME'"; \
+	     if [ "$$1" = "present" ] && [ -n "$$NAME" ]; then return 0; fi; \
+	     if [ "$$1" = "gone" ] && [ -z "$$NAME" ]; then return 0; fi; \
+	     if [ $$ELAPSED -ge $(NS_PROBE_MAX_WAIT) ]; then echo "FAIL: inventory not '$$1' after $(NS_PROBE_MAX_WAIT)s"; return 1; fi; \
+	     sleep $(NS_PROBE_INTERVAL); done; } && \
+	 call() { RESPFILE=$$(mktemp); HTTP=$$(api -o "$$RESPFILE" -w "%{http_code}" -X POST "$(IPK_API_BASE)/CertificateStores/Certificates/$$1" -d "$$2"); \
+	     echo "    $$1 HTTP $$HTTP: $$(head -c 300 "$$RESPFILE")"; rm -f "$$RESPFILE"; [ "$$HTTP" -ge 200 ] && [ "$$HTTP" -lt 300 ]; } && \
+	 echo "==> cert $$CERT_ID, K8SNS store $$STORE_ID, long-form alias '$$LONG'" && \
+	 echo "==> [1] Add with the long-form alias" && \
+	 call Add "$$(jq -nc --argjson c "$$CERT_ID" --arg s "$$STORE_ID" --arg a "$$LONG" '{CertificateId:$$c,Alias:"",CertificateStores:[{CertificateStoreId:$$s,Alias:$$a,IncludePrivateKey:true}],Schedule:{Immediate:true}}')" && \
+	 echo "==> [2] Wait for the K8SNS inventory to list the secret" && \
+	 poll present && \
+	 NAME=$$(api "$(IPK_API_BASE)/CertificateStores/$$STORE_ID/Inventory" | jq -r --arg n "$(NS_PROBE_SECRET)" '[.[]|select(.Name|endswith($$n))|.Name][0] // ""') && \
+	 echo "    K8S secret: $$(secret_state)" && \
+	 echo "    alias sent to Add:           '$$LONG'" && \
+	 echo "    alias Command inventories:   '$$NAME'" && \
+	 if [ "$$NAME" = "$$LONG" ]; then echo "RESULT: inventory alias equals the long form; exact-match provider verification would succeed"; \
+	 else echo "RESULT: inventory alias differs from the long form; exact-match provider verification would never find it"; fi && \
+	 echo "==> [3] Remove (by the inventory alias '$$NAME')" && \
+	 call Remove "$$(jq -nc --argjson c "$$CERT_ID" --arg s "$$STORE_ID" --arg a "$$NAME" '{CertificateId:$$c,Alias:"",CertificateStores:[{CertificateStoreId:$$s,Alias:$$a}],Schedule:{Immediate:true}}')" && \
+	 echo "==> [4] Wait for the entry to leave the inventory" && \
+	 poll gone && \
+	 echo "    K8S secret: $$(secret_state)" && \
+	 echo "==> lab-ns-longform-probe done"
+
 ## lifecycle: Full lifecycle: apply → update → import-all → reconcile → drift-check → destroy
 lifecycle: lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab-destroy
 
@@ -371,4 +428,4 @@ lifecycle: lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab
         lab-plan lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab-destroy lifecycle \
         lab-ipk-plan lab-ipk-apply lab-ipk-secret-keys lab-ipk-check lab-ipk-oob-remove lab-ipk-oob-wait lab-ipk-oob-check \
         lab-ipk-upgrade-prepare lab-ipk-upgrade-baseline-apply lab-ipk-upgrade-use-current lab-ipk-upgrade-plan \
-        lab-ipk-upgrade-apply lab-ipk-upgrade-destroy lab-ipk-upgrade-check
+        lab-ipk-upgrade-apply lab-ipk-upgrade-destroy lab-ipk-upgrade-check lab-ns-longform-probe

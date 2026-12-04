@@ -24,11 +24,13 @@ fails, it fails in Command, before the provider handles a key.
 ## Usage
 
 ```sh
-GOBIN=/tmp/tfprov go install ../..       # a private directory, not ~/go/bin
-make lab-overwrite-check PROVIDER_BIN=/tmp/tfprov KEYFACTOR_ENV_FILE=~/.env_kfclab
-make lab-ed25519-check   PROVIDER_BIN=/tmp/tfprov KEYFACTOR_ENV_FILE=~/.env_kfclab
-make lab-destroy         PROVIDER_BIN=/tmp/tfprov KEYFACTOR_ENV_FILE=~/.env_kfclab
+make build                               # into this checkout's own .bin directory (gitignored), not ~/go/bin
+make lab-overwrite-check KEYFACTOR_ENV_FILE=~/.env_kfclab
+make lab-ed25519-check   KEYFACTOR_ENV_FILE=~/.env_kfclab
+make lab-destroy         KEYFACTOR_ENV_FILE=~/.env_kfclab
 make clean
 ```
+
+`PROVIDER_BIN=<dir>` builds into, and runs against, another directory.
 
 Orchestrator inventory can take minutes, so the checks take a while.

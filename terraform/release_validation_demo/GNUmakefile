@@ -12,6 +12,10 @@
 
 include ../demo-common.mk
 
+# Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
+DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)"
+KNOWN_DRIFT_FILES = ../known-drift/store-import.txt ../known-drift/cert-import.txt
+
 ## plan: Show the execution plan
 plan:
 	$(UNSET_BASIC) $(TF) plan -var="suffix=$(SUFFIX)"
@@ -20,29 +24,27 @@ plan:
 apply:
 	$(UNSET_BASIC) $(TF) apply -auto-approve -var="suffix=$(SUFFIX)"
 
-## import-all: Remove certificates + stores from state then re-import by real ID
+## import-all: Remove certificates + stores from state then re-import by real ID.
+##   Fails (nonzero) if the state export fails, nothing is found to import, a state rm fails or any
+##   import fails; every resource is still attempted. See ../import-pairs.sh. The pairs file has
+##   `<type> <name> <id>` lines (--typed); the deployments are not importable and are not counted.
 import-all:
 	@echo "==> Capturing state..."
 	$(UNSET_BASIC) $(TF) show -json > tf_state.json
 	python3 _export_ids.py
-	@echo "==> Removing from state..."
-	@while IFS=' ' read -r rtype name id; do \
-	  $(UNSET_BASIC) $(TF) state rm "$$rtype.$$name" 2>&1 | grep Removed; \
-	done < _import_pairs.txt
-	@echo "==> Re-importing by real ID..."
-	@while IFS=' ' read -r rtype name id; do \
-	  result=$$($(UNSET_BASIC) $(TF) import -var="suffix=$(SUFFIX)" "$$rtype.$$name" "$$id" 2>&1); \
-	  if echo "$$result" | grep -q "Import successful"; then \
-	    echo "OK: $$rtype.$$name (ID=$$id)"; \
-	  else \
-	    echo "FAIL: $$rtype.$$name (ID=$$id)"; \
-	    echo "$$result" | tail -5; \
-	  fi; \
-	done < _import_pairs.txt
+	@$(UNSET_BASIC) ../import-pairs.sh --typed --type keyfactor_certificate --type keyfactor_certificate_store --import-arg '-var=suffix=$(SUFFIX)' -- $(TF)
 
-## drift-check: Plan after import (only write-only fields should appear as "to change"
+## reconcile: Apply after import to reconcile fields not returned by the API (the certificate and
+##   store attributes listed in ../known-drift/). The keyfactor_certificate_deployment resources are
+##   not imported (the resource does not implement ImportState) and stay in state; reconcile must
+##   leave them alone.
+reconcile:
+	$(UNSET_BASIC) $(TF) apply -auto-approve -var="suffix=$(SUFFIX)"
+
+## drift-check: Final check, STRICT: plan -out + drift-check.sh; fails on anything that is not a
+##   write-only attribute or documented known drift
 drift-check:
-	$(UNSET_BASIC) $(TF) plan -var="suffix=$(SUFFIX)"
+	$(drift_check_strict)
 
 ## destroy: Destroy all managed resources
 destroy:
@@ -52,10 +54,10 @@ destroy:
 clean:
 	rm -f tf_state.json _import_pairs.txt terraform.tfstate terraform.tfstate.backup
 
-## all: Full workflow: build, init, validate, plan, apply, import-all, drift-check, destroy
-all: build init validate plan apply import-all drift-check destroy
+## all: Full workflow: build, init, validate, plan, apply, import-all, post-import-check, reconcile, drift-check, destroy
+all: build init validate plan apply import-all post-import-check reconcile drift-check destroy
 
-## lab-plan / lab-apply / lab-import-all / lab-drift-check / lab-destroy:
+## lab-plan / lab-apply / lab-import-all / lab-post-import-check / lab-reconcile / lab-drift-check / lab-destroy:
 lab-plan:
 	$(LAB_ENV) $(MAKE) plan SUFFIX=$(SUFFIX)
 
@@ -65,14 +67,20 @@ lab-apply:
 lab-import-all:
 	$(LAB_ENV) $(MAKE) import-all SUFFIX=$(SUFFIX)
 
+lab-post-import-check:
+	$(LAB_ENV) $(MAKE) post-import-check SUFFIX=$(SUFFIX)
+
+lab-reconcile:
+	$(LAB_ENV) $(MAKE) reconcile SUFFIX=$(SUFFIX)
+
 lab-drift-check:
 	$(LAB_ENV) $(MAKE) drift-check SUFFIX=$(SUFFIX)
 
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
 
-## lifecycle: Full lifecycle: apply → import-all → drift-check → destroy
-lifecycle: lab-apply lab-import-all lab-drift-check lab-destroy
+## lifecycle: Full lifecycle: apply → import-all → post-import-check → reconcile → drift-check → destroy
+lifecycle: terraformrc lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy
 
-.PHONY: build init validate plan apply import-all drift-check destroy clean all \
-        lab-plan lab-apply lab-import-all lab-drift-check lab-destroy lifecycle
+.PHONY: build init validate plan apply import-all reconcile drift-check destroy clean all \
+        lab-plan lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy lifecycle

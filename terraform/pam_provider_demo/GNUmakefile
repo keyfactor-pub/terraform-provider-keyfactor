@@ -12,6 +12,9 @@
 
 include ../demo-common.mk
 
+# Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
+DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)"
+
 ## plan: Show the execution plan
 plan:
 	$(UNSET_BASIC) $(TF) plan -var="suffix=$(SUFFIX)"
@@ -33,9 +36,9 @@ import-all:
 reconcile:
 	$(UNSET_BASIC) $(TF) apply -auto-approve -var="suffix=$(SUFFIX)"
 
-## drift-check: Plan after reconcile (only the secret param_value should differ (write-only)
+## drift-check: Final check, STRICT: plan -out + drift-check.sh; fails on anything that is not a write-only attribute or documented known drift
 drift-check:
-	$(UNSET_BASIC) $(TF) plan -var="suffix=$(SUFFIX)"
+	$(drift_check_strict)
 
 ## destroy: Destroy the PAM provider
 destroy:
@@ -45,8 +48,8 @@ destroy:
 clean:
 	rm -f tf_state.json terraform.tfstate terraform.tfstate.backup terraform.tfstate.*.backup
 
-## all: Full workflow: build, init, validate, plan, apply, import-all, reconcile, drift-check, destroy
-all: build init validate plan apply import-all reconcile drift-check destroy
+## all: Full workflow: build, init, validate, plan, apply, import-all, post-import-check, reconcile, drift-check, destroy
+all: build init validate plan apply import-all post-import-check reconcile drift-check destroy
 
 ## lab-plan / lab-apply / lab-import-all / lab-reconcile / lab-drift-check / lab-destroy:
 lab-plan:
@@ -61,20 +64,28 @@ lab-import-all:
 lab-reconcile:
 	$(LAB_ENV) $(MAKE) reconcile SUFFIX=$(SUFFIX)
 
+## lab-post-import-check: Post-import check (report mode; POST_IMPORT_STRICT=1 fails) using lab credentials
+lab-post-import-check:
+	$(LAB_ENV) $(MAKE) post-import-check SUFFIX=$(SUFFIX)
+
 lab-drift-check:
 	$(LAB_ENV) $(MAKE) drift-check SUFFIX=$(SUFFIX)
 
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
 
-## lifecycle: Full lifecycle: apply → import-all → reconcile → drift-check → destroy
-##   REQUIRES TF_VAR_vault_token to be set.
-lifecycle:
-	@if [ -z "$$TF_VAR_vault_token" ]; then \
-	  echo "SKIPPED: pam_provider_demo requires TF_VAR_vault_token for the lab's Vault/OpenBao instance (no default -- see variables.tf)."; \
+## lifecycle: Full lifecycle: apply → import-all → post-import-check → reconcile → drift-check → destroy
+##   REQUIRES TF_VAR_vault_token, from KEYFACTOR_ENV_FILE or the environment.
+##   The check runs AFTER $(LAB_ENV) sources KEYFACTOR_ENV_FILE, like every step it
+##   protects: a guard that looked only at the invoking shell skipped even when the
+##   env file set the token. If the env file cannot be sourced the && chain stops
+##   and the target fails, instead of reporting SKIPPED.
+lifecycle: terraformrc
+	@$(LAB_ENV) if [ -z "$$TF_VAR_vault_token" ]; then \
+	  echo "SKIPPED: pam_provider_demo requires TF_VAR_vault_token (set in KEYFACTOR_ENV_FILE or the environment) for the lab's Vault/OpenBao instance (no default -- see variables.tf)."; \
 	else \
-	  $(MAKE) lab-apply lab-import-all lab-reconcile lab-drift-check lab-destroy; \
+	  $(MAKE) lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy; \
 	fi
 
-.PHONY: build init validate plan apply import-all reconcile drift-check destroy clean all \
-        lab-plan lab-apply lab-import-all lab-reconcile lab-drift-check lab-destroy lifecycle
+.PHONY: build init validate plan apply import-all post-import-check reconcile drift-check destroy clean all \
+        lab-plan lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy lifecycle

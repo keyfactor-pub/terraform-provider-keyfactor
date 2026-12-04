@@ -1,0 +1,46 @@
+# keyfactor_certificate_authority attributes that an imported CA leaves null in state, so the plan right
+# after import shows them as (known after apply) -- the same gap as ca-import-noise.txt, seen at the
+# POST-IMPORT check of a demo that reconciles. See ../drift-check.sh for the format.
+#
+# Why an imported keyfactor_certificate_authority plans these as (known after apply)
+#
+#   Verified on kfclab (raw API GET /CertificateAuthority/<id>, no client library): the attributes that drift
+#   are the ones Command returns as null. CA 2 returns KeyRetentionDays=0 and LastScan=<timestamp>, and
+#   those two do not drift on CA 2; CA 16 returned null for both, and they drifted there. On CA 2 these are
+#   all null: Agent, AgentName, AgentUsername, ConnectorPool, ExplicitUser, FailureMax, IssuanceMax,
+#   IssuanceMin, Audience, CertificateCleanupEnabled, DeleteWithArchivedKey, TimeAfterExpiration (+Units),
+#   AuthCertificate, ThresholdCheck.
+#
+#   Inferred from the code, NOT proven on the lab: these attributes are Computed + UseStateForUnknown
+#   (resource_keyfactor_certificate_authority.go:89-91, :263-265, :457-459), and UseStateForUnknown does not
+#   carry a null state value, so they go unknown whenever an update is planned. An imported CA always plans
+#   an update, because the write-only config fields (client_secret, force_save, auth_certificate*,
+#   explicit_password) are never in the imported state. That ca_ejbca_demo's final check is clean after its
+#   reconcile apply is consistent with this.
+#
+#   Open, untraced: CA 2's raw AllowedRequesters is [] (not null), yet allowed_requesters also goes
+#   unknown; the provider probably maps [] to null.
+#
+# Decision: this drift is tolerated (non-blocking), so it is listed here. Remove the entries when the
+# provider stops planning these as unknown after import.
+#
+# `post-import` scope only, on purpose: a demo with a reconcile step re-applies after import, which
+# settles these, so its final strict check must still fail if one of them is still (known after apply)
+# there. Do not widen an entry to `both`, and do not point such a demo at ca-import-noise.txt (its
+# `final` entries would tolerate the gap at the final check too). Demos without a reconcile step, whose
+# final check still sees the gap, use ca-import-noise.txt.
+#
+# Only attributes actually observed at a post-import check are listed. Observed on kfclab for
+# ca_ejbca_demo (11 attributes); ca-import-noise.txt is the wider list from the no-reconcile demos, so an
+# attribute that appears there but not here is not known to show at this check.
+post-import  keyfactor_certificate_authority.agent                              UNFILED:ca-import-writeonly-forces-update
+post-import  keyfactor_certificate_authority.agent_name                         UNFILED:ca-import-writeonly-forces-update
+post-import  keyfactor_certificate_authority.agent_username                     UNFILED:ca-import-writeonly-forces-update
+post-import  keyfactor_certificate_authority.allowed_requesters                 UNFILED:ca-import-writeonly-forces-update
+post-import  keyfactor_certificate_authority.certificate_cleanup_enabled        UNFILED:ca-import-writeonly-forces-update
+post-import  keyfactor_certificate_authority.connector_pool                     UNFILED:ca-import-writeonly-forces-update
+post-import  keyfactor_certificate_authority.delete_with_archived_key           UNFILED:ca-import-writeonly-forces-update
+post-import  keyfactor_certificate_authority.explicit_user                      UNFILED:ca-import-writeonly-forces-update
+post-import  keyfactor_certificate_authority.last_scan                          UNFILED:ca-import-writeonly-forces-update
+post-import  keyfactor_certificate_authority.time_after_expiration              UNFILED:ca-import-writeonly-forces-update
+post-import  keyfactor_certificate_authority.time_after_expiration_units        UNFILED:ca-import-writeonly-forces-update

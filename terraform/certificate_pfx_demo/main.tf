@@ -4,3 +4,6 @@
 #   variables.tf  : input variables
 #   certificates.tf : keyfactor_certificate resources
 #   outputs.tf    : output values
+#
+# Ed448 is OFF by default (var.enable_ed448 = false): the kfclab CA rejects it. Enable it
+# only against a CA that issues Ed448: make lifecycle TF_VAR_enable_ed448=true

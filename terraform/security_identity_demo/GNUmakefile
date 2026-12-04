@@ -37,6 +37,9 @@ SKIP_LAB_AD    ?= 1
 
 include ../demo-common.mk
 
+# Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
+DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)" -var="account_name=$(ACCOUNT_NAME)"
+
 # ---------------------------------------------------------------------------
 # Terraform lifecycle
 # ---------------------------------------------------------------------------
@@ -65,9 +68,9 @@ import-all:
 reconcile:
 	$(UNSET_BASIC) $(TF) apply -auto-approve -var="suffix=$(SUFFIX)" -var="account_name=$(ACCOUNT_NAME)"
 
-## drift-check: Plan after reconcile (should show "No changes"
+## drift-check: Final check, STRICT: plan -out + drift-check.sh; fails on anything that is not a write-only attribute or documented known drift
 drift-check:
-	$(UNSET_BASIC) $(TF) plan -var="suffix=$(SUFFIX)" -var="account_name=$(ACCOUNT_NAME)"
+	$(drift_check_strict)
 
 ## destroy: Destroy the managed security identity resource
 destroy:
@@ -81,11 +84,11 @@ clean:
 # Combined workflows
 # ---------------------------------------------------------------------------
 
-## all: Full workflow: build, init, validate, plan, apply, import-all, reconcile, drift-check, destroy
-all: build init validate plan apply import-all reconcile drift-check destroy
+## all: Full workflow: build, init, validate, plan, apply, import-all, post-import-check, reconcile, drift-check, destroy
+all: build init validate plan apply import-all post-import-check reconcile drift-check destroy
 
 ## demo-no-destroy: Run workflow without final destroy (leaves resources on server)
-demo-no-destroy: build init validate plan apply import-all reconcile drift-check
+demo-no-destroy: build init validate plan apply import-all post-import-check reconcile drift-check
 
 # ---------------------------------------------------------------------------
 # Lab convenience targets (source KEYFACTOR_ENV_FILE automatically)
@@ -107,6 +110,10 @@ lab-import-all:
 lab-reconcile:
 	$(LAB_ENV) $(MAKE) reconcile SUFFIX=$(SUFFIX) ACCOUNT_NAME='$(ACCOUNT_NAME)'
 
+## lab-post-import-check: Post-import check (report mode; POST_IMPORT_STRICT=1 fails) using lab credentials
+lab-post-import-check:
+	$(LAB_ENV) $(MAKE) post-import-check SUFFIX=$(SUFFIX) ACCOUNT_NAME='$(ACCOUNT_NAME)'
+
 ## lab-drift-check: Drift-check using lab credentials
 lab-drift-check:
 	$(LAB_ENV) $(MAKE) drift-check SUFFIX=$(SUFFIX) ACCOUNT_NAME='$(ACCOUNT_NAME)'
@@ -115,15 +122,15 @@ lab-drift-check:
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX) ACCOUNT_NAME='$(ACCOUNT_NAME)'
 
-## lifecycle: Full lifecycle: apply → import-all → reconcile → drift-check → destroy
+## lifecycle: Full lifecycle: apply → import-all → post-import-check → reconcile → drift-check → destroy
 ##   SKIP_LAB_AD=1 (default): this lab has no AD backing (see header) --
 ##   prints SKIPPED and exits 0 instead of running (and failing) apply.
 ##   SKIP_LAB_AD=0: runs the real lifecycle against ACCOUNT_NAME.
-lifecycle:
+lifecycle: terraformrc
 	@if [ "$(SKIP_LAB_AD)" = "1" ]; then \
 	  echo "SKIPPED: security_identity_demo requires an AD-backed lab (kfclab is OAuth-only). Set SKIP_LAB_AD=0 and ACCOUNT_NAME to run."; \
 	else \
-	  $(MAKE) lab-apply lab-import-all lab-reconcile lab-drift-check lab-destroy; \
+	  $(MAKE) lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy; \
 	fi
 
 # ---------------------------------------------------------------------------
@@ -161,11 +168,14 @@ lab-omit-roles-update:
 	  -var="roles_declared=false" > "$$APPLYFILE" 2>&1; \
 	 APPLY_EXIT=$$?; \
 	 cat "$$APPLYFILE"; \
+	 INCONSISTENT=0; \
+	 if grep -q "Provider produced inconsistent result after apply" "$$APPLYFILE"; then INCONSISTENT=1; fi; \
 	 rm -f "$$APPLYFILE"; \
 	 if [ $$APPLY_EXIT -eq 0 ]; then \
 	   echo "PASS: apply succeeded with roles omitted on Update (PR179 fix confirmed)."; \
 	 else \
-	   echo "FAIL: apply failed (exit $$APPLY_EXIT) -- inconsistent-result-after-apply regression."; \
+	   echo "FAIL: apply failed (exit $$APPLY_EXIT); see the error above."; \
+	   if [ $$INCONSISTENT -eq 1 ]; then echo "      The apply output contains \"Provider produced inconsistent result after apply\" (the failure this step guards against)."; fi; \
 	   exit 1; \
 	 fi
 	@echo "==> [3/4] verify roles are still intact server-side (direct Command API call)..."
@@ -195,5 +205,5 @@ lab-omit-roles-update:
 	  -var="account_name=$(ACCOUNT_NAME)" \
 	  -var="roles_declared=false"
 
-.PHONY: build init validate plan apply import-all reconcile drift-check destroy clean all demo-no-destroy \
-        lab-plan lab-apply lab-import-all lab-reconcile lab-drift-check lab-destroy lifecycle lab-omit-roles-update
+.PHONY: build init validate plan apply import-all post-import-check reconcile drift-check destroy clean all demo-no-destroy \
+        lab-plan lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy lifecycle lab-omit-roles-update

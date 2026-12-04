@@ -26,6 +26,9 @@
 
 include ../demo-common.mk
 
+# Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
+DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)"
+
 # ---------------------------------------------------------------------------
 # Terraform lifecycle
 # ---------------------------------------------------------------------------
@@ -55,9 +58,9 @@ import-all:
 reconcile:
 	$(UNSET_BASIC) $(TF) apply -auto-approve -var="suffix=$(SUFFIX)"
 
-## drift-check: Plan after reconcile (should show "No changes"
+## drift-check: Final check, STRICT: plan -out + drift-check.sh; fails on anything that is not a write-only attribute or documented known drift
 drift-check:
-	$(UNSET_BASIC) $(TF) plan -var="suffix=$(SUFFIX)"
+	$(drift_check_strict)
 
 ## destroy: Destroy the managed security role resource
 destroy:
@@ -71,11 +74,11 @@ clean:
 # Combined workflows
 # ---------------------------------------------------------------------------
 
-## all: Full workflow: build, init, validate, plan, apply, import-all, reconcile, drift-check, destroy
-all: build init validate plan apply import-all reconcile drift-check destroy
+## all: Full workflow: build, init, validate, plan, apply, import-all, post-import-check, reconcile, drift-check, destroy
+all: build init validate plan apply import-all post-import-check reconcile drift-check destroy
 
 ## demo-no-destroy: Run workflow without final destroy (leaves resources on server)
-demo-no-destroy: build init validate plan apply import-all reconcile drift-check
+demo-no-destroy: build init validate plan apply import-all post-import-check reconcile drift-check
 
 # ---------------------------------------------------------------------------
 # Lab convenience targets (source KEYFACTOR_ENV_FILE automatically)
@@ -97,6 +100,10 @@ lab-import-all:
 lab-reconcile:
 	$(LAB_ENV) $(MAKE) reconcile SUFFIX=$(SUFFIX)
 
+## lab-post-import-check: Post-import check (report mode; POST_IMPORT_STRICT=1 fails) using lab credentials
+lab-post-import-check:
+	$(LAB_ENV) $(MAKE) post-import-check SUFFIX=$(SUFFIX)
+
 ## lab-drift-check: Drift-check using lab credentials
 lab-drift-check:
 	$(LAB_ENV) $(MAKE) drift-check SUFFIX=$(SUFFIX)
@@ -105,8 +112,8 @@ lab-drift-check:
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
 
-## lifecycle: Full lifecycle: apply → import-all → reconcile → drift-check → destroy
-lifecycle: lab-apply lab-import-all lab-reconcile lab-drift-check lab-destroy
+## lifecycle: Full lifecycle: apply → import-all → post-import-check → reconcile → drift-check → destroy
+lifecycle: terraformrc lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy
 
 # ---------------------------------------------------------------------------
 # PR #179 regression proof: permissions omitted on an unrelated Update
@@ -139,11 +146,14 @@ lab-omit-permissions-update:
 	  -var="permissions_declared=false" > "$$APPLYFILE" 2>&1; \
 	 APPLY_EXIT=$$?; \
 	 cat "$$APPLYFILE"; \
+	 INCONSISTENT=0; \
+	 if grep -q "Provider produced inconsistent result after apply" "$$APPLYFILE"; then INCONSISTENT=1; fi; \
 	 rm -f "$$APPLYFILE"; \
 	 if [ $$APPLY_EXIT -eq 0 ]; then \
 	   echo "PASS: apply succeeded with permissions omitted on an unrelated Update (PR179 fix confirmed)."; \
 	 else \
-	   echo "FAIL: apply failed (exit $$APPLY_EXIT) -- inconsistent-result-after-apply regression."; \
+	   echo "FAIL: apply failed (exit $$APPLY_EXIT); see the error above."; \
+	   if [ $$INCONSISTENT -eq 1 ]; then echo "      The apply output contains \"Provider produced inconsistent result after apply\" (the failure this step guards against)."; fi; \
 	   exit 1; \
 	 fi
 	@echo "==> [3/4] verify permissions are still intact server-side (direct Command API call)..."
@@ -174,5 +184,5 @@ lab-omit-permissions-update:
 	  -var="role_description=Updated description -- unrelated Update (PR179 demo)" \
 	  -var="permissions_declared=false"
 
-.PHONY: build init validate plan apply import-all reconcile drift-check destroy clean all demo-no-destroy \
-        lab-plan lab-apply lab-import-all lab-reconcile lab-drift-check lab-destroy lifecycle lab-omit-permissions-update
+.PHONY: build init validate plan apply import-all post-import-check reconcile drift-check destroy clean all demo-no-destroy \
+        lab-plan lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy lifecycle lab-omit-permissions-update

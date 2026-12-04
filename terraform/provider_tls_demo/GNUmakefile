@@ -14,9 +14,11 @@
 ## The lab's Command API and Authentik both present certificates from the lab root
 ## CA, so the lab CA is trusted for both connections through either attribute.
 ##
-## Usage (dev provider built into a private directory, not ~/go/bin):
-##   GOBIN=/tmp/tfprov go install ../..
-##   make lab-tls-check PROVIDER_MODE=dev PROVIDER_BIN=/tmp/tfprov KEYFACTOR_ENV_FILE=~/.env_kfclab
+## Usage (the dev provider is built into <checkout>/.bin, see demo-common.mk; the
+## `terraformrc` target there writes the dev_overrides CLI config this demo needs):
+##   make build
+##   make lab-tls-check KEYFACTOR_ENV_FILE=~/.env_kfclab
+## PROVIDER_BIN=<dir> builds into, and runs against, another directory.
 
 # The scenarios only make sense against a provider build that has the changes under test.
 PROVIDER_MODE ?= dev
@@ -25,10 +27,6 @@ include ../demo-common.mk
 
 KUBECONFIG_LAB ?= $(HOME)/.kube/kfc-lab.yaml
 LAB_NAMESPACE  ?= keyfactor-lab
-
-## terraformrc: Write the dev_overrides CLI config that points at PROVIDER_BIN (gitignored)
-terraformrc:
-	@printf 'provider_installation {\n  dev_overrides {\n    "keyfactor-pub/keyfactor" = "%s"\n  }\n  direct {}\n}\n' "$(PROVIDER_BIN)" > .terraformrc
 
 ## lab-ca: Fetch the lab root CA certificate (read-only)
 lab-ca:
@@ -74,4 +72,4 @@ clean:
 	rm -f .terraformrc .lab-ca.crt .wrong-ca.crt .wrong-ca.key .tls-check.log terraform.tfstate terraform.tfstate.backup
 	rm -rf .terraform .terraform.lock.hcl
 
-.PHONY: terraformrc lab-ca wrong-ca lab-tls-check clean
+.PHONY: lab-ca wrong-ca lab-tls-check clean

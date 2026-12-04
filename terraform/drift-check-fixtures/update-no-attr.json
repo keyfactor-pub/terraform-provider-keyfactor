@@ -1,0 +1,20 @@
+{
+  "format_version": "1.2",
+  "planned_values": {},
+  "resource_changes": [
+    {
+      "address": "keyfactor_application.demo",
+      "mode": "managed",
+      "type": "keyfactor_application",
+      "name": "demo",
+      "change": {
+        "actions": ["update"],
+        "before": {"id": 1, "name": "demo"},
+        "after": {"id": 1, "name": "demo"},
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    }
+  ]
+}

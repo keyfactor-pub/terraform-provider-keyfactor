@@ -35,29 +35,40 @@
 
 include ../demo-common.mk
 
+# Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
+DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)" -var="full_scan_interval_minutes=120" -var="incremental_scan_interval_minutes=15"
+KNOWN_DRIFT_FILES = ../known-drift/ca-import-noise.txt
+
 ## authcert: Generate a throwaway self-signed authcert.pfx (never committed --
 ##   see .gitignore). Only needed if this lab's Command instance rejects
 ##   HTTPS CA PUTs missing an Authentication Certificate (confirmed on a
 ##   prior lab; not yet re-confirmed against kfclab -- see main.tf header
 ##   and README.md "Known lab constraints").
+##   The existence guard and the generation are ONE shell command (if/else): as separate recipe lines the
+##   guard's `exit 0` only ended its own line, so an existing authcert.pfx was announced as kept and then
+##   regenerated anyway.
 authcert:
-	@if [ -f authcert.pfx ]; then echo "authcert.pfx already exists; remove it first to regenerate."; exit 0; fi
-	@SCRATCHDIR=$$(mktemp -d) && \
-	 echo "    scratch key/cert dir: $$SCRATCHDIR" && \
-	 openssl req -x509 -newkey rsa:2048 -keyout "$$SCRATCHDIR/authcert_key.pem" \
-	   -out "$$SCRATCHDIR/authcert_cert.pem" -days 1 -nodes \
-	   -subj "/CN=tf-ca-schedule-demo-throwaway-authcert" && \
-	 openssl pkcs12 -export -out authcert.pfx \
-	   -inkey "$$SCRATCHDIR/authcert_key.pem" -in "$$SCRATCHDIR/authcert_cert.pem" \
-	   -passout pass:fakepassword && \
-	 rm -rf "$$SCRATCHDIR"
-	@echo "==> Generated authcert.pfx (throwaway, password: fakepassword -- matches var.auth_certificate_password default)"
+	@if [ -f authcert.pfx ]; then \
+	  echo "authcert.pfx already exists; remove it first to regenerate."; \
+	else \
+	  SCRATCHDIR=$$(mktemp -d) && \
+	  echo "    scratch key/cert dir: $$SCRATCHDIR" && \
+	  openssl req -x509 -newkey rsa:2048 -keyout "$$SCRATCHDIR/authcert_key.pem" \
+	    -out "$$SCRATCHDIR/authcert_cert.pem" -days 1 -nodes \
+	    -subj "/CN=tf-ca-schedule-demo-throwaway-authcert" && \
+	  openssl pkcs12 -export -out authcert.pfx \
+	    -inkey "$$SCRATCHDIR/authcert_key.pem" -in "$$SCRATCHDIR/authcert_cert.pem" \
+	    -passout pass:fakepassword && \
+	  rm -rf "$$SCRATCHDIR" && \
+	  echo "==> Generated authcert.pfx (throwaway, password: fakepassword -- matches var.auth_certificate_password default)"; \
+	fi
 
 ## init: Initialize the Terraform working directory (authcert.pfx must exist
 ##   first -- main.tf reads it unconditionally via filebase64(); run `make
 ##   authcert` once beforehand)
 init: authcert
-	$(LAB_ENV) $(TF) init
+	set -o pipefail; $(LAB_ENV) $(TF) init -no-color 2>&1 | tee $(TF_INIT_LOG)
+	$(tf_init_guard)
 
 ## validate: Validate the Terraform configuration
 validate:
@@ -92,10 +103,25 @@ step2-plan:
 # Out-of-band PUTs must re-supply AuthCertificate/AuthCertificatePassword --
 # some Command instances reject any HTTPS CA PUT missing them (see main.tf),
 # and GET never echoes back a reusable SecretValue, only metadata.
-AUTHCERT_B64 := $(shell base64 -i $(CURDIR)/authcert.pfx | tr -d '\n')
+#
+# AUTHCERT_B64 is authcert.pfx as base64 on ONE line. `base64 < file | tr -d '\n'` is the
+# form every base64 accepts: BSD's (macOS /usr/bin/base64) takes `-i <file>`, but GNU
+# coreutils and the Homebrew `base64` that is first on PATH on some Macs (aklomp-base64)
+# do not (`unknown option 'i'`), which left this empty and made the PUT fail with HTTP 400
+# 0xA011000F ("An error occurred converting the authentication certificate"). The tr also
+# removes the 76-column line wraps GNU and aklomp add and BSD does not.
+# Recursive ('=') so the file is read only when a recipe uses it (it may not exist yet when
+# make starts, e.g. before `make authcert`), and require_authcert_b64 fails the recipe
+# when the result is empty instead of sending an empty AuthCertificate.
+AUTHCERT_B64 = $(shell test -s '$(CURDIR)/authcert.pfx' && base64 < '$(CURDIR)/authcert.pfx' | tr -d '\n')
+
+define require_authcert_b64
+@test -n "$(AUTHCERT_B64)" || { echo "FAIL: could not base64-encode $(CURDIR)/authcert.pfx (missing, empty, or base64 failed); run 'make authcert' first. Refusing to send an empty AuthCertificate."; exit 1; }
+endef
 
 step3-seed:
 	@if [ -z "$(CA_ID)" ]; then echo "Usage: make step3-seed CA_ID=<id>"; exit 1; fi
+	$(require_authcert_b64)
 	$(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) | \
 	  jq --arg b64 "$(AUTHCERT_B64)" '.ThresholdCheck = {"Interval": {"Minutes": 30}, "Daily": null, "Weekly": null, "Monthly": null, "ExactlyOnce": null} | .AuthCertificate = {"SecretValue": $$b64} | .AuthCertificatePassword = {"SecretValue": "fakepassword"}' | \
 	  $(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-update-ca KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)
@@ -136,6 +162,7 @@ step3-verify:
 ## step4-seed-daily: Out-of-band PUT that sets ThresholdCheck to a Daily schedule.
 step4-seed-daily:
 	@if [ -z "$(CA_ID)" ]; then echo "Usage: make step4-seed-daily CA_ID=<id>"; exit 1; fi
+	$(require_authcert_b64)
 	$(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) | \
 	  jq --arg b64 "$(AUTHCERT_B64)" '.ThresholdCheck = {"Interval": null, "Daily": {"Time": "2026-01-01T02:30:00"}, "Weekly": null, "Monthly": null, "ExactlyOnce": null} | .AuthCertificate = {"SecretValue": $$b64} | .AuthCertificatePassword = {"SecretValue": "fakepassword"}' | \
 	  $(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-update-ca KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)
@@ -161,7 +188,7 @@ step4-verify:
 	   echo "PASS: out-of-band Daily schedule survived an unrelated apply."; \
 	 else \
 	   rm -f "$$VERIFYFILE"; \
-	   echo "FAIL (KNOWN PROVIDER BUG): out-of-band Daily ThresholdCheck schedule was wiped to null by an unrelated terraform apply (monitor_thresholds toggle). See GNUmakefile step4 header for root cause. This is a genuine provider bug reproduction, not a harness failure."; \
+	   echo "FAIL (KNOWN PROVIDER GAP): out-of-band Daily ThresholdCheck schedule was wiped to null by an unrelated terraform apply (monitor_thresholds toggle). See GNUmakefile step4 header for root cause. This is the known provider gap reproducing, not a harness failure."; \
 	   exit 1; \
 	 fi
 
@@ -181,6 +208,7 @@ step4-verify:
 ## step5-seed-weekly: Out-of-band PUT that sets ThresholdCheck to a Weekly schedule.
 step5-seed-weekly:
 	@if [ -z "$(CA_ID)" ]; then echo "Usage: make step5-seed-weekly CA_ID=<id>"; exit 1; fi
+	$(require_authcert_b64)
 	$(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) | \
 	  jq --arg b64 "$(AUTHCERT_B64)" '.ThresholdCheck = {"Interval": null, "Daily": null, "Weekly": {"Days": [1,3,5], "Time": "2026-01-01T03:00:00"}, "Monthly": null, "ExactlyOnce": null} | .AuthCertificate = {"SecretValue": $$b64} | .AuthCertificatePassword = {"SecretValue": "fakepassword"}' | \
 	  $(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-update-ca KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)
@@ -196,13 +224,17 @@ step5-verify:
 	 $(LAB_ENV) $(TF) plan -no-color -var="suffix=$(SUFFIX)" -var="full_scan_interval_minutes=120" -var="incremental_scan_interval_minutes=15" -var="monitor_thresholds=false" > "$$PLANFILE" 2>&1; \
 	 PLAN_EXIT=$$?; \
 	 cat "$$PLANFILE"; \
-	 if [ $$PLAN_EXIT -ne 0 ] && grep -q "cannot unmarshal string into" "$$PLANFILE" && grep -q "Weekly.Days" "$$PLANFILE"; then \
+	 FLAT=$$(tr '\n' ' ' < "$$PLANFILE" | sed 's/│//g; s/  */ /g'); \
+	 SIG_UNMARSHAL=0; SIG_WEEKLY=0; \
+	 if printf '%s' "$$FLAT" | grep -q 'cannot unmarshal string into'; then SIG_UNMARSHAL=1; fi; \
+	 if printf '%s' "$$FLAT" | grep -Eq '"Weekly" ?: ?\{ ?"Days" ?: ?\['; then SIG_WEEKLY=1; fi; \
+	 if [ $$PLAN_EXIT -ne 0 ] && [ $$SIG_UNMARSHAL -eq 1 ] && [ $$SIG_WEEKLY -eq 1 ]; then \
 	   rm -f "$$PLANFILE"; \
 	   echo "FAIL (KNOWN PROVIDER BUG #185): terraform plan crashed reading a Weekly CA schedule -- Command returns ThresholdCheck.Weekly.Days as day-name strings, but the SDK's SystemDayOfWeek only unmarshals integers. This is a genuine provider/SDK bug reproduction, not a harness failure."; \
 	   exit 1; \
 	 elif [ $$PLAN_EXIT -ne 0 ]; then \
 	   rm -f "$$PLANFILE"; \
-	   echo "FAIL (harness/unexpected): terraform plan failed for a reason other than the expected #185 signature -- investigate."; \
+	   echo "FAIL (harness/unexpected): terraform plan failed for a reason other than the expected #185 signature (json 'cannot unmarshal string into' error: $$SIG_UNMARSHAL, response body with \"Weekly\":{\"Days\":[ : $$SIG_WEEKLY) -- investigate."; \
 	   exit 1; \
 	 else \
 	   rm -f "$$PLANFILE"; \
@@ -217,6 +249,7 @@ step5-verify:
 ##   expected repro, not a reason to skip cleanup.
 step5-cleanup:
 	@if [ -z "$(CA_ID)" ]; then echo "Usage: make step5-cleanup CA_ID=<id>"; exit 1; fi
+	$(require_authcert_b64)
 	$(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) | \
 	  jq --arg b64 "$(AUTHCERT_B64)" '.ThresholdCheck = null | .AuthCertificate = {"SecretValue": $$b64} | .AuthCertificatePassword = {"SecretValue": "fakepassword"}' | \
 	  $(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-update-ca KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)
@@ -225,14 +258,25 @@ step5-cleanup:
 # Import round-trip + destroy
 # ---------------------------------------------------------------------------
 ## import-test: Remove the demo CA from state and re-import it by id.
+##   The `state rm` only runs when the CA is in state: a bare `state rm` of an address that is not there
+##   fails, which made a repeated `make import-test` abort after an earlier one failed between its
+##   `state rm` and its import. `state rm` edits only the local state file, never the lab CA. One
+##   if/fi, not `||`, because $(LAB_ENV) expands to a multi-statement `&&` chain.
 import-test:
 	@if [ -z "$(CA_ID)" ]; then echo "Usage: make import-test CA_ID=<id>"; exit 1; fi
-	$(LAB_ENV) $(TF) state rm keyfactor_certificate_authority.demo
+	@if $(LAB_ENV) $(TF) state list 2>/dev/null | grep -qx "keyfactor_certificate_authority.demo"; then \
+	  $(LAB_ENV) $(TF) state rm keyfactor_certificate_authority.demo || exit 1; \
+	else \
+	  echo "keyfactor_certificate_authority.demo is not in state (an earlier import-test failed after its state rm?); importing it directly."; \
+	fi; \
 	$(LAB_ENV) $(TF) import -var="suffix=$(SUFFIX)" -var="full_scan_interval_minutes=120" -var="incremental_scan_interval_minutes=15" keyfactor_certificate_authority.demo $(CA_ID)
 
-## import-drift-check: Plan after import -- only force_save (write-only) should differ.
+## import-drift-check: Final check, STRICT, right after import (there is no reconcile step): plan -out +
+##   drift-check.sh; fails on anything that is not a write-only attribute (force_save, auth_certificate*)
+##   or documented known drift. The CA computed attributes an import leaves unset show as
+##   (known after apply) and are documented in ../known-drift/ca-import-noise.txt.
 import-drift-check:
-	$(LAB_ENV) $(TF) plan -var="suffix=$(SUFFIX)" -var="full_scan_interval_minutes=120" -var="incremental_scan_interval_minutes=15"
+	$(LAB_ENV) $(call drift_check_sh,strict,drift-check)
 
 ## destroy: Destroy the demo CA
 destroy:
@@ -279,46 +323,57 @@ drift-check: import-drift-check
 ##   failure anywhere never skips cleanup/destroy and never gets confused
 ##   with an actual harness-mechanics failure in
 ##   import-test/import-drift-check/destroy. `make lifecycle` exits non-zero
-##   overall only on a genuine harness failure -- read the printed summary
-##   to confirm step4/step5 failed with their expected known-gap signature
-##   rather than something new.
-lifecycle:
+##   overall only when a harness step, import-test, the STRICT import-drift-check
+##   or destroy failed; the summary names each failed check and its cause (for
+##   the drift check: how many non-allowlisted attrs). step4/step5 reproducing
+##   their known gap does not fail it -- read the summary lines to confirm they
+##   did so with the expected signature rather than something new.
+lifecycle: terraformrc
 	$(MAKE) step1-apply SUFFIX=$(SUFFIX)
 	$(MAKE) step1-plan SUFFIX=$(SUFFIX)
 	$(MAKE) step2-apply SUFFIX=$(SUFFIX)
 	$(MAKE) step2-plan SUFFIX=$(SUFFIX)
 	@CA_ID=$$($(LAB_ENV) $(TF) output -raw ca_id); \
 	 echo "==> demo CA id: $$CA_ID"; \
-	 HARNESS_FAIL=0; STEP4_EXIT=0; STEP4_RAN=0; STEP5_EXIT=0; STEP5_RAN=0; \
-	 if ! $(MAKE) step3-seed CA_ID=$$CA_ID; then echo "FAIL (harness): step3-seed failed -- see above."; HARNESS_FAIL=1; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step3-apply SUFFIX=$(SUFFIX); then echo "FAIL (harness): step3-apply failed -- see above."; HARNESS_FAIL=1; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step3-verify CA_ID=$$CA_ID; then echo "FAIL (harness): step3-verify failed -- see above."; HARNESS_FAIL=1; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step4-seed-daily CA_ID=$$CA_ID; then echo "FAIL (harness): step4-seed-daily failed -- see above."; HARNESS_FAIL=1; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step4-apply SUFFIX=$(SUFFIX); then echo "FAIL (harness): step4-apply failed -- see above."; HARNESS_FAIL=1; fi; \
+	 HARNESS_FAIL=0; HARNESS_FAILED=""; STEP4_EXIT=0; STEP4_RAN=0; STEP5_EXIT=0; STEP5_RAN=0; \
+	 hfail() { echo "FAIL (harness): $$1 failed -- $${2:-see the output above.}"; HARNESS_FAIL=1; HARNESS_FAILED="$$HARNESS_FAILED  FAILED: $$1 -- $${2:-see the output above.}"$$'\n'; }; \
+	 if ! $(MAKE) step3-seed CA_ID=$$CA_ID; then hfail step3-seed; fi; \
+	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step3-apply SUFFIX=$(SUFFIX); then hfail step3-apply; fi; \
+	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step3-verify CA_ID=$$CA_ID; then hfail step3-verify; fi; \
+	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step4-seed-daily CA_ID=$$CA_ID; then hfail step4-seed-daily; fi; \
+	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step4-apply SUFFIX=$(SUFFIX); then hfail step4-apply; fi; \
 	 if [ $$HARNESS_FAIL -eq 0 ]; then STEP4_RAN=1; if ! $(MAKE) step4-verify CA_ID=$$CA_ID; then STEP4_EXIT=1; fi; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step5-seed-weekly CA_ID=$$CA_ID; then echo "FAIL (harness): step5-seed-weekly failed -- see above."; HARNESS_FAIL=1; fi; \
+	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step5-seed-weekly CA_ID=$$CA_ID; then hfail step5-seed-weekly; fi; \
 	 if [ $$HARNESS_FAIL -eq 0 ]; then STEP5_RAN=1; if ! $(MAKE) step5-verify SUFFIX=$(SUFFIX); then STEP5_EXIT=1; fi; fi; \
-	 if [ $$STEP5_RAN -eq 1 ] && ! $(MAKE) step5-cleanup CA_ID=$$CA_ID; then echo "FAIL (harness): step5-cleanup failed -- see above. CA may be unreadable by terraform until manually reset."; HARNESS_FAIL=1; fi; \
+	 if [ $$STEP5_RAN -eq 1 ] && ! $(MAKE) step5-cleanup CA_ID=$$CA_ID; then hfail step5-cleanup "CA may be unreadable by terraform until manually reset."; fi; \
 	 if ! $(MAKE) import-test CA_ID=$$CA_ID SUFFIX=$(SUFFIX); then \
-	   echo "FAIL (harness): import-test failed -- see above."; HARNESS_FAIL=1; \
-	 elif ! $(MAKE) import-drift-check SUFFIX=$(SUFFIX); then \
-	   echo "FAIL (harness): import-drift-check failed -- see above."; HARNESS_FAIL=1; \
+	   hfail import-test; \
+	 else \
+	   DRIFT_LOG=$$(mktemp); \
+	   $(MAKE) import-drift-check SUFFIX=$(SUFFIX) 2>&1 | tee "$$DRIFT_LOG"; DRIFT_RC=$${PIPESTATUS[0]}; \
+	   if [ $$DRIFT_RC -ne 0 ]; then \
+	     DRIFT_N=$$(sed -n 's/^DRIFT: \([0-9][0-9]*\) attrs.*/\1/p' "$$DRIFT_LOG" | tail -n 1); \
+	     if [ -n "$$DRIFT_N" ] && [ "$$DRIFT_N" -gt 0 ]; then \
+	       hfail import-drift-check "$$DRIFT_N non-allowlisted attrs; see the DRIFT-ATTR and DRIFT-RESOURCE lines above."; \
+	     else \
+	       hfail import-drift-check "terraform plan/show or the drift check itself failed before a drift count was printed; see the output above."; \
+	     fi; \
+	   fi; \
+	   rm -f "$$DRIFT_LOG"; \
 	 fi; \
-	 if ! $(MAKE) destroy SUFFIX=$(SUFFIX); then \
-	   echo "FAIL (harness): destroy failed -- see above. Demo CA $$CA_ID may be orphaned; check manually."; HARNESS_FAIL=1; \
-	 fi; \
+	 if ! $(MAKE) destroy SUFFIX=$(SUFFIX); then hfail destroy "Demo CA $$CA_ID may be orphaned; check manually."; fi; \
 	 echo "=============================================================="; \
 	 echo "ca_schedule_demo summary:"; \
-	 if [ $$HARNESS_FAIL -ne 0 ]; then echo "  HARNESS FAILURE occurred -- see FAIL (harness) lines above; this is a real regression, not a known-bug repro."; fi; \
+	 printf '%s' "$$HARNESS_FAILED"; \
 	 if [ $$STEP4_RAN -ne 1 ]; then \
-	   echo "  step4 (Daily-schedule wipe check, KNOWN PROVIDER GAP):   SKIPPED (an earlier step failed -- see HARNESS FAILURE above)."; \
+	   echo "  step4 (Daily-schedule wipe check, KNOWN PROVIDER GAP):   SKIPPED (an earlier step failed -- see the FAILED lines above)."; \
 	 elif [ $$STEP4_EXIT -ne 0 ]; then \
 	   echo "  step4 (Daily-schedule wipe check, KNOWN PROVIDER GAP):   KNOWN GAP reproduced (expected -- Daily schedule variant unmodeled in this release, not part of this pass)."; \
 	 else \
 	   echo "  step4 (Daily-schedule wipe check, KNOWN PROVIDER GAP):   PASS (unexpected -- Daily-variant preservation appears present)."; \
 	 fi; \
 	 if [ $$STEP5_RAN -ne 1 ]; then \
-	   echo "  step5 (Weekly-schedule deserialization, SDK #185):   SKIPPED (an earlier step failed -- see HARNESS FAILURE above)."; \
+	   echo "  step5 (Weekly-schedule deserialization, SDK #185):   SKIPPED (an earlier step failed -- see the FAILED lines above)."; \
 	 elif [ $$STEP5_EXIT -ne 0 ]; then \
 	   echo "  step5 (Weekly-schedule deserialization, SDK #185):   KNOWN BUG #185 reproduced (expected -- separate SDK-level fix, not part of this pass)."; \
 	 else \

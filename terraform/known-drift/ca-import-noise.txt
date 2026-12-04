@@ -1,0 +1,57 @@
+# keyfactor_certificate_authority attributes that an imported CA leaves null in state, so every plan after
+# import shows them as (known after apply). See ../drift-check.sh for the format.
+#
+# Why an imported keyfactor_certificate_authority plans these as (known after apply)
+#
+#   Verified on kfclab (raw API GET /CertificateAuthority/<id>, no client library): the attributes that drift
+#   are the ones Command returns as null. CA 2 returns KeyRetentionDays=0 and LastScan=<timestamp>, and
+#   those two do not drift on CA 2; CA 16 returned null for both, and they drifted there. On CA 2 these are
+#   all null: Agent, AgentName, AgentUsername, ConnectorPool, ExplicitUser, FailureMax, IssuanceMax,
+#   IssuanceMin, Audience, CertificateCleanupEnabled, DeleteWithArchivedKey, TimeAfterExpiration (+Units),
+#   AuthCertificate, ThresholdCheck.
+#
+#   Inferred from the code, NOT proven on the lab: these attributes are Computed + UseStateForUnknown
+#   (resource_keyfactor_certificate_authority.go:89-91, :263-265, :457-459), and UseStateForUnknown does not
+#   carry a null state value, so they go unknown whenever an update is planned. An imported CA always plans
+#   an update, because the write-only config fields (client_secret, force_save, auth_certificate*,
+#   explicit_password) are never in the imported state. That ca_ejbca_demo's final check is clean after its
+#   reconcile apply is consistent with this.
+#
+#   Open, untraced: CA 2's raw AllowedRequesters is [] (not null), yet allowed_requesters also goes
+#   unknown; the provider probably maps [] to null.
+#
+# Decision: this drift is tolerated (non-blocking), so it is listed here. Remove the entries when the
+# provider stops planning these as unknown after import.
+#
+# `final` scope: only for demos with NO reconcile step, whose final drift-check therefore still sees
+# them (certificate_authority_demo imports the shared lab CA and never applies; ca_schedule_demo and
+# ca_dcom_demo import and check straight away). Observed on kfclab for certificate_authority_demo and
+# ca_schedule_demo; ca_dcom_demo SKIPs on kfclab, so its use of this list is unverified.
+# key_retention_days and last_scan were added from ca_schedule_demo's strict final check on kfclab: both
+# showed `+ (known after apply)` after import, and the API GET returned "KeyRetentionDays":null and
+# "LastScan":null for that CA.
+#
+# A demo WITH a reconcile step (ca_ejbca_demo) sees the same gap at its post-import check, not at its
+# final one (reconcile settles it), so it must NOT use this file: its final strict check would then
+# tolerate the gap. It uses ca-import-noise-post-import.txt instead. The two lists are the same gap seen
+# at two different checks; when an entry is added or removed here, check the other file.
+final  keyfactor_certificate_authority.agent                              UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.agent_name                         UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.agent_username                     UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.allowed_requesters                 UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.audience                           UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.auth_certificate_issued_dn         UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.auth_certificate_issuer_dn         UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.auth_certificate_thumbprint        UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.certificate_cleanup_enabled        UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.connector_pool                     UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.delete_with_archived_key           UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.explicit_user                      UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.failure_max                        UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.issuance_max                       UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.issuance_min                       UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.key_retention_days                 UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.last_scan                          UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.threshold_check_interval_minutes   UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.time_after_expiration              UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.time_after_expiration_units        UNFILED:ca-import-writeonly-forces-update

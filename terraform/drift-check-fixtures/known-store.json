@@ -1,0 +1,36 @@
+{
+  "format_version": "1.2",
+  "planned_values": {},
+  "resource_changes": [
+    {
+      "address": "keyfactor_certificate_store.k8s_tls[0]",
+      "mode": "managed",
+      "type": "keyfactor_certificate_store",
+      "name": "k8s_tls",
+      "index": 0,
+      "change": {
+        "actions": ["update"],
+        "before": {"id": "s1", "server_use_ssl": null, "server_username": null, "store_password": null, "client_machine": "m"},
+        "after": {"id": "s1", "server_use_ssl": true, "server_username": "kubeconfig", "store_password": "SUPERSECRET-STOREPW", "client_machine": "m"},
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {"store_password": true}
+      }
+    },
+    {
+      "address": "keyfactor_certificate_store.k8s_opaque[0]",
+      "mode": "managed",
+      "type": "keyfactor_certificate_store",
+      "name": "k8s_opaque",
+      "index": 0,
+      "change": {
+        "actions": ["update"],
+        "before": {"id": "s2", "server_use_ssl": null, "server_username": null, "store_password": null, "client_machine": "m"},
+        "after": {"id": "s2", "server_use_ssl": true, "server_username": "kubeconfig", "store_password": "SUPERSECRET-STOREPW", "client_machine": "m"},
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {"store_password": true}
+      }
+    }
+  ]
+}

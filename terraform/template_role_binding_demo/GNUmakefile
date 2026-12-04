@@ -13,6 +13,9 @@
 
 include ../demo-common.mk
 
+# Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
+DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)"
+
 # ---------------------------------------------------------------------------
 # Terraform lifecycle
 # ---------------------------------------------------------------------------
@@ -44,9 +47,9 @@ import-all:
 reconcile:
 	$(UNSET_BASIC) $(TF) apply -auto-approve -var="suffix=$(SUFFIX)"
 
-## drift-check: Plan after reconcile (should show "No changes"
+## drift-check: Final check, STRICT: plan -out + drift-check.sh; fails on anything that is not a write-only attribute or documented known drift
 drift-check:
-	$(UNSET_BASIC) $(TF) plan -var="suffix=$(SUFFIX)"
+	$(drift_check_strict)
 
 ## destroy: Destroy the managed resources
 destroy:
@@ -60,8 +63,8 @@ clean:
 # Combined workflows
 # ---------------------------------------------------------------------------
 
-## all: Full workflow: build, init, validate, plan, apply, import-all, reconcile, drift-check, destroy
-all: build init validate plan apply import-all reconcile drift-check destroy
+## all: Full workflow: build, init, validate, plan, apply, import-all, post-import-check, reconcile, drift-check, destroy
+all: build init validate plan apply import-all post-import-check reconcile drift-check destroy
 
 # ---------------------------------------------------------------------------
 # Lab convenience targets (source KEYFACTOR_ENV_FILE automatically)
@@ -83,6 +86,10 @@ lab-import-all:
 lab-reconcile:
 	$(LAB_ENV) $(MAKE) reconcile SUFFIX=$(SUFFIX)
 
+## lab-post-import-check: Post-import check (report mode; POST_IMPORT_STRICT=1 fails) using lab credentials
+lab-post-import-check:
+	$(LAB_ENV) $(MAKE) post-import-check SUFFIX=$(SUFFIX)
+
 ## lab-drift-check: Drift-check using lab credentials
 lab-drift-check:
 	$(LAB_ENV) $(MAKE) drift-check SUFFIX=$(SUFFIX)
@@ -91,7 +98,7 @@ lab-drift-check:
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
 
-## lifecycle: Full lifecycle: apply → import-all → reconcile → drift-check → destroy
+## lifecycle: Full lifecycle: apply → import-all → post-import-check → reconcile → drift-check → destroy
 ##
 ##   KNOWN PROVIDER/SDK BUG: lab-apply is expected to FAIL here with "Error
 ##   updating template in Keyfactor: 'Policies' cannot be empty" -- Command
@@ -102,15 +109,16 @@ lab-destroy:
 ##   after lab-apply would normally be skipped by default GNU Make semantics
 ##   -- this target captures lab-apply's exit code instead so lab-destroy
 ##   ALWAYS runs and the role is never left orphaned on the lab.
-lifecycle:
+lifecycle: terraformrc
 	@APPLY_EXIT=0; \
 	 if ! $(MAKE) lab-apply SUFFIX=$(SUFFIX); then APPLY_EXIT=1; fi; \
 	 if [ $$APPLY_EXIT -eq 0 ]; then \
 	   $(MAKE) lab-import-all SUFFIX=$(SUFFIX) || exit 1; \
+	   $(MAKE) lab-post-import-check SUFFIX=$(SUFFIX) || exit 1; \
 	   $(MAKE) lab-reconcile SUFFIX=$(SUFFIX) || exit 1; \
 	   $(MAKE) lab-drift-check SUFFIX=$(SUFFIX) || exit 1; \
 	 else \
-	   echo "==> Skipping lab-import-all/lab-reconcile/lab-drift-check -- lab-apply failed (see summary below)."; \
+	   echo "==> Skipping lab-import-all/lab-post-import-check/lab-reconcile/lab-drift-check -- lab-apply failed (see summary below)."; \
 	 fi; \
 	 if ! $(MAKE) lab-destroy SUFFIX=$(SUFFIX); then \
 	   echo "FAIL (harness): lab-destroy failed -- see above. keyfactor_role.demo (TemplateRoleBindingDemo$(SUFFIX)) may be orphaned; check manually."; \
@@ -126,8 +134,8 @@ lifecycle:
 	 echo "=============================================================="; \
 	 if [ $$APPLY_EXIT -ne 0 ]; then exit 1; fi
 
-.PHONY: build init validate plan apply import-all reconcile drift-check destroy clean all \
-        lab-plan lab-apply lab-import-all lab-reconcile lab-drift-check lab-destroy lifecycle
+.PHONY: build init validate plan apply import-all post-import-check reconcile drift-check destroy clean all \
+        lab-plan lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy lifecycle
 
 # ---------------------------------------------------------------------------
 # Opt-in PR #228 lab checks (NOT part of `lifecycle`; each is self-cleaning)

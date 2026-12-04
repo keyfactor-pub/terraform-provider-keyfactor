@@ -46,6 +46,9 @@ LAB_ENV_EXTRA_EXPORTS = TF_VAR_certificate_authority="$(LAB_CA)" TF_VAR_certific
 
 include ../demo-common.mk
 
+# Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
+KNOWN_DRIFT_FILES = ../known-drift/store-import.txt
+
 # ---------------------------------------------------------------------------
 # Terraform lifecycle
 # ---------------------------------------------------------------------------
@@ -58,34 +61,23 @@ plan:
 apply:
 	$(UNSET_BASIC) $(TF) apply -auto-approve
 
-## import-all: Remove all stores from state then re-import by store ID
+## import-all: Remove all stores from state then re-import by store ID.
+##   Fails (nonzero) if the state export fails, nothing is found to import, a state rm fails or any
+##   import fails; every resource is still attempted. See ../import-pairs.sh.
 import-all:
 	@echo "==> Capturing state..."
 	$(UNSET_BASIC) $(TF) show -json > tf_state.json
 	python3 ../_export_ids.py keyfactor_certificate_store
-	@echo "==> Removing from state..."
-	@while IFS=' ' read -r name id; do \
-	  $(UNSET_BASIC) $(TF) state rm "keyfactor_certificate_store.$$name" 2>&1 | grep Removed; \
-	done < _import_pairs.txt
-	@echo "==> Re-importing by store ID..."
-	@while IFS=' ' read -r name id; do \
-	  result=$$($(UNSET_BASIC) $(TF) import "keyfactor_certificate_store.$$name" "$$id" 2>&1); \
-	  if echo "$$result" | grep -q "Import successful"; then \
-	    echo "OK: $$name (ID=$$id)"; \
-	  else \
-	    echo "FAIL: $$name (ID=$$id)"; \
-	    echo "$$result" | tail -5; \
-	  fi; \
-	done < _import_pairs.txt
+	@$(UNSET_BASIC) ../import-pairs.sh --type keyfactor_certificate_store -- $(TF)
 
 ## reconcile: Apply after import to reconcile fields not returned by the API.
 ## Should produce no further changes.
 reconcile:
 	$(UNSET_BASIC) $(TF) apply -auto-approve
 
-## drift-check: Plan after import (should show "No changes" (server_password is write-only)
+## drift-check: Final check, STRICT: plan -out + drift-check.sh; fails on anything that is not a write-only attribute or documented known drift
 drift-check:
-	$(UNSET_BASIC) $(TF) plan
+	$(drift_check_strict)
 
 ## destroy: Destroy all managed K8S certificate stores
 destroy:
@@ -99,11 +91,11 @@ clean:
 # Combined workflows
 # ---------------------------------------------------------------------------
 
-## all: Full lifecycle: build, init, validate, plan, apply, import-all, drift-check, destroy
-all: build init validate plan apply import-all drift-check destroy
+## all: Full lifecycle: build, init, validate, plan, apply, import-all, post-import-check, reconcile, drift-check, destroy
+all: build init validate plan apply import-all post-import-check reconcile drift-check destroy
 
 ## demo-no-destroy: Run through drift-check but leave resources on server
-demo-no-destroy: build init validate plan apply import-all drift-check
+demo-no-destroy: build init validate plan apply import-all post-import-check reconcile drift-check
 
 # ---------------------------------------------------------------------------
 # Lab convenience targets (source KEYFACTOR_ENV_FILE automatically)
@@ -150,6 +142,12 @@ lab-reconcile:
 	$(LAB_ENV) TF_VAR_inventory_schedule="Daily at 12:00:00" \
 	           TF_VAR_create_if_missing=true \
 	           $(MAKE) reconcile
+
+## lab-post-import-check: Post-import check (report mode; POST_IMPORT_STRICT=1 fails) using lab credentials
+lab-post-import-check:
+	$(LAB_ENV) TF_VAR_inventory_schedule="Daily at 12:00:00" \
+	           TF_VAR_create_if_missing=true \
+	           $(MAKE) post-import-check
 
 ## lab-drift-check: Drift-check using lab credentials
 lab-drift-check:
@@ -364,11 +362,11 @@ lab-ipk-upgrade-check:
 	$(MAKE) --no-print-directory lab-ipk-upgrade-plan 2>&1 | tee $$L/s5e-plan.log; \
 	echo "==> lab-ipk-upgrade-check done; run lab-ipk-upgrade-destroy to clean up (logs in $$L)"
 
-## lifecycle: Full lifecycle: apply → update → import-all → reconcile → drift-check → destroy
-lifecycle: lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab-destroy
+## lifecycle: Full lifecycle: apply → update → import-all → post-import-check → reconcile → drift-check → destroy
+lifecycle: terraformrc lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy
 
-.PHONY: build init validate plan apply import-all reconcile drift-check destroy clean all demo-no-destroy \
-        lab-plan lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab-destroy lifecycle \
+.PHONY: build init validate plan apply import-all post-import-check reconcile drift-check destroy clean all demo-no-destroy \
+        lab-plan lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy lifecycle \
         lab-ipk-plan lab-ipk-apply lab-ipk-secret-keys lab-ipk-check lab-ipk-oob-remove lab-ipk-oob-wait lab-ipk-oob-check \
         lab-ipk-upgrade-prepare lab-ipk-upgrade-baseline-apply lab-ipk-upgrade-use-current lab-ipk-upgrade-plan \
         lab-ipk-upgrade-apply lab-ipk-upgrade-destroy lab-ipk-upgrade-check

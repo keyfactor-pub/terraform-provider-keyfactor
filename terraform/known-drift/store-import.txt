@@ -1,0 +1,8 @@
+# keyfactor_certificate_store attributes that import cannot recover.
+# See ../drift-check.sh for the format. reconcile (an apply with the configured values) settles them.
+#
+# ImportState sets ServerUsername and ServerUseSsl to null on purpose: Command's GetCertificateStoreByID
+# does not return them (keyfactor/resource_keyfactor_certificate_store.go:1133-1139), so the first plan
+# after import wants server_username null -> "kubeconfig" and server_use_ssl null -> true.
+post-import  keyfactor_certificate_store.server_use_ssl   UNFILED:store-import-server-fields
+post-import  keyfactor_certificate_store.server_username  UNFILED:store-import-server-fields

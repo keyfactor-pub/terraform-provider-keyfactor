@@ -20,10 +20,12 @@
 ## lab-destroy removes everything either check created. Resource names carry
 ## RUN_ID, so the checks never touch another demo's store or certificates.
 ##
-## Usage (dev provider built into a private directory, not ~/go/bin):
-##   GOBIN=/tmp/tfprov go install ../..
-##   make lab-overwrite-check PROVIDER_MODE=dev PROVIDER_BIN=/tmp/tfprov KEYFACTOR_ENV_FILE=~/.env_kfclab
-##   make lab-destroy         PROVIDER_MODE=dev PROVIDER_BIN=/tmp/tfprov KEYFACTOR_ENV_FILE=~/.env_kfclab
+## Usage (the dev provider is built into <checkout>/.bin, see demo-common.mk; the
+## `terraformrc` target there writes the dev_overrides CLI config these checks need):
+##   make build
+##   make lab-overwrite-check KEYFACTOR_ENV_FILE=~/.env_kfclab
+##   make lab-destroy         KEYFACTOR_ENV_FILE=~/.env_kfclab
+## PROVIDER_BIN=<dir> builds into, and runs against, another directory.
 
 LAB_CA        ?= OpenBao PKI
 LAB_PATTERN   ?= Lab - AnyCA (lab-role)
@@ -40,10 +42,6 @@ LAB_TIMEOUT   ?= 900
 
 IPK_API_CALL = curl -s $$CURL_TLS -K "$$KFCFG" -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" -H "Content-Type: application/json"
 IPK_API_BASE = https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}
-
-## terraformrc: Write the dev_overrides CLI config that points at PROVIDER_BIN (gitignored)
-terraformrc:
-	@printf 'provider_installation {\n  dev_overrides {\n    "keyfactor-pub/keyfactor" = "%s"\n  }\n  direct {}\n}\n' "$(PROVIDER_BIN)" > .terraformrc
 
 # tf_plan_action <address>: the change actions planned for a resource in .plan.json
 # (run after `terraform show -json .plan.bin > .plan.json`)
@@ -81,7 +79,7 @@ lab-overwrite-check: terraformrc
 	 ACTIONS=$$($(call plan_actions,keyfactor_certificate_deployment.jks)) && echo "    deployment actions: $$ACTIONS" && \
 	 [ "$$ACTIONS" = '["delete","create"]' ] || { echo "FAIL: expected a replacement, got $$ACTIONS"; exit 1; }
 	@echo "==> 5. plan: certificate B with overwrite = true again must show no changes"
-	$(LAB_ENV) $(UNSET_BASIC) $(TF) plan -input=false -no-color -detailed-exitcode -var use_cert_b=true -var overwrite=true
+	$(LAB_ENV) $(call drift_check_sh,strict,overwrite-check,-var use_cert_b=true -var overwrite=true)
 	@echo "lab-overwrite-check: OK"
 
 ## lab-ed25519-check: Enroll one Ed25519 PFX certificate and check the stored private key
@@ -102,4 +100,4 @@ clean:
 	rm -f .terraformrc .plan.bin .plan.json terraform.tfstate terraform.tfstate.backup
 	rm -rf .terraform .terraform.lock.hcl
 
-.PHONY: terraformrc lab-overwrite-check lab-ed25519-check lab-destroy clean
+.PHONY: lab-overwrite-check lab-ed25519-check lab-destroy clean

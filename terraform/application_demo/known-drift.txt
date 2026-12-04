@@ -1,0 +1,9 @@
+# Documented known drift for application_demo. Format and rules: ../drift-check.sh header.
+#
+# After import the date part of each recurring schedule time is today's date instead of the configured
+# one (the time of day matches), so the first plan wants to move it back. reconcile re-applies the
+# configured value. Provider code already preserves the configured value after Update (CHANGELOG:
+# "schedule_*_time no longer drift after Update"); an import has no prior value to preserve.
+post-import  keyfactor_application.schedule_daily_time    UNFILED:application-import-schedule-date
+post-import  keyfactor_application.schedule_weekly_time   UNFILED:application-import-schedule-date
+post-import  keyfactor_application.schedule_monthly_time  UNFILED:application-import-schedule-date

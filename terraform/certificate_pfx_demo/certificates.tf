@@ -210,11 +210,19 @@ resource "keyfactor_certificate" "ed25519" {
 # -------------------------------------------------------------------------
 # Example 11: Ed448 key
 #
+# OFF BY DEFAULT (var.enable_ed448 = false). The kfclab OpenBao CA rejects
+# Ed448 ("...invalid custom extension or certificate policy OIDs..."), so with
+# it on the first apply fails and leaves the other certificates enrolled and
+# unrevoked. Turn it on only against a CA that issues Ed448:
+#   make lifecycle TF_VAR_enable_ed448=true
+#
 # Requires Command v11.7+ and a CA explicitly configured for Ed448.
 # Not widely supported : the enrollment will fail with a CA error if the
 # CA or template does not support this algorithm.
 # -------------------------------------------------------------------------
 resource "keyfactor_certificate" "ed448" {
+  count = var.enable_ed448 ? 1 : 0
+
   common_name                    = "tf-demo-ed448${local.dns_suffix}.example.com"
   certificate_authority          = var.certificate_authority
   certificate_template           = local.tmpl

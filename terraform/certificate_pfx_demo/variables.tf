@@ -35,10 +35,24 @@ variable "metadata_email" {
   description = "Value for the Email-Contact metadata field on the full_pfx certificate. kfclab only defines the Email-Contact metadata field (see lab inventory) -- there is no \"Owner\" field on this lab, so this demo no longer sets one (a previous version did, and Command rejected it with \"Invalid Metadata Name: 'Owner'\"). Set to \"\" to omit the metadata block entirely."
 }
 
+# renew_days must stay WELL BELOW the validity of the certificates the lab CA issues.
+# kfclab's OpenBao CA issues ~30-day certificates; with the previous default of 30 (and
+# lab-update's 60) the certificate was always inside its renewal window, so the provider
+# (correctly) planned a replacement on every plan: the "in-place update path" step really
+# replaced the certificate and the drift check never converged. 7 (and 10 in `make
+# lab-update`) leave about three weeks of headroom. Replacement inside the renewal window
+# is exercised deliberately, and only there, by `make lab-expiry-revoke-check` in
+# ../certificate_csr_demo.
 variable "renew_days" {
   type        = number
-  default     = 30
-  description = "Trigger automatic renewal when fewer than this many days remain before expiry (full_pfx only)."
+  default     = 7
+  description = "Trigger automatic renewal when fewer than this many days remain before expiry (full_pfx only). Keep it well below the validity of the certificates your CA issues (kfclab's CA issues about 30 days), or the certificate is always inside the renewal window and every plan replaces it."
+}
+
+variable "enable_ed448" {
+  type        = bool
+  default     = false
+  description = "Also enroll an Ed448 certificate. Off by default: the kfclab OpenBao CA rejects Ed448 (\"invalid custom extension or certificate policy OIDs\"), which would fail the first apply and leave the other certificates enrolled. Set true (TF_VAR_enable_ed448=true) only against a CA that issues Ed448."
 }
 
 variable "use_cn_as_friendly_name" {

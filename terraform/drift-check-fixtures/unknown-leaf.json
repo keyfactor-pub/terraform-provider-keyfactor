@@ -1,0 +1,21 @@
+{
+  "format_version": "1.2",
+  "planned_values": {},
+  "resource_changes": [
+    {
+      "address": "keyfactor_certificate.csr[\"full\"]",
+      "mode": "managed",
+      "type": "keyfactor_certificate",
+      "name": "csr",
+      "index": "full",
+      "change": {
+        "actions": ["update"],
+        "before": {"id": "1", "dns_sans": null, "ip_sans": null, "inventory": {"schedule": {"interval": {"minutes": 60}}}},
+        "after": {"id": "1", "dns_sans": null, "ip_sans": null, "inventory": {"schedule": {"interval": {"minutes": 60}}}},
+        "after_unknown": {"dns_sans": true, "inventory": {"schedule": {"interval": {"minutes": true}}}, "ip_sans": false},
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    }
+  ]
+}

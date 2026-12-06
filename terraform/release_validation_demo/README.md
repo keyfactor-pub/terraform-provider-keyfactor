@@ -32,3 +32,18 @@ make build
 make init
 make lifecycle
 ```
+
+## Lifecycle and drift checks
+
+`make lifecycle` runs apply, import-all, **post-import-check**, reconcile, **drift-check**, destroy.
+
+- `import-all` re-imports the two certificates and the six stores by ID. The four
+  `keyfactor_certificate_deployment` resources are not imported (the resource does not implement
+  import) and stay in state.
+- `post-import-check` plans straight after the import and lists every diff that is not a write-only
+  attribute (report mode: it prints, it does not fail; `POST_IMPORT_STRICT=1` makes it fail). The known
+  store and certificate import gaps are listed in [`../known-drift/`](../known-drift/) and show as
+  `KNOWN-DRIFT` lines.
+- `reconcile` applies the configuration again, which settles those gaps.
+- `drift-check` is strict: it fails on anything that is not a write-only attribute or documented known
+  drift.

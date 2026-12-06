@@ -18,6 +18,10 @@
 
 include ../demo-common.mk
 
+# Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
+DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)"
+KNOWN_DRIFT_FILES = ../known-drift/ca-import-noise.txt
+
 ## plan: Show the execution plan
 plan:
 	$(UNSET_BASIC) $(TF) plan -var="suffix=$(SUFFIX)"
@@ -46,21 +50,31 @@ import-all:
 	 $(UNSET_BASIC) $(TF) state rm keyfactor_certificate_authority.demo 2>&1 | grep -E "Removed|Successfully" || true; \
 	 $(UNSET_BASIC) $(TF) import -var="suffix=$(SUFFIX)" keyfactor_certificate_authority.demo "$$CA_ID"
 
-## drift-check: Plan after import (should show "No changes" (or SKIPPED if never created)
+## drift-check: Final check, STRICT: plan -out + drift-check.sh; fails on anything that is not a
+##   write-only attribute or documented known drift (or SKIPPED if never created). There is no
+##   reconcile step here, so the CA computed-attribute gap (see ../known-drift/ca-import-noise.txt)
+##   is still present at this check. That list was observed on other CA demos; this demo SKIPs on
+##   kfclab, so against a lab that accepts the DCOM CA, confirm it covers everything.
+##   The guard and the check are ONE shell command (if/else): as two recipe lines the guard's
+##   `exit 0` only ended its own line and the plan ran anyway against an empty state, which a
+##   strict check reports as a create.
 drift-check:
 	@if [ -z "$$($(UNSET_BASIC) $(TF) output -raw ca_id 2>/dev/null)" ]; then \
 	  echo "SKIPPED: ca_dcom_demo -- nothing in state to drift-check."; \
-	  exit 0; \
+	else \
+	  $(call drift_check_sh,strict,drift-check); \
 	fi
-	$(UNSET_BASIC) $(TF) plan -var="suffix=$(SUFFIX)"
 
 ## destroy: Destroy the DCOM CA record (no-op if never created)
+##   The guard and the destroy are ONE shell command (if/else), like drift-check above: as two recipe
+##   lines the guard's `exit 0` only ended its own line and `terraform destroy -auto-approve` ran
+##   anyway right after printing "SKIPPED: ... nothing in state to destroy."
 destroy:
 	@if [ -z "$$($(UNSET_BASIC) $(TF) output -raw ca_id 2>/dev/null)" ]; then \
 	  echo "SKIPPED: ca_dcom_demo -- nothing in state to destroy."; \
-	  exit 0; \
+	else \
+	  $(UNSET_BASIC) $(TF) destroy -auto-approve -var="suffix=$(SUFFIX)"; \
 	fi
-	$(UNSET_BASIC) $(TF) destroy -auto-approve -var="suffix=$(SUFFIX)"
 
 ## clean: Remove generated files
 clean:
@@ -88,7 +102,7 @@ lab-destroy:
 
 ## lifecycle: Full lifecycle: apply → import-all → drift-check → destroy
 ##   Each step is individually SKIP-safe (see apply/import-all/drift-check/destroy above).
-lifecycle: lab-apply lab-import-all lab-drift-check lab-destroy
+lifecycle: terraformrc lab-apply lab-import-all lab-drift-check lab-destroy
 
 .PHONY: build init validate plan apply import-all drift-check destroy clean all \
         lab-plan lab-apply lab-import-all lab-drift-check lab-destroy lifecycle

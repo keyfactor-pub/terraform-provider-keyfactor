@@ -18,6 +18,13 @@
 
 include ../demo-common.mk
 
+# Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
+DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)"
+# The shared CA list is the post-import-only fragment, NOT ca-import-noise.txt: this demo reconciles, so
+# the CA computed-attribute gap shows at the post-import check and is gone at the final one, and the
+# final strict check must keep failing on it (see ../known-drift/ca-import-noise-post-import.txt).
+KNOWN_DRIFT_FILES = known-drift.txt ../known-drift/ca-import-noise-post-import.txt
+
 ## plan: Show the execution plan
 plan:
 	$(UNSET_BASIC) $(TF) plan -var="suffix=$(SUFFIX)"
@@ -33,9 +40,13 @@ import-all:
 	 $(UNSET_BASIC) $(TF) state rm keyfactor_certificate_authority.demo 2>&1 | grep -E "Removed|Successfully" || true; \
 	 $(UNSET_BASIC) $(TF) import -var="suffix=$(SUFFIX)" keyfactor_certificate_authority.demo "$$CA_ID"
 
-## drift-check: Plan after import (should show "No changes" (client_secret is write-only)
+## reconcile: Apply after import to reconcile fields not returned by the API (lifecycle does the same with lab-apply)
+reconcile:
+	$(UNSET_BASIC) $(TF) apply -auto-approve -var="suffix=$(SUFFIX)"
+
+## drift-check: Final check, STRICT: plan -out + drift-check.sh; fails on anything that is not a write-only attribute or documented known drift
 drift-check:
-	$(UNSET_BASIC) $(TF) plan -var="suffix=$(SUFFIX)"
+	$(drift_check_strict)
 
 ## destroy: Destroy the demo CA connector
 destroy:
@@ -45,8 +56,8 @@ destroy:
 clean:
 	rm -f tf_state.json terraform.tfstate terraform.tfstate.backup terraform.tfstate.*.backup
 
-## all: Full workflow: build, init, validate, plan, apply, import-all, drift-check, destroy
-all: build init validate plan apply import-all drift-check destroy
+## all: Full workflow: build, init, validate, plan, apply, import-all, post-import-check, reconcile, drift-check, destroy
+all: build init validate plan apply import-all post-import-check reconcile drift-check destroy
 
 ## lab-plan / lab-apply / lab-import-all / lab-drift-check / lab-destroy:
 ## Same as above, sourcing KEYFACTOR_ENV_FILE automatically.
@@ -72,13 +83,17 @@ lab-update:
 lab-import-all:
 	$(LAB_ENV) $(MAKE) import-all SUFFIX=$(SUFFIX)
 
+## lab-post-import-check: Post-import check (report mode; POST_IMPORT_STRICT=1 fails) using lab credentials
+lab-post-import-check:
+	$(LAB_ENV) $(MAKE) post-import-check SUFFIX=$(SUFFIX)
+
 lab-drift-check:
 	$(LAB_ENV) $(MAKE) drift-check SUFFIX=$(SUFFIX)
 
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
 
-## lifecycle: Full lifecycle: apply → update → import-all → apply (reconcile) → drift-check → destroy
+## lifecycle: Full lifecycle: apply → update → import-all → post-import-check → apply (reconcile) → drift-check → destroy
 ##   REQUIRES TF_VAR_ca_client_id/ca_client_secret/ca_token_url to be set.
 ## NOTE: the reconcile step below deliberately invokes lab-apply as its own
 ##   $(MAKE) call, separate from the earlier lab-apply -- GNU Make treats a
@@ -89,17 +104,23 @@ lab-destroy:
 ##   a prerequisite list with a repeated name. Each `$(MAKE) target` line
 ##   below is a separate make PROCESS, which has no such memory, so the
 ##   reconcile actually runs. Confirmed empirically 2026-08-08.
-lifecycle:
-	@if [ -z "$$TF_VAR_ca_client_id" ] || [ -z "$$TF_VAR_ca_client_secret" ] || [ -z "$$TF_VAR_ca_token_url" ]; then \
-	  echo "SKIPPED: ca_ejbca_demo requires TF_VAR_ca_client_id / TF_VAR_ca_client_secret / TF_VAR_ca_token_url for the target gateway (no defaults -- see variables.tf)."; \
+##
+##   The precondition check runs AFTER $(LAB_ENV) sources KEYFACTOR_ENV_FILE, like
+##   every step it protects: a guard that looked only at the invoking shell
+##   skipped even when the env file set these variables. If the env file cannot
+##   be sourced the && chain stops and the target fails, instead of reporting SKIPPED.
+lifecycle: terraformrc
+	@$(LAB_ENV) if [ -z "$$TF_VAR_ca_client_id" ] || [ -z "$$TF_VAR_ca_client_secret" ] || [ -z "$$TF_VAR_ca_token_url" ]; then \
+	  echo "SKIPPED: ca_ejbca_demo requires TF_VAR_ca_client_id / TF_VAR_ca_client_secret / TF_VAR_ca_token_url (set in KEYFACTOR_ENV_FILE or the environment) for the target gateway (no defaults -- see variables.tf)."; \
 	  exit 0; \
-	fi; \
+	fi && \
 	$(MAKE) lab-apply && \
 	$(MAKE) lab-update && \
 	$(MAKE) lab-import-all && \
+	$(MAKE) lab-post-import-check && \
 	$(MAKE) lab-apply && \
 	$(MAKE) lab-drift-check && \
 	$(MAKE) lab-destroy
 
-.PHONY: build init validate plan apply import-all drift-check destroy clean all \
-        lab-plan lab-apply lab-update lab-import-all lab-drift-check lab-destroy lifecycle
+.PHONY: build init validate plan apply import-all reconcile drift-check destroy clean all \
+        lab-plan lab-apply lab-update lab-import-all lab-post-import-check lab-drift-check lab-destroy lifecycle

@@ -7,7 +7,8 @@ created.
 ## What it covers
 
 - `data.keyfactor_certificate_template` lookup
-- `keyfactor_certificate_template` import + `friendly_name` update (revert)
+- `keyfactor_certificate_template` import + `friendly_name` update, then a restore of the
+  original value (verified through the Command API)
 
 ## Known lab constraint
 
@@ -27,7 +28,25 @@ this demo on labs with the gap.
 | Variable | Default | Description |
 |---|---|---|
 | `template_short_name` | `AnyCA_lab-role` | Template to import (kfclab default, id 6). |
-| `friendly_name_override` | `""` | New friendly_name for the update exercise. |
+| `friendly_name_override` | `null` | friendly_name to set. Unset (`null`) leaves `friendly_name` **unmanaged**: it is not planned or changed, so a plain `terraform apply` never renames the shared template. An explicit `""` is a real value and sets it empty. `lab-update` sets a new name, then restores the original. |
+
+## Shared template: `lab-update` changes it and puts it back
+
+The default template (id 6) is shared lab state, so `make lab-update`:
+
+1. imports the template if it is not in state;
+2. reads the template's current `FriendlyName` from the Command API and writes it to
+   `.orig_friendly_name.tfvars.json` (gitignored). An existing file means an earlier run did not
+   restore the template, so this step fails instead of capturing the already-changed name;
+3. applies a new `friendly_name` (a failure here is the known provider gap, see above);
+4. **always** restores the captured value, even when step 3 failed, through
+   `-var-file=.orig_friendly_name.tfvars.json`, then reads `FriendlyName` back from the API and fails
+   if it differs from the captured value. The original can be empty; an empty `friendly_name_override`
+   is a real value, not "unset". On success the capture file is removed.
+
+If a run is interrupted or the restore fails, run `make lab-restore-friendly-name` to retry it from the
+capture file. A restore the lab will not accept (for example Command refusing to clear the name back to
+empty) fails loudly with the API's current value; it is never reported as a success.
 
 ## Running
 

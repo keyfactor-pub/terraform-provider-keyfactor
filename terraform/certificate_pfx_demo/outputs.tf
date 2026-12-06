@@ -11,7 +11,7 @@ output "certificate_thumbprints" {
     ecc384  = keyfactor_certificate.ecc_p384.thumbprint
     ecc521  = keyfactor_certificate.ecc_p521.thumbprint
     ed25519 = keyfactor_certificate.ed25519.thumbprint
-    ed448   = keyfactor_certificate.ed448.thumbprint
+    ed448   = var.enable_ed448 ? keyfactor_certificate.ed448[0].thumbprint : null
   }
 }
 
@@ -28,7 +28,7 @@ output "certificate_key_types" {
     ecc384  = keyfactor_certificate.ecc_p384.key_type
     ecc521  = keyfactor_certificate.ecc_p521.key_type
     ed25519 = keyfactor_certificate.ed25519.key_type
-    ed448   = keyfactor_certificate.ed448.key_type
+    ed448   = var.enable_ed448 ? keyfactor_certificate.ed448[0].key_type : null
   }
 }
 
@@ -45,7 +45,7 @@ output "certificate_ids" {
     ecc384  = keyfactor_certificate.ecc_p384.certificate_id
     ecc521  = keyfactor_certificate.ecc_p521.certificate_id
     ed25519 = keyfactor_certificate.ed25519.certificate_id
-    ed448   = keyfactor_certificate.ed448.certificate_id
+    ed448   = var.enable_ed448 ? keyfactor_certificate.ed448[0].certificate_id : null
   }
 }
 
@@ -62,7 +62,7 @@ output "certificate_pems" {
     ecc384  = keyfactor_certificate.ecc_p384.certificate_pem
     ecc521  = keyfactor_certificate.ecc_p521.certificate_pem
     ed25519 = keyfactor_certificate.ed25519.certificate_pem
-    ed448   = keyfactor_certificate.ed448.certificate_pem
+    ed448   = var.enable_ed448 ? keyfactor_certificate.ed448[0].certificate_pem : null
   }
 }
 
@@ -80,7 +80,7 @@ output "private_keys" {
     ecc384  = keyfactor_certificate.ecc_p384.private_key
     ecc521  = keyfactor_certificate.ecc_p521.private_key
     ed25519 = keyfactor_certificate.ed25519.private_key
-    ed448   = keyfactor_certificate.ed448.private_key
+    ed448   = var.enable_ed448 ? keyfactor_certificate.ed448[0].private_key : null
   }
 }
 

@@ -21,13 +21,16 @@ read-only by `make lab-ca`).
 
 ## Usage
 
-Build the provider into a private directory, so a provider another run installed in `~/go/bin` is not replaced, then run:
+Build the provider into this checkout's own `.bin` directory (gitignored; it is not shared with other checkouts or
+sessions, unlike `~/go/bin`), then run:
 
 ```sh
-GOBIN=/tmp/tfprov go install ../..
-make lab-tls-check PROVIDER_BIN=/tmp/tfprov KEYFACTOR_ENV_FILE=~/.env_kfclab
+make build
+make lab-tls-check KEYFACTOR_ENV_FILE=~/.env_kfclab
 make clean
 ```
+
+`PROVIDER_BIN=<dir>` builds into, and runs against, another directory.
 
 `make lab-tls-check` writes a gitignored `.terraformrc` that points `dev_overrides` at `PROVIDER_BIN`, and exits non-zero
 if any scenario does not behave as expected.

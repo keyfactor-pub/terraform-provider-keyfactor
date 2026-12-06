@@ -71,20 +71,21 @@ export KEYFACTOR_HOSTNAME=... # see Environment variables above
 make apply
 make import-all
 make apply         # reconcile after import
-make drift-check   # should show "No changes" (only write-only fields if any)
+make drift-check   # strict: fails on anything but write-only attributes and documented known drift
 make destroy
 ```
 
 ## Individual targets
 
 ```
-make build          Compile and install Keyfactor provider to ~/go/bin
+make build          Compile the provider (module mode) and install it to <checkout>/.bin
 make init           terraform init
 make validate       terraform validate
 make plan           terraform plan
 make apply          Create all K8S certificate stores
 make import-all     Capture state, remove stores, re-import each by store ID
-make drift-check    terraform plan: should show "No changes" after import
+make post-import-check  Report-only plan right after import-all: lists every diff that is not write-only (documented gaps: ../known-drift/); POST_IMPORT_STRICT=1 fails
+make drift-check    Final STRICT check (plan -out + ../drift-check.sh): fails on anything but write-only attributes and documented known drift
 make destroy        terraform destroy -auto-approve
 make clean          Remove generated files
 ```
@@ -95,7 +96,7 @@ These targets source `KEYFACTOR_ENV_FILE` (default: `~/.env_kfclab`) automatical
 `"Daily at 12:00:00"` for `inventory_schedule` (avoids `"immediate"` drift).
 
 ```
-make lifecycle          Full test: apply → update → import-all → apply (reconcile) → drift-check → destroy
+make lifecycle          Full test: apply → update → import-all → post-import-check → apply (reconcile) → drift-check → destroy
 make lab-plan           Plan using lab credentials
 make lab-apply          Apply using lab credentials (inventory_schedule="Daily at 12:00:00")
 make lab-update         Update inventory_schedule + create_if_missing; verify in-place update + revert

@@ -171,4 +171,7 @@ sandbox/
 # `go build ./tools/...` without -o
 /build/
 /docspreview
+
+# per-checkout provider build for the terraform/ demo harness (PROVIDER_BIN, terraform/demo-common.mk)
+/.bin/
 mistakes.md

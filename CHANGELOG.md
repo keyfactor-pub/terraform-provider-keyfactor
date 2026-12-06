@@ -37,6 +37,7 @@
 - fix: `keyfactor_certificate_template` `Update` no longer clears `allowed_requesters` (or other undeclared attributes on Command 25.x) when config doesn't set them. Fixes [#195](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/195)
 - fix: explicit empty lists (`allowed_requesters`, `template_regexes`, `template_defaults`, `enrollment_fields`, `metadata_fields`) now clear correctly instead of silently refilling or getting stuck in a permanent diff
 - fix: `Update` no longer re-grants a role that `keyfactor_template_role_binding` already revoked earlier in the same apply
+- fix: on the `keyfactor_certificate_template` data source, `template_policy` and every attribute nested beneath it (`key_info` and its `rsa`, `ecdsa`, `ed25519` and `ed448` attributes) are now declared output-only in the schema, and the `template_policy` description says so. The nested attributes were declared optional, so the generated documentation listed them as arguments you can set. They never were: the data source does not read a configured value, and Terraform already rejected any configuration that sets `template_policy` on it ("Invalid Configuration for Read-Only Attribute"). No working configuration changes; a configuration that sets `template_policy` on the data source has never validated, and the argument should be removed. Terraform now also reports an error for each nested attribute you set
 
 ## Certificates
 

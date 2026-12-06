@@ -15,6 +15,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	cryptoRand "crypto/rand"
 	rsa2 "crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
@@ -25,7 +26,6 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	mathRand "math/rand"
 
 	"net"
 	"net/http"
@@ -50,6 +50,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	pkcs12 "github.com/spbsoluble/go-pkcs12"
 )
 
 var (
@@ -60,7 +61,41 @@ var (
 	allCharSet     = lowerCharSet + upperCharSet + numberSet
 )
 
+// passwordRandSource is the entropy source for generated passwords. It is
+// crypto/rand's Reader in production; it is a variable only so tests can
+// inject a failing reader to prove that a generation failure is returned to
+// the caller instead of producing a weak or empty password.
+var passwordRandSource io.Reader = cryptoRand.Reader
+
+// cryptoRandIntn returns a uniformly distributed random integer in [0, n)
+// drawn from passwordRandSource. crypto/rand.Int uses rejection sampling, so
+// the result is unbiased for any n (a plain `random % n` would not be).
+func cryptoRandIntn(n int) (int, error) {
+	if n <= 0 {
+		return 0, fmt.Errorf("cryptoRandIntn: n must be positive, got %d", n)
+	}
+	v, err := cryptoRand.Int(passwordRandSource, big.NewInt(int64(n)))
+	if err != nil {
+		return 0, fmt.Errorf("reading from the system random number generator: %w", err)
+	}
+	return int(v.Int64()), nil
+}
+
+// randomCharFrom returns one character chosen uniformly at random from set.
+func randomCharFrom(set string) (byte, error) {
+	idx, err := cryptoRandIntn(len(set))
+	if err != nil {
+		return 0, err
+	}
+	return set[idx], nil
+}
+
 // generatePassword creates a random password with specified requirements.
+//
+// Every random choice (each character and the final shuffle) is drawn from
+// crypto/rand, because these passwords protect PFX/JKS/ZIP private-key
+// material. math/rand must never be used here: it is a deterministic,
+// predictable generator.
 //
 // Parameters:
 //   - passwordLength: The total length of the password to generate
@@ -70,39 +105,54 @@ var (
 //
 // Returns:
 //   - A string containing the generated password meeting all specified requirements
-func generatePassword(passwordLength, minSpecialChar, minNum, minUpperCase int) string {
+//   - An error if the system random number generator fails; no partial or weaker password is
+//     ever returned in that case
+func generatePassword(passwordLength, minSpecialChar, minNum, minUpperCase int) (string, error) {
 	var password strings.Builder
 
+	// appendRandom appends count characters drawn uniformly from set.
+	appendRandom := func(set string, count int) error {
+		for i := 0; i < count; i++ {
+			c, err := randomCharFrom(set)
+			if err != nil {
+				return err
+			}
+			password.WriteByte(c)
+		}
+		return nil
+	}
+
 	//Set special character
-	for i := 0; i < minSpecialChar; i++ {
-		random := mathRand.Intn(len(specialCharSet))
-		password.WriteString(string(specialCharSet[random]))
+	if err := appendRandom(specialCharSet, minSpecialChar); err != nil {
+		return "", err
 	}
 
 	//Set numeric
-	for i := 0; i < minNum; i++ {
-		random := mathRand.Intn(len(numberSet))
-		password.WriteString(string(numberSet[random]))
+	if err := appendRandom(numberSet, minNum); err != nil {
+		return "", err
 	}
 
 	//Set uppercase
-	for i := 0; i < minUpperCase; i++ {
-		random := mathRand.Intn(len(upperCharSet))
-		password.WriteString(string(upperCharSet[random]))
+	if err := appendRandom(upperCharSet, minUpperCase); err != nil {
+		return "", err
 	}
 
 	remainingLength := passwordLength - minSpecialChar - minNum - minUpperCase
-	for i := 0; i < remainingLength; i++ {
-		random := mathRand.Intn(len(allCharSet))
-		password.WriteString(string(allCharSet[random]))
+	if err := appendRandom(allCharSet, remainingLength); err != nil {
+		return "", err
 	}
-	inRune := []rune(password.String())
-	mathRand.Shuffle(
-		len(inRune), func(i, j int) {
-			inRune[i], inRune[j] = inRune[j], inRune[i]
-		},
-	)
-	return string(inRune)
+
+	// Fisher-Yates shuffle with crypto-random indices, so the position of
+	// the guaranteed special/digit/uppercase characters is not predictable.
+	chars := []byte(password.String())
+	for i := len(chars) - 1; i > 0; i-- {
+		j, err := cryptoRandIntn(i + 1)
+		if err != nil {
+			return "", err
+		}
+		chars[i], chars[j] = chars[j], chars[i]
+	}
+	return string(chars), nil
 }
 
 // Gets the value of an environment variable or skips the test if the variable is not set.
@@ -623,9 +673,10 @@ func flattenEnrollmentFields(efs []api.TemplateEnrollmentFields) types.List {
 //   - pkey: The private key as an interface{} that will be processed and encoded.
 //
 // Supported Private Key Types:
-//   - *rsa.PrivateKey: Encoded as "RSA PRIVATE KEY"
-//   - *ecdsa.PrivateKey: Encoded as "EC PRIVATE KEY"
-//   - ed25519.PrivateKey: Encoded as "OPENSSH PRIVATE KEY"
+//   - *rsa.PrivateKey: Encoded as "RSA PRIVATE KEY" (PKCS#1)
+//   - *ecdsa.PrivateKey: Encoded as "EC PRIVATE KEY" (SEC1)
+//   - ed25519.PrivateKey: Encoded as "PRIVATE KEY" (PKCS#8, RFC 8410); Ed25519 has no PKCS#1 or SEC1 form
+//   - *pkcs12.OpaquePrivateKey (an algorithm Go cannot parse, e.g. Ed448): its PKCS#8 DER as "PRIVATE KEY"
 //
 // Unsupported key types will result in a warning log but will not cause the function to fail.
 //
@@ -676,19 +727,45 @@ func parsePrivateKey(ctx context.Context, pkey interface{}) (string, diag.Diagno
 		}
 	case ed25519.PrivateKey:
 		tflog.Debug(ctx, "Recovered Ed25519 private key from Keyfactor Command.")
-		buf := key.Seed()
-		if len(buf) > 0 {
+		// Ed25519 has no PKCS#1 or SEC1 form: PKCS#8 (RFC 8410) is its standard encoding. The previous
+		// output was the 32-byte seed under an "OPENSSH PRIVATE KEY" label, which no tool can read
+		// (that label is for a different, binary OpenSSH container format).
+		buf, mErr := x509.MarshalPKCS8PrivateKey(key)
+		if mErr == nil && len(buf) > 0 {
 			tflog.Debug(ctx, "Encoding Ed25519 private key from Keyfactor Command.")
 			pkeyPEM = string(
 				pem.EncodeToMemory(
 					&pem.Block{
-						Type:  "OPENSSH PRIVATE KEY",
+						Type:  "PRIVATE KEY",
 						Bytes: buf,
 					},
 				),
 			)
 		} else {
+			if mErr != nil {
+				tflog.Warn(ctx, "Failed to marshal Ed25519 private key: "+mErr.Error())
+			}
 			tflog.Warn(ctx, "Empty Ed25519 private key recovered from Keyfactor Command.")
+			diags.AddWarning(
+				"Empty private key recovered",
+				"Keyfactor Command returned an empty private key. This may be due to the private key being in a format that is not supported by Terraform. Please check the Keyfactor Command logs for more information.",
+			)
+		}
+	case *pkcs12.OpaquePrivateKey:
+		// An algorithm Go's x509 package cannot parse (for example Ed448, OID 1.3.101.113). The PKCS#12
+		// reader keeps the key's PKCS#8 DER intact, so it is wrapped as is.
+		if len(key.DER) > 0 {
+			tflog.Debug(ctx, "Encoding opaque (PKCS#8) private key from Keyfactor Command.")
+			pkeyPEM = string(
+				pem.EncodeToMemory(
+					&pem.Block{
+						Type:  "PRIVATE KEY",
+						Bytes: key.DER,
+					},
+				),
+			)
+		} else {
+			tflog.Warn(ctx, "Empty opaque private key recovered from Keyfactor Command.")
 			diags.AddWarning(
 				"Empty private key recovered",
 				"Keyfactor Command returned an empty private key. This may be due to the private key being in a format that is not supported by Terraform. Please check the Keyfactor Command logs for more information.",
@@ -703,6 +780,48 @@ func parsePrivateKey(ctx context.Context, pkey interface{}) (string, diag.Diagno
 	}
 
 	return pkeyPEM, diags
+}
+
+// normalizePrivateKeyPEM repairs a private key PEM that keyfactor-go-client's
+// EncodePrivateKey (used by api.UnpackPkcs12) writes for an Ed25519 key: a
+// "PRIVATE KEY" block holding Go's raw 64-byte ed25519.PrivateKey (seed followed
+// by the public key) instead of a PKCS#8 structure, which no tool can parse.
+// Such a block is re-encoded as PKCS#8 (RFC 8410). Anything else -- a block that
+// already parses as PKCS#8, an RSA or EC key, an algorithm Go cannot parse, empty
+// or unparsable input -- is returned unchanged, so the function is a no-op once
+// the library is fixed.
+func normalizePrivateKeyPEM(keyPEM string) string {
+	block, _ := pem.Decode([]byte(keyPEM))
+	if block == nil || block.Type != "PRIVATE KEY" {
+		return keyPEM
+	}
+	if _, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+		return keyPEM
+	}
+	if len(block.Bytes) != ed25519.PrivateKeySize {
+		return keyPEM
+	}
+	key := ed25519.PrivateKey(block.Bytes)
+	// Only repair what is really an Ed25519 key: the trailing 32 bytes must be the public key derived
+	// from the leading 32-byte seed.
+	if !bytes.Equal(ed25519.NewKeyFromSeed(key.Seed()), key) {
+		return keyPEM
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return keyPEM
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+// unpackPKCS12 is api.UnpackPkcs12 with the private key normalised by
+// normalizePrivateKeyPEM, so an Ed25519 key is emitted as valid PKCS#8.
+func unpackPKCS12(pfxData interface{}, password string) (privateKey, certificate string, caCertificates []string, err error) {
+	privateKey, certificate, caCertificates, err = api.UnpackPkcs12(pfxData, password)
+	if err == nil {
+		privateKey = normalizePrivateKeyPEM(privateKey)
+	}
+	return privateKey, certificate, caCertificates, err
 }
 
 // normalizePEMLineEndings strips \r characters so PEM strings always use \n-only line endings.
@@ -770,7 +889,7 @@ func recoverPrivateKeyFromKeyfactorCommand(
 
 	if (certificateFormat == "PFX" || certificateFormat == "pfx") && pkey == nil {
 		tflog.Debug(ctx, "Unpacking PFX data to extract private key.")
-		pfxPrivateKey, pfxLeaf, pfxChain, unpackErr := api.UnpackPkcs12(rawBytes, lookupPassword)
+		pfxPrivateKey, pfxLeaf, pfxChain, unpackErr := unpackPKCS12(rawBytes, lookupPassword)
 		if unpackErr != nil {
 			// Unknown algorithm (e.g. Ed448 OID 1.3.101.113) means Go's pkcs12/x509
 			// library cannot parse the key : log a warning and return empty strings
@@ -1257,12 +1376,20 @@ func recoverOrDownloadCertificate(
 	// Attempt private key recovery
 	diags := diag.Diagnostics{}
 	if password == "" {
-		password = generatePassword(
+		generated, pwErr := generatePassword(
 			PFXPasswordLength,
 			PFXPasswordSpecialChars,
 			PFXPasswordDigits,
 			PFXPasswordUpperCases,
 		)
+		if pwErr != nil {
+			diags.AddError(
+				"Unable to generate a recovery password",
+				fmt.Sprintf("Generating a random password for private key recovery failed: %s", pwErr),
+			)
+			return "", "", "", nil, diags
+		}
+		password = generated
 	}
 	tflog.Debug(ctx, "Calling recoverPrivateKeyFromKeyfactorCommand()")
 	pKeyPEM, leafPEM, chainPEM, rawBytes, diags = recoverPrivateKeyFromKeyfactorCommand(

@@ -29,5 +29,3 @@ Reads an existing Keyfactor Command certificate collection by name or ID.
 - `favorite` (Boolean) Whether the certificate collection is marked as a favorite.
 - `last_estimated` (String) The timestamp of the last time the estimated certificate count was calculated.
 - `show_on_dashboard` (Boolean) Whether the certificate collection is shown on the Keyfactor Command dashboard.
-
-

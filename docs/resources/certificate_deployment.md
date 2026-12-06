@@ -33,7 +33,7 @@ data "keyfactor_certificate_store" "my_cert_store" {
   store_path     = "/home/azureuser/certs"
 }
 
-# Lookup existing certificate using the client machine's name and the certificate path
+# Lookup existing certificate using its identifier (certificate common name, thumbprint, or Keyfactor Command certificate ID)
 data "keyfactor_certificate" "ca_cert" {
   identifier   = "CommandCA1" #Certificate CN
   key_password = ""           # This is bad practice. Use TF_VAR_<variable_name> instead.
@@ -68,7 +68,7 @@ resource "keyfactor_certificate_deployment" "ca_cert_deployment" {
 - `certificate_alias` (String) A string providing an alias to be used for the certificate upon entry into the certificate store. The function of the alias varies depending on the certificate store type. Please ensure that the alias is lowercase, or problems can arise in Terraform Plan. If not provided deployment validation will be done by Command certificate ID.
 - `include_private_key` (Boolean) If `true` (the default), the private key is deployed to the store along with the certificate. Set to `false` to deploy the certificate without its private key (e.g. for trust stores). With `false`, the deployment is refused if an entry already exists under the target `certificate_alias` (for this or any other certificate), because an existing entry may carry a private key that cannot be stripped. Replacing an existing entry without its private key is refused for now; see issue #211. Changing this value replaces the deployment (the existing entry is removed, then re-added), because an in-place overwrite cannot reliably strip an existing private key. It cannot be changed while `skip_removal` is `true` in the current state (apply `skip_removal = false` first). Because the replacement keeps the same certificate and alias, changing this value is not supported with `lifecycle { create_before_destroy = true }`: the replace must delete the existing deployment first (the default), see the resource description. The value must be known at plan time (use a literal or an input variable, not a value computed during apply), unless the deployment is already being replaced for another reason, because it decides whether the deployment is replaced. Removing the attribute reverts to the default of `true`.
 - `job_parameters` (Map of String) A map of entry parameters to be passed to the deployment job. These will only be used if the orchestrator extension supports them.
-- `key_password` (String, Sensitive) Password that protects PFX certificate, if the certificate was enrolled using PFX enrollment, or is password protected in general. This value cannot change, and Terraform will throw an error if a change is attempted.
+- `key_password` (String, Sensitive) Password that protects PFX certificate, if the certificate was enrolled using PFX enrollment, or is password protected in general. Changing this value forces the deployment to be replaced (destroyed and re-created).
 - `overwrite` (Boolean) If set to `true`, updating the `certificate_id` to a different certificate will overwrite the existing certificate in the store. If set to `false` or not set, updating the `certificate_id` will cause the resource to be replaced, and the existing certificate will be removed from the store before the new certificate is added. The value is also sent to Command when the certificate is deployed. Command only accepts `overwrite = true` for an entry it already knows by name: for a store without a `certificate_alias` (for example a Kubernetes secret store) it rejects the request, because it looks for an existing entry with an empty alias. To overwrite such an entry, set `certificate_alias` to the entry's name in the store inventory (for a Kubernetes secret store, the secret name).
 - `redeploy` (Boolean) If true, the certificate will be redeployed to the store. If false, the certificate will be deployed only if it is not already deployed to the store.
 - `skip_removal` (Boolean) If set to `true`, deleting the resource will not remove the certificate from the store. Defaults to `false`.
@@ -76,5 +76,3 @@ resource "keyfactor_certificate_deployment" "ca_cert_deployment" {
 ### Read-Only
 
 - `id` (String) A unique identifier for this certificate deployment.
-
-

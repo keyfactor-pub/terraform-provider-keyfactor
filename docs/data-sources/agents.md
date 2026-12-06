@@ -46,5 +46,3 @@ Read-Only:
 - `thumbprint` (String) The thumbprint of the certificate used by the orchestrator for client certificate authentication.
 - `username` (String) The Active Directory user or service account the orchestrator is using.
 - `version` (String) The version of the orchestrator.
-
-

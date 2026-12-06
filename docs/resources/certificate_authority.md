@@ -3,7 +3,7 @@
 page_title: "keyfactor_certificate_authority Resource - terraform-provider-keyfactor"
 subcategory: ""
 description: |-
-  Manages a Keyfactor Command Certificate Authority (CA). Secret fields (explicitpassword, authcertificate, authcertificatepassword, clientsecret) are write-only: the server never returns plaintext values, so provider reads preserve configured values from state. The forcesave flag bypasses the server-side connectivity test on create/update and is also write-only.
+  Manages a Keyfactor Command Certificate Authority (CA). Secret fields (explicit_password, auth_certificate, auth_certificate_password, client_secret) are write-only: the server never returns plaintext values, so provider reads preserve configured values from state. The force_save flag bypasses the server-side connectivity test on create/update and is also write-only.
 ---
 
 # keyfactor_certificate_authority (Resource)
@@ -107,5 +107,3 @@ resource "keyfactor_certificate_authority" "ejbca" {
 - `denial_max` (Number) Maximum denial count (read-only).
 - `id` (String) Integer ID of the certificate authority assigned by Keyfactor Command.
 - `last_scan` (String) A string indicating the date in UTC on which a synchronization was last performed (read-only).
-
-

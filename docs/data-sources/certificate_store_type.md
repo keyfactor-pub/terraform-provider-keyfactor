@@ -104,5 +104,3 @@ Read-Only:
 - `name` (String) Internal property name.
 - `required` (Boolean) Whether the property is required.
 - `type` (String) Property value type.
-
-

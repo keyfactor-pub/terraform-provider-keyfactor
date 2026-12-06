@@ -112,5 +112,3 @@ Read-Only:
 - `name` (String)
 - `required` (Boolean)
 - `type` (String)
-
-

@@ -86,5 +86,3 @@ output "ca_hostname" {
 - `use_allowed_requesters` (Boolean) A Boolean that sets whether the allowed requesters option is enabled. Applies to standalone CAs only.
 - `use_ca_connector` (Boolean) A Boolean that sets whether communications are done via a CA Connector Client.
 - `use_for_enrollment` (Boolean) Whether this CA is available for certificate enrollment.
-
-

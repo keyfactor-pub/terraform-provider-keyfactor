@@ -3,7 +3,6 @@ package keyfactor
 import (
 	"context"
 	"fmt"
-	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -38,8 +37,8 @@ func (r resourceOAuthSecurityRoleClaimAssociationType) GetSchema(_ context.Conte
 				Description:   "Internal ID of the OAuth security claim. This is the computed `id` output of a keyfactor_oauth_security_claim resource. Changing this value forces a new resource.",
 			},
 		},
-		Description: "Used to associate an existing OAuth security claim with an existing OAuth security claim resource using the V1 `/Security/Claims/` and V2 `/Security/Roles` APIs. This resource is compatible with Keyfactor Command versions 11+",
-		MarkdownDescription: "Used to associate an existing OAuth security claim with an existing OAuth security claim resource using the V1 `/Security/Claims/` and V2 `/Security/Roles` APIs. This resource is compatible with Keyfactor Command versions 11+\n\n" +
+		Description: "Used to associate an existing OAuth security claim with an existing OAuth security role using the V1 `/Security/Claims/` and V2 `/Security/Roles` APIs. This resource is compatible with Keyfactor Command versions 11+",
+		MarkdownDescription: "Used to associate an existing OAuth security claim with an existing OAuth security role using the V1 `/Security/Claims/` and V2 `/Security/Roles` APIs. This resource is compatible with Keyfactor Command versions 11+\n\n" +
 			"~> **Where `role_id`/`claim_id` come from:** both are the computed `id` output of their respective resources -- `role_id` from [`keyfactor_oauth_security_role`](https://registry.terraform.io/providers/keyfactor-pub/keyfactor/latest/docs/resources/oauth_security_role), `claim_id` from [`keyfactor_oauth_security_claim`](https://registry.terraform.io/providers/keyfactor-pub/keyfactor/latest/docs/resources/oauth_security_claim) (see that resource's `id` attribute under **Read-Only**). Reference them directly, e.g. `role_id = keyfactor_oauth_security_role.example.id` and `claim_id = keyfactor_oauth_security_claim.example.id`, rather than looking the IDs up out of band.",
 	}, nil
 }
@@ -215,14 +214,9 @@ func (r resourceOAuthSecurityRoleClaimAssociation) Delete(
 			if is429, retryDelay := check429(httpResp, "PUT"); is429 {
 				return reconcileRetry, fmt.Errorf("server returned 429 Too Many Requests on PUT"), retryDelay
 			}
-			var body []byte
-			if httpResp != nil {
-				body, _ = io.ReadAll(httpResp.Body)
-				httpResp.Body.Close()
-			}
 			response.Diagnostics.AddError(
 				"Error updating security role claim association.",
-				fmt.Sprintf("Could not update OAuth security role assocation on role ID %d to delete claim ID %d, unexpected error: %s. Details %s ", roleId, claimId, err.Error(), string(body)),
+				fmt.Sprintf("Could not update OAuth security role assocation on role ID %d to delete claim ID %d, unexpected error: %s. Details %s ", roleId, claimId, err.Error(), readErrorResponseBody(httpResp)),
 			)
 			return reconcileFatal, nil, 0
 		}
@@ -394,14 +388,9 @@ func (r resourceOAuthSecurityRoleClaimAssociation) Create(
 			if is429, retryDelay := check429(httpResp2, "PUT"); is429 {
 				return reconcileRetry, fmt.Errorf("server returned 429 Too Many Requests on PUT"), retryDelay
 			}
-			var body []byte
-			if httpResp2 != nil {
-				body, _ = io.ReadAll(httpResp2.Body)
-				httpResp2.Body.Close()
-			}
 			response.Diagnostics.AddError(
 				"Error creating security role claim association.",
-				fmt.Sprintf("Could not create OAuth security role assocation on role ID %d to add claim ID %d, unexpected error: %s. Details %s ", roleId, claimId, err.Error(), string(body)),
+				fmt.Sprintf("Could not create OAuth security role assocation on role ID %d to add claim ID %d, unexpected error: %s. Details %s ", roleId, claimId, err.Error(), readErrorResponseBody(httpResp2)),
 			)
 			return reconcileFatal, nil, 0
 		}

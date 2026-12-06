@@ -45,7 +45,10 @@ func blankDeployState() CommandCertificateDeployment {
 		Overwrite:        types.Bool{Null: true},
 		Redeploy:         types.Bool{Null: true},
 		SkipRemoval:      types.Bool{Null: true},
-		MaxInventoryWait: types.Int64{Null: true},
+		// include_private_key unset (= true): the zero value of types.Bool is a KNOWN false, which would
+		// make every change of certificate_id a replacement (see deploymentCertIDChangeInPlace).
+		IncludePrivateKey: types.Bool{Null: true},
+		MaxInventoryWait:  types.Int64{Null: true},
 	}
 }
 
@@ -106,13 +109,17 @@ func TestUnitDeployOverwriteModifierWithOverwriteTrueAllowsUpdate(t *testing.T) 
 	ctx := context.Background()
 	schema := deploySchema(t, ctx)
 
+	// overwrite = true updates in place only when certificate_alias is set: Command's overwrite
+	// replaces the entry NAMED by the alias (see deploymentCertIDChangeInPlace).
 	stateVal := blankDeployState()
 	stateVal.CertificateId = types.Int64{Value: 100}
+	stateVal.CertificateAlias = types.String{Value: "alias"}
 	stateVal.Overwrite = types.Bool{Value: true}
 
 	planVal := blankDeployState()
 	planVal.CertificateId = types.Int64{Value: 999} // changed certificate
-	planVal.Overwrite = types.Bool{Value: true}     // overwrite=true: allow Update
+	planVal.CertificateAlias = types.String{Value: "alias"}
+	planVal.Overwrite = types.Bool{Value: true} // overwrite=true: allow Update
 
 	st := asDeployTFState(t, ctx, schema, stateVal)
 	pl := asDeployTFPlan(t, ctx, schema, planVal)
@@ -299,6 +306,7 @@ func TestUnitDeployOverwriteModifierUnknownNewCertID(t *testing.T) {
 
 			stateVal := blankDeployState()
 			stateVal.CertificateId = types.Int64{Value: 100}
+			stateVal.CertificateAlias = types.String{Value: "alias"} // required for an in-place overwrite
 			stateVal.Overwrite = c.overwrite
 			if c.overwrite.Unknown {
 				stateVal.Overwrite = types.Bool{Null: true} // state is never unknown
@@ -306,6 +314,7 @@ func TestUnitDeployOverwriteModifierUnknownNewCertID(t *testing.T) {
 
 			planVal := blankDeployState()
 			planVal.CertificateId = types.Int64{Unknown: true}
+			planVal.CertificateAlias = types.String{Value: "alias"}
 			planVal.Overwrite = c.overwrite
 
 			st := asDeployTFState(t, ctx, schema, stateVal)

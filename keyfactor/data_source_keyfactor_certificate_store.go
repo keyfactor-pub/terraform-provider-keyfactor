@@ -36,7 +36,7 @@ func (r dataSourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Sche
 				Type:        types.StringType,
 				Optional:    true,
 				Computed:    true,
-				Description: "Path to the new certificate store on a target. Required when `id` is not set. Format varies depending on type.",
+				Description: "Path of the certificate store on the target. Required when `id` is not set. Format varies depending on type.",
 			},
 			"store_type": {
 				Type:        types.StringType,
@@ -51,12 +51,12 @@ func (r dataSourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Sche
 				//	// gives us a definitive answer.
 				//	return !d.HasChange(k)
 				//},
-				Description: "Bool that indicates the approval status of store created. Default is true, omit if unsure.",
+				Description: "Bool that indicates the approval status of the certificate store.",
 			},
 			"create_if_missing": {
 				Type:        types.BoolType,
 				Optional:    true,
-				Description: "Bool that indicates if the store should be created with information provided. Valid only for JKS type, omit if unsure.",
+				Description: "Not used by the lookup; accepted for compatibility with the `keyfactor_certificate_store` resource schema. A data source never creates a store.",
 			},
 			"properties": {
 				Type:        types.MapType{ElemType: types.StringType},
@@ -66,12 +66,12 @@ func (r dataSourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Sche
 			"agent_id": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "String indicating the Keyfactor Command GUID of the orchestrator for the created store.",
+				Description: "String indicating the Keyfactor Command GUID of the orchestrator assigned to the certificate store.",
 			},
 			"agent_identifier": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Can be either ClientMachine or the Keyfactor Command GUID of the orchestrator to use for managing the certificate store. The agent must support the certificate store type and be approved.",
+				Description: "Keyfactor Command GUID of the orchestrator assigned to the certificate store, as returned by Command (read-only). This is the same value as `agent_id`.",
 			},
 			"agent_assigned": {
 				Type:     types.BoolType,
@@ -81,7 +81,7 @@ func (r dataSourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Sche
 				//	// gives us a definitive answer.
 				//	return !d.HasChange(k)
 				//},
-				Description: "Bool indicating if there is an orchestrator assigned to the new certificate store.",
+				Description: "Bool indicating if there is an orchestrator assigned to the certificate store.",
 			},
 			"container_name": {
 				Type:        types.StringType,
@@ -98,7 +98,7 @@ func (r dataSourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Sche
 			"inventory_schedule": {
 				Type:        types.StringType,
 				Optional:    true,
-				Description: "Inventory schedule for new certificate store.",
+				Description: "Inventory schedule configured for the certificate store.",
 			},
 			"set_new_password_allowed": {
 				Type:        types.BoolType,
@@ -115,24 +115,24 @@ func (r dataSourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Sche
 				Type:        types.StringType,
 				Computed:    true,
 				Sensitive:   true,
-				Description: "The password to access the contents of the certificate store. In Keyfactor Command this is the 'StorePassword' field. field found in the store type 'Properties'. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
+				Description: "The password to access the contents of the certificate store. In Keyfactor Command this is the `StorePassword` field found in the store type `Properties`. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"server_username": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "The username to access the host of the certificate store. In Keyfactor Command this is the 'ServerUsername' field found in the store type 'Properties'. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
+				Description: "The username to access the host of the certificate store. In Keyfactor Command this is the `ServerUsername` field found in the store type `Properties`. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
 			},
 			"server_password": {
 				Type:        types.StringType,
 				Computed:    true,
 				Sensitive:   true,
-				Description: "The password to access the host of the certificate store. In Keyfactor Command this is the 'ServerUsername' field found in the store type 'Properties'. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
+				Description: "The password to access the host of the certificate store. In Keyfactor Command this is the `ServerPassword` field found in the store type `Properties`. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
 			},
 			"server_use_ssl": {
 				Type:        types.BoolType,
 				Computed:    true,
-				Description: "Indicates whether the certificate store host requires SSL. In Keyfactor Command this is the 'ServerUseSsl' field found in the store type 'Properties'. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
+				Description: "Indicates whether the certificate store host requires SSL. In Keyfactor Command this is the `ServerUseSsl` field found in the store type `Properties`. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
 			},
 		},
 		Description: "Reads an existing Keyfactor Command certificate store using the `/CertificateStores` API, which can be used for `keyfactor_certificate_deployment` resources.",

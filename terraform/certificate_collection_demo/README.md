@@ -77,14 +77,15 @@ make all SUFFIX=_STAGING
 ## Individual targets
 
 ```
-make build          Compile and install provider to this worktree's terraform/.provider-bin (not ~/go/bin)
+make build          Compile the provider (module mode) and install it to <checkout>/.bin
 make init           terraform init
 make validate       terraform validate
 make plan           terraform plan
 make apply          terraform apply -auto-approve
 make import-all     Capture state, remove the collection, re-import by numeric ID
 make reconcile      terraform apply -auto-approve (settles the write-only `query` field post-import)
-make drift-check    terraform plan; should show "No changes" after reconcile
+make post-import-check  Report-only plan right after import-all: lists every diff that is not write-only (documented gaps: ../known-drift/); POST_IMPORT_STRICT=1 fails
+make drift-check    Final STRICT check (plan -out + ../drift-check.sh): fails on anything but write-only attributes and documented known drift
 make destroy        terraform destroy -auto-approve
 make clean          Remove generated files (tf_state.json, _import_pairs.txt, etc.)
 ```
@@ -94,11 +95,12 @@ make clean          Remove generated files (tf_state.json, _import_pairs.txt, et
 These targets source `KEYFACTOR_ENV_FILE` (default: `~/.env_kfclab`) automatically.
 
 ```
-make lifecycle          Full test: apply → update → import-all → reconcile → drift-check → destroy
+make lifecycle          Full test: apply → update → import-all → post-import-check → reconcile → drift-check → destroy
 make lab-plan           Plan using lab credentials
 make lab-apply          Apply using lab credentials
 make lab-update         Change description + query in place, verify, then revert to defaults
 make lab-import-all     Import the collection using lab credentials
+make lab-post-import-check  Post-import check (report mode) using lab credentials
 make lab-reconcile      Reconcile (re-apply) using lab credentials
 make lab-drift-check    Drift-check using lab credentials
 make lab-destroy        Destroy using lab credentials
@@ -129,8 +131,7 @@ make KEYFACTOR_ENV_FILE=~/.env_prod SUFFIX=_STAGING lifecycle
    provider cannot populate it purely from a Read; reconcile resupplies the
    configured value.
 
-5. **`make drift-check`** runs `terraform plan` and should report
-   `No changes`, proving that the imported and reconciled state matches the
+5. **`make drift-check`** is the strict final check (`plan -out` + `../drift-check.sh`): it passes only when the plan is empty apart from write-only attributes and documented known drift, proving that the imported and reconciled state matches the
    configuration.
 
 6. **`make destroy`** deletes the collection from the Command instance.

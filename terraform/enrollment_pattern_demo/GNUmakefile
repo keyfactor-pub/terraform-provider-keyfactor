@@ -17,6 +17,9 @@ include ../demo-common.mk
 # command line (matches var.binding_role_name default).
 ROLE ?= Administrator
 
+# Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
+DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)"
+
 # ---------------------------------------------------------------------------
 # Terraform lifecycle
 # ---------------------------------------------------------------------------
@@ -29,25 +32,15 @@ plan:
 apply:
 	$(UNSET_BASIC) $(TF) apply -auto-approve -var="suffix=$(SUFFIX)"
 
-## import-all: Remove the managed resources from state then re-import by ID
+## import-all: Remove the managed resources from state then re-import them (the pattern by numeric ID, the
+##   role binding by its composite key patternName//roleName).
+##   Fails (nonzero) if the state export fails, nothing is found to import, a state rm fails or any
+##   import fails; every resource is still attempted. See ../import-pairs.sh.
 import-all:
 	@echo "==> Capturing state..."
 	$(UNSET_BASIC) $(TF) show -json > tf_state.json
 	python3 ../_export_ids.py keyfactor_enrollment_pattern
-	@echo "==> Removing enrollment pattern from state..."
-	@while IFS=' ' read -r name id; do \
-	  $(UNSET_BASIC) $(TF) state rm "keyfactor_enrollment_pattern.$$name" 2>&1 | grep Removed; \
-	done < _import_pairs.txt
-	@echo "==> Re-importing enrollment pattern by numeric ID..."
-	@while IFS=' ' read -r name id; do \
-	  result=$$($(UNSET_BASIC) $(TF) import -var="suffix=$(SUFFIX)" "keyfactor_enrollment_pattern.$$name" "$$id" 2>&1); \
-	  if echo "$$result" | grep -q "Import successful"; then \
-	    echo "OK: $$name (ID=$$id)"; \
-	  else \
-	    echo "FAIL: $$name (ID=$$id)"; \
-	    echo "$$result" | tail -3; \
-	  fi; \
-	done < _import_pairs.txt
+	@$(UNSET_BASIC) ../import-pairs.sh --type keyfactor_enrollment_pattern --import-arg '-var=suffix=$(SUFFIX)' -- $(TF)
 	@echo "==> Removing role binding from state..."
 	$(UNSET_BASIC) $(TF) state rm "keyfactor_enrollment_pattern_role_binding.demo" 2>&1 | grep -E "Removed|no state" || true
 	@echo "==> Re-importing role binding by composite key (patternName//roleName)..."
@@ -60,6 +53,7 @@ import-all:
 	 else \
 	   echo "FAIL: role_binding.demo (ID=$${COMPOSITE_ID})"; \
 	   echo "$$result" | tail -3; \
+	   exit 1; \
 	 fi
 
 ## reconcile: Apply after import to settle any remaining Computed-only
@@ -68,9 +62,9 @@ import-all:
 reconcile:
 	$(UNSET_BASIC) $(TF) apply -auto-approve -var="suffix=$(SUFFIX)"
 
-## drift-check: Plan after reconcile (should show "No changes"
+## drift-check: Final check, STRICT: plan -out + drift-check.sh; fails on anything that is not a write-only attribute or documented known drift
 drift-check:
-	$(UNSET_BASIC) $(TF) plan -var="suffix=$(SUFFIX)"
+	$(drift_check_strict)
 
 ## destroy: Destroy the managed enrollment pattern resource
 destroy:
@@ -84,11 +78,11 @@ clean:
 # Combined workflows
 # ---------------------------------------------------------------------------
 
-## all: Full workflow: build, init, validate, plan, apply, import-all, reconcile, drift-check, destroy
-all: build init validate plan apply import-all reconcile drift-check destroy
+## all: Full workflow: build, init, validate, plan, apply, import-all, post-import-check, reconcile, drift-check, destroy
+all: build init validate plan apply import-all post-import-check reconcile drift-check destroy
 
 ## demo-no-destroy: Run workflow without final destroy (leaves resources on server)
-demo-no-destroy: build init validate plan apply import-all reconcile drift-check
+demo-no-destroy: build init validate plan apply import-all post-import-check reconcile drift-check
 
 # ---------------------------------------------------------------------------
 # Lab convenience targets (source KEYFACTOR_ENV_FILE automatically)
@@ -159,6 +153,10 @@ lab-import-all:
 lab-reconcile:
 	$(LAB_ENV) $(MAKE) reconcile SUFFIX=$(SUFFIX)
 
+## lab-post-import-check: Post-import check (report mode; POST_IMPORT_STRICT=1 fails) using lab credentials
+lab-post-import-check:
+	$(LAB_ENV) $(MAKE) post-import-check SUFFIX=$(SUFFIX)
+
 ## lab-drift-check: Drift-check using lab credentials
 lab-drift-check:
 	$(LAB_ENV) $(MAKE) drift-check SUFFIX=$(SUFFIX)
@@ -202,8 +200,8 @@ lab-ignore-changes-race: lab-spare-role
 	@$(LAB_ENV) $(MAKE) apply SUFFIX=$(SUFFIX)
 	@rm -f .spare_role.txt
 
-## lifecycle: Full lifecycle: apply → update → import-all → reconcile → drift-check → destroy
-lifecycle: lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab-ignore-changes-race lab-destroy
+## lifecycle: Full lifecycle: apply → update → import-all → post-import-check → reconcile → drift-check → ignore-changes race scenario → destroy
+lifecycle: terraformrc lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-ignore-changes-race lab-destroy
 
-.PHONY: build init validate plan apply import-all reconcile drift-check destroy clean all demo-no-destroy \
-        lab-plan lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab-ignore-changes-race lab-spare-role lab-destroy lifecycle
+.PHONY: build init validate plan apply import-all post-import-check reconcile drift-check destroy clean all demo-no-destroy \
+        lab-plan lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-ignore-changes-race lab-spare-role lab-destroy lifecycle

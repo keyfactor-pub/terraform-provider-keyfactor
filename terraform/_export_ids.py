@@ -6,6 +6,7 @@ the CURRENT directory -- a demo's own directory, since each demo's Makefile
 invokes this as `python3 ../_export_ids.py ...` after `cd`-ing there) and
 writes _import_pairs.txt with one "<resource_name> <id>" pair per line for
 every MANAGED resource of the given Terraform resource type, sorted by name.
+A count/for_each instance is written as its instance address (`name[0]`).
 
 Usage: _export_ids.py RESOURCE_TYPE [ID_ATTR]
   RESOURCE_TYPE  Terraform resource type, e.g. keyfactor_application
@@ -43,8 +44,25 @@ with open("tf_state.json") as f:
     state = json.load(f)
 
 resources = state.get("values", {}).get("root_module", {}).get("resources", [])
+
+
+def address_name(r):
+    """Resource name as it must be written after `<type>.` in state rm / import.
+
+    A count/for_each resource appears once per instance with the same name and an
+    `index`; the instance address needs it (`name[0]`, `name["key"]`), because
+    `terraform import` rejects the bare resource address for such a resource.
+    """
+    index = r.get("index")
+    if index is None:
+        return r["name"]
+    if isinstance(index, int):
+        return f'{r["name"]}[{index}]'
+    return f'{r["name"]}["{index}"]'
+
+
 pairs = [
-    (r["name"], str(r["values"][id_attr]))
+    (address_name(r), str(r["values"][id_attr]))
     for r in resources
     if r.get("type") == resource_type and r.get("mode") == "managed" and r.get("values", {}).get(id_attr)
 ]

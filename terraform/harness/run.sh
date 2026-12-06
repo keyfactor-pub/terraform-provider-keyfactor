@@ -19,7 +19,8 @@
 #   HARNESS_RESULTS_JSONL one-line-per-run file (default terraform/harness-results.jsonl)
 #   HARNESS_RESULTS_TXT   append a "demo,STATUS,detail" CSV line here
 #   DRIFT_FAIL=1          exit 3 when the lifecycle passed but a plan showed
-#                         unexpected (non-allowlisted) changes (status DRIFT)
+#                         unexpected (non-allowlisted) changes (status DRIFT; only
+#                         for a log with no drift-check.sh verdict, see below)
 #   KEYFACTOR_ENV_FILE    env file whose secret-looking values are scrubbed
 #                         from anything printed (default ~/.env_kfclab)
 #
@@ -30,7 +31,8 @@
 # in a recipe is harmless.
 #
 # Exit code: the lifecycle's own exit code; 130/143 when interrupted;
-# 3 for DRIFT under DRIFT_FAIL=1.
+# 3 for DRIFT under DRIFT_FAIL=1; 4 for INVALID (dev mode, but terraform
+# installed the registry provider) when the lifecycle itself exited 0.
 umask 077
 demo=${1:?usage: run.sh <demo>}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -112,7 +114,7 @@ if [ -z "$parsed" ]; then parsed='{"log_lines":0,"steps":[],"plans":{"total":0,"
 head=$(git -C "$WORKTREE" rev-parse --short HEAD 2>/dev/null || echo unknown)
 dirty=false
 git -C "$WORKTREE" diff --quiet HEAD 2>/dev/null || dirty=true
-provider_bin=$TFDIR/.provider-bin/terraform-provider-keyfactor
+provider_bin=${PROVIDER_BIN:-$WORKTREE/.bin}/terraform-provider-keyfactor
 prov_sha=""
 [ "$mode" = "dev" ] && [ -f "$provider_bin" ] && prov_sha=$(shasum -a 256 "$provider_bin" | cut -c1-12)
 
@@ -147,6 +149,34 @@ jq -n --argjson p "$parsed" \
 
 status=$(jq -r .status "$sumfile")
 
+# Classification shared with `make harness-classify-selftest` (classify-log.sh, sourced: reads mode,
+# logfile, exit_code; sets status, detail). It adds what the parser cannot know: INVALID (PROVIDER_MODE=dev
+# but terraform installed the registry provider), `PASS (drift: N attrs)` and known-drift counts from
+# drift-check.sh's `DRIFT: N attrs` verdict lines. Precedence:
+#   INTERRUPTED / AUTH_PREFLIGHT_FAIL  the parser's (the classifier only sees an exit code)
+#   INVALID                            the classifier's, whatever else the parser found
+#   DRIFT                              the parser's plan-text scrape, but only for a log WITHOUT a drift-check.sh
+#                                      verdict: where drift-check.sh ran, its plan-JSON verdict is authoritative
+#                                      (plan text legitimately lists write-only attributes)
+#   anything else                      the classifier's (PASS / PASS (drift: N attrs) / SKIP / FAIL)
+parser_status=$status
+parser_detail=""
+case $parser_status in
+    DRIFT) parser_detail="$(jq -r '.drift | length' "$sumfile") drifting plan step(s)" ;;
+    *)     parser_detail=$parser_status ;;
+esac
+logfile=$log
+exit_code=$rc
+# shellcheck disable=SC1091
+. "$HERE/classify-log.sh"
+case $parser_status in
+    INTERRUPTED|AUTH_PREFLIGHT_FAIL) status=$parser_status; detail=$parser_detail ;;
+    DRIFT) if [ "$status" != "INVALID" ] && ! grep -q '^DRIFT: [0-9][0-9]* attrs' "$log"; then status=DRIFT; detail=$parser_detail; fi ;;
+esac
+tmpsum=$(mktemp "$sumfile.XXXXXX")
+jq --arg s "$status" --arg d "$detail" '. + {parser_status: .status, status: $s, status_detail: $d}' "$sumfile" > "$tmpsum" && mv "$tmpsum" "$sumfile"
+rm -f "$tmpsum"
+
 # One compact line per run for trend/triage tooling (gitignored).
 jq -c '{schema, demo, status, exit_code, started_utc, duration_s, mode, suffix, head, dirty,
         provider_sha256: .provider.sha256, failed_step, failed_phase: .failed.phase,
@@ -154,12 +184,7 @@ jq -c '{schema, demo, status, exit_code, started_utc, duration_s, mode, suffix, 
         drift: (.drift | length), drift_allowed: (.drift_allowed | length),
         cleanup, log, summary}' "$sumfile" >> "$results_jsonl"
 
-case $status in
-    SKIP)  detail=$(jq -r '.skipped // ""' "$sumfile" | head -1 | sed 's/,/;/g') ;;
-    FAIL)  detail="exit $rc" ;;
-    DRIFT) detail="$(jq -r '.drift | length' "$sumfile") drifting plan step(s)" ;;
-    *)     detail=$(jq -r 'if .status == "PASS" then "" else .status end' "$sumfile") ;;
-  esac
+# status / detail were settled above (classify-log.sh, or the parser's for INTERRUPTED / AUTH_PREFLIGHT_FAIL / DRIFT).
 if [ -n "${HARNESS_RESULTS_TXT:-}" ]; then echo "$demo,$status,$detail" >> "$HARNESS_RESULTS_TXT"; fi
 
 if [ "$verbose" = "1" ]; then
@@ -171,4 +196,6 @@ else
 fi
 
 if [ "$status" = "DRIFT" ] && [ "${DRIFT_FAIL:-0}" = "1" ]; then exit 3; fi
+# INVALID fails the run like FAIL does, even though the lifecycle itself exited 0.
+if [ "$status" = "INVALID" ] && [ "$rc" -eq 0 ]; then exit 4; fi
 exit "$rc"

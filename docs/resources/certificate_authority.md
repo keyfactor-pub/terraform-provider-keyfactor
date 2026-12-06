@@ -3,7 +3,7 @@
 page_title: "keyfactor_certificate_authority Resource - terraform-provider-keyfactor"
 subcategory: ""
 description: |-
-  Manages a Keyfactor Command Certificate Authority (CA). Secret fields (explicitpassword, authcertificate, authcertificatepassword, clientsecret) are write-only: the server never returns plaintext values, so provider reads preserve configured values from state. The forcesave flag bypasses the server-side connectivity test on create/update and is also write-only.
+  Manages a Keyfactor Command Certificate Authority (CA). Secret fields (explicit_password, auth_certificate, auth_certificate_password, client_secret) are write-only: the server never returns plaintext values, so provider reads preserve configured values from state. The force_save flag bypasses the server-side connectivity test on create/update and is also write-only.
 ---
 
 # keyfactor_certificate_authority (Resource)
@@ -14,18 +14,19 @@ Manages a Keyfactor Command Certificate Authority (CA). Secret fields (explicit_
 
 ```terraform
 # Third-party CA (EJBCA) with OAuth authentication
+variable "ejbca_client_secret" {
+  type      = string
+  sensitive = true
+}
+
 resource "keyfactor_certificate_authority" "ejbca" {
   logical_name         = "My-EJBCA-CA"
-  host_name            = "http://ejbca.example.com:8082/ejbca"
+  host_name            = "https://ejbca.example.com:8443/ejbca"
   ca_type              = 1
   forest_root          = "ejbca"
   configuration_tenant = "ejbca"
 
-  allowed_enrollment_types = 3
-  key_retention            = "Indefinite"
-
-  use_allowed_requesters = true
-  allowed_requesters     = ["InstanceOwner"]
+  key_retention = "Indefinite"
 
   allow_one_click_renewals            = true
   new_end_entity_on_renew_and_reissue = true
@@ -55,14 +56,14 @@ resource "keyfactor_certificate_authority" "ejbca" {
 
 - `agent` (String) A string indicating the GUID of the Keyfactor Universal Orchestrator configured to manage the certificate authority.
 - `allow_one_click_renewals` (Boolean) A Boolean that sets whether the CA will allow One-Click Renewal on certificates.
-- `allowed_enrollment_types` (Number) An integer that sets the type(s) of enrollment that are allowed through Keyfactor Command for the certificate authority: 0=none, 1=PFX, 2=CSR, 3=both. Requires standalone=true.
-- `allowed_requesters` (List of String) An array of strings indicating Keyfactor Command security roles that are allowed to enroll for certificates via Keyfactor Command for this CA. Applies to standalone CAs only. Write-only: not returned by the server GET; preserved from plan/state.
+- `allowed_enrollment_types` (Number) An integer that sets the type(s) of enrollment that are allowed through Keyfactor Command for the certificate authority: 0=none, 1=PFX enrollment, 2=CSR enrollment, 3=PFX and CSR enrollment. Command documents this setting as supported only for standalone CAs; the provider does not require `standalone = true` (Command reports `3` for a non-standalone HTTPS CA).
+- `allowed_requesters` (List of String) An array of strings indicating Keyfactor Command security roles that are allowed to enroll for certificates via Keyfactor Command for this CA. Applies to standalone CAs only. Command returns this value, but when the state already holds one the provider keeps that (the configured) value on refresh instead of the one Command reports, so a change made outside Terraform is not shown as drift. When the state holds none, the value Command returns is used.
 - `audience` (String) For HTTPS CAs, a string specifying the audience to include in token requests to the identity provider.
-- `auth_certificate` (String, Sensitive) An object containing information about the client certificate used to provide authentication to the HTTPS CA. Write-only. Unlike this resource's other write-only fields, this one is not preserved when omitted: removing it from config clears the stored credential on the next apply.
-- `auth_certificate_password` (String, Sensitive) An object indicating the password for the certificate to use to authenticate to the HTTPS CA. Write-only. Unlike this resource's other write-only fields, this one is not preserved when omitted: removing it from config clears the stored credential on the next apply.
+- `auth_certificate` (String, Sensitive) The client certificate used to provide authentication to the HTTPS CA. Pass it as a plain string in the format Command expects for the client certificate: the provider wraps it in the secret object Command expects. Write-only. Unlike this resource's other write-only fields, this one is not preserved when omitted: removing it from config clears the stored credential on the next apply.
+- `auth_certificate_password` (String, Sensitive) The password for the client certificate in `auth_certificate`. Pass it as a plain string: the provider wraps it in the secret object Command expects. Write-only. Unlike this resource's other write-only fields, this one is not preserved when omitted: removing it from config clears the stored credential on the next apply.
 - `certificate_cleanup_enabled` (Boolean) Whether certificate cleanup is enabled for this CA.
 - `client_id` (String) For HTTPS CAs, a string specifying the client ID used to authenticate when OAuth authentication is selected.
-- `client_secret` (String, Sensitive) For HTTPS CAs, an object indicating the secret for the client used to authenticate. Write-only; cannot be read back from the server. Unlike this resource's other write-only fields, this one is not preserved when omitted: removing it from config clears the stored credential on the next apply.
+- `client_secret` (String, Sensitive) For HTTPS CAs, the secret for the OAuth client (`client_id`) used to authenticate. Pass it as a plain string: the provider wraps it in the secret object Command expects. Write-only; cannot be read back from the server. Unlike this resource's other write-only fields, this one is not preserved when omitted: removing it from config clears the stored credential on the next apply.
 - `configuration_tenant` (String) A string indicating the forest root name or DNS domain name for the certificate authority.
 - `connector_pool` (String) A string indicating the name of the connector pool to use with the CA Connector Client.
 - `delegate` (Boolean) A Boolean that sets whether management interactions should be done in the context of the requesting user.
@@ -70,16 +71,16 @@ resource "keyfactor_certificate_authority" "ejbca" {
 - `delete_with_archived_key` (Boolean) Whether to delete the certificate when its archived key is deleted.
 - `enforce_unique_dn` (Boolean) A Boolean that sets whether the unique DN requirement is enforced on the CA. Mutually exclusive with new_end_entity_on_renew_and_reissue=true.
 - `explicit_credentials` (Boolean) A Boolean that sets whether explicit credentials are enabled for this certificate authority.
-- `explicit_password` (String, Sensitive) An object indicating the password information to use for authentication with explicit_user. Write-only; cannot be read back from the server. Unlike this resource's other write-only fields, this one is not preserved when omitted: removing it from config clears the stored credential on the next apply.
+- `explicit_password` (String, Sensitive) The password for `explicit_user`, used for explicit-credential authentication to the CA. Pass it as a plain string: the provider wraps it in the secret object Command expects. Write-only; cannot be read back from the server. Unlike this resource's other write-only fields, this one is not preserved when omitted: removing it from config clears the stored credential on the next apply.
 - `explicit_user` (String) A string indicating the username in DOMAIN\username format for service account credentials.
 - `failure_max` (Number) An integer that sets the maximum number of certificate requests that can fail before an alert is triggered.
 - `force_save` (Boolean) A Boolean indicating whether to save the CA record even if the CA connectivity test fails. Useful when provisioning a CA record before the CA server is reachable. Write-only: not returned by the server; preserved from config/state after reads.
 - `forest_root` (String) A string indicating the forest root name or DNS domain name (retained for legacy purposes).
-- `full_scan_interval_minutes` (Number) Interval in minutes for the full synchronization schedule of this certificate authority. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720. Warning: creates a Windows Task Scheduler entry for DCOM CAs that blocks CA deletion.
-- `incremental_scan_interval_minutes` (Number) Interval in minutes for the incremental synchronization schedule of this certificate authority. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720. Warning: creates a Windows Task Scheduler entry for DCOM CAs that blocks CA deletion.
+- `full_scan_interval_minutes` (Number) Interval in minutes for the full synchronization schedule of this certificate authority. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720. Warning: for DCOM CAs this creates a Windows Task Scheduler entry on the CA host that Command can refuse to delete the CA over; when that happens on destroy, the provider clears the scan schedules and retries the delete.
+- `incremental_scan_interval_minutes` (Number) Interval in minutes for the incremental synchronization schedule of this certificate authority. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720. Warning: for DCOM CAs this creates a Windows Task Scheduler entry on the CA host that Command can refuse to delete the CA over; when that happens on destroy, the provider clears the scan schedules and retries the delete.
 - `issuance_max` (Number) An integer that sets the maximum number of certificates that can be issued before an alert is triggered.
 - `issuance_min` (Number) An integer that sets the minimum number of certificates that should be issued before an alert is triggered.
-- `key_retention` (String) Key retention policy for the CA. Accepts the named form (Disabled, Indefinite, AfterExpiration, FromIssuance) or the equivalent integer string ("0"–"3"). Always stored in state as the named form.
+- `key_retention` (String) Key retention policy for the CA. Accepts the named form (Disabled, Indefinite, AfterExpiration, FromIssuance) or the equivalent integer string ("0"–"3"). State keeps the form you configured (named or integer string); when the attribute is not configured, the named form read from Command is stored.
 - `key_retention_days` (Number) An integer indicating the number of days for which to retain private keys before deletion.
 - `monitor_thresholds` (Boolean) A Boolean that sets whether threshold monitoring is enabled with email alerts.
 - `new_end_entity_on_renew_and_reissue` (Boolean) A Boolean setting whether renewal requests create new end entities. Required to be true for HTTPS CAs (ca_type=1). Mutually exclusive with enforce_unique_dn=true.
@@ -107,5 +108,3 @@ resource "keyfactor_certificate_authority" "ejbca" {
 - `denial_max` (Number) Maximum denial count (read-only).
 - `id` (String) Integer ID of the certificate authority assigned by Keyfactor Command.
 - `last_scan` (String) A string indicating the date in UTC on which a synchronization was last performed (read-only).
-
-

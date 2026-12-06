@@ -273,6 +273,27 @@ type DataCommandCertificate struct {
 // Must be called before every State.Set() on a CommandCertificate.
 func (c *CommandCertificate) syncTfId() { c.TfId = c.ID }
 
+// setKeystore stores data, a recovered keystore, as the pfx, jks or zip attribute that matches format, and
+// reports whether it did. It stores nothing, and reports false, when there is no data or format is not a
+// keystore format.
+func (c *CommandCertificate) setKeystore(format string, data *string) bool {
+	if data == nil || *data == "" {
+		return false
+	}
+	value := types.String{Value: *data}
+	switch effectiveCertificateFormat(format) {
+	case "PFX":
+		c.PFX = value
+	case "JKS":
+		c.JKS = value
+	case "ZIP":
+		c.Zip = value
+	default:
+		return false
+	}
+	return true
+}
+
 // syncTfId copies the ID (identifier) value to the TfId (id) field.
 // Must be called before every State.Set() on a DataCommandCertificate.
 func (c *DataCommandCertificate) syncTfId() { c.TfId = c.ID }
@@ -289,16 +310,17 @@ type CertificateAutoRenewConfig struct {
 
 // CommandCertificateDeployment represents a deployment of a certificate to a store.
 type CommandCertificateDeployment struct {
-	ID               types.String `tfsdk:"id"`                   // ID represents the unique identifier for the certificate deployment resource.
-	CertificateId    types.Int64  `tfsdk:"certificate_id"`       // CertificateId represents the unique identifier for the certificate being deployed.
-	CertificateAlias types.String `tfsdk:"certificate_alias"`    // CertificateAlias specifies the alias for the certificate being deployed in the store.
-	StoreId          types.String `tfsdk:"certificate_store_id"` // ID of the store where the certificate is deployed.
-	KeyPassword      types.String `tfsdk:"key_password"`         // KeyPassword represents the password for the private key associated with the certificate being deployed.
-	JobParameters    types.Map    `tfsdk:"job_parameters"`       // JobParameters represents additional parameters for the certificate deployment job as a map of key-value pairs.
-	Overwrite        types.Bool   `tfsdk:"overwrite"`            // Overwrite specifies whether an existing certificate should be overwritten during deployment.
-	Redeploy         types.Bool   `tfsdk:"redeploy"`             // Redeploy specifies whether a certificate should be redeployed to the store during the deployment process.
-	SkipRemoval      types.Bool   `tfsdk:"skip_removal"`         // SkipRemoval specifies whether the removal of the certificate from the store should be skipped during undeployment.
-	MaxInventoryWait types.Int64  `tfsdk:"max_inventory_wait"`   // MaxInventoryWait controls how long (in seconds) to wait for inventory confirmation. Null = indefinite; 0 = skip verification; >0 = timeout in seconds.
+	ID                types.String `tfsdk:"id"`                   // ID represents the unique identifier for the certificate deployment resource.
+	CertificateId     types.Int64  `tfsdk:"certificate_id"`       // CertificateId represents the unique identifier for the certificate being deployed.
+	CertificateAlias  types.String `tfsdk:"certificate_alias"`    // CertificateAlias specifies the alias for the certificate being deployed in the store.
+	StoreId           types.String `tfsdk:"certificate_store_id"` // ID of the store where the certificate is deployed.
+	KeyPassword       types.String `tfsdk:"key_password"`         // KeyPassword represents the password for the private key associated with the certificate being deployed.
+	JobParameters     types.Map    `tfsdk:"job_parameters"`       // JobParameters represents additional parameters for the certificate deployment job as a map of key-value pairs.
+	Overwrite         types.Bool   `tfsdk:"overwrite"`            // Overwrite specifies whether an existing certificate should be overwritten during deployment.
+	Redeploy          types.Bool   `tfsdk:"redeploy"`             // Redeploy: changing it to true replaces the deployment; it has no other effect (an already-deployed certificate is adopted regardless).
+	SkipRemoval       types.Bool   `tfsdk:"skip_removal"`         // SkipRemoval specifies whether the removal of the certificate from the store should be skipped during undeployment.
+	IncludePrivateKey types.Bool   `tfsdk:"include_private_key"`  // IncludePrivateKey specifies whether the private key is deployed with the certificate. Defaults to true.
+	MaxInventoryWait  types.Int64  `tfsdk:"max_inventory_wait"`   // MaxInventoryWait controls how long (in seconds) to wait for inventory confirmation. Null = indefinite; 0 = skip verification; >0 = timeout in seconds.
 }
 
 // CSRCertificate represents a certificate provisioned via a CSR in Keyfactor.

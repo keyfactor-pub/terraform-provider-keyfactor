@@ -17,12 +17,12 @@ type dataSourceCertificateTemplateType struct{}
 func (d dataSourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Schema, diag.Diagnostics) {
 	// Build from the resource schema, adding identifier and making all fields Computed.
 	return tfsdk.Schema{
-		Description: "Reads a Keyfactor Command Certificate Template by name (common name or display name) or integer ID.",
+		Description: "Reads a Keyfactor Command Certificate Template by integer ID, common name, template name or display name.",
 		Attributes: map[string]tfsdk.Attribute{
 			"identifier": {
 				Type:        types.StringType,
 				Required:    true,
-				Description: "Common name, display name, or integer ID of the template to look up.",
+				Description: "Integer ID, common name, template name or display name of the template to look up. A value made up only of digits is always treated as the integer ID. Names are matched case-insensitively against the common name, template name and display name; if more than one template matches, the first one Command returns is used. The data source fails if no template matches.",
 			},
 			"id": {
 				Type:        types.Int64Type,
@@ -40,141 +40,199 @@ func (d dataSourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.S
 				Description: "Display name of the template.",
 			},
 			"display_name": {
-				Type:     types.StringType,
-				Computed: true,
+				Description: "Display name of the template as defined in the CA.",
+				Type:        types.StringType,
+				Computed:    true,
 			},
 			"oid": {
-				Type:     types.StringType,
-				Computed: true,
+				Description: "OID of the template.",
+				Type:        types.StringType,
+				Computed:    true,
 			},
 			"key_size": {
-				Type:     types.StringType,
-				Computed: true,
+				Description: "Minimum key size from the CA.",
+				Type:        types.StringType,
+				Computed:    true,
 			},
 			"key_type": {
-				Type:     types.StringType,
-				Computed: true,
+				Description: "Key type from the CA (e.g. RSA, ECC).",
+				Type:        types.StringType,
+				Computed:    true,
 			},
 			"key_types": {
-				Type:     types.StringType,
-				Computed: true,
+				Description: "Human-readable list of all supported key types.",
+				Type:        types.StringType,
+				Computed:    true,
 			},
 			"forest_root": {
-				Type:     types.StringType,
-				Computed: true,
+				Description: "Forest root the template belongs to.",
+				Type:        types.StringType,
+				Computed:    true,
 			},
 			"configuration_tenant": {
-				Type:     types.StringType,
-				Computed: true,
+				Description: "Configuration tenant the template belongs to, as reported by Command.",
+				Type:        types.StringType,
+				Computed:    true,
 			},
 			"key_archival": {
-				Type:     types.BoolType,
-				Computed: true,
+				Description: "Whether key archival is configured on the template.",
+				Type:        types.BoolType,
+				Computed:    true,
 			},
 			"friendly_name": {
-				Type:     types.StringType,
-				Computed: true,
+				Description: "Friendly name of the template.",
+				Type:        types.StringType,
+				Computed:    true,
 			},
 			"key_retention": {
-				Type:     types.Int64Type,
-				Computed: true,
+				Description: "Key retention policy: 0=None (Command also calls this Disabled), 1=Indefinite, 2=AfterExpiration, 3=FromIssuance.",
+				Type:        types.Int64Type,
+				Computed:    true,
 			},
 			"key_retention_days": {
-				Type:     types.Int64Type,
-				Computed: true,
+				Description: "Number of days to retain private keys.",
+				Type:        types.Int64Type,
+				Computed:    true,
 			},
 			"allowed_enrollment_types": {
 				Type:        types.Int64Type,
 				Computed:    true,
-				Description: "Bitmask: 0=none, 1=PFX, 2=CSR, 3=both.",
+				Description: "Bitmask of allowed enrollment types: 1=PFX enrollment, 2=CSR enrollment, 4=CSR generation. Add the values to combine them (0=none, 3=PFX and CSR enrollment, 7=all three). Command deprecates this template field in v25+ in favor of enrollment patterns.",
 			},
 			"use_allowed_requesters": {
-				Type:     types.BoolType,
-				Computed: true,
+				Description: "Whether enrollment is restricted to specific requesters.",
+				Type:        types.BoolType,
+				Computed:    true,
 			},
 			"allowed_requesters": {
-				Type:     types.ListType{ElemType: types.StringType},
-				Computed: true,
+				Description: "List of security roles allowed to enroll.",
+				Type:        types.ListType{ElemType: types.StringType},
+				Computed:    true,
 			},
 			"requires_approval": {
-				Type:     types.BoolType,
-				Computed: true,
+				Description: "Whether certificate enrollments require approval.",
+				Type:        types.BoolType,
+				Computed:    true,
 			},
 			"allow_one_click_renewals": {
-				Type:     types.BoolType,
-				Computed: true,
+				Description: "Whether one-click renewals are allowed.",
+				Type:        types.BoolType,
+				Computed:    true,
 			},
 			"key_usage": {
-				Type:     types.Int64Type,
-				Computed: true,
+				Description: "Key usage bitmask.",
+				Type:        types.Int64Type,
+				Computed:    true,
 			},
 
 			"template_policy": {
-				Computed:   true,
-				Attributes: tfsdk.SingleNestedAttributes(templatePolicySchema()),
+				Description: "Enrollment policy settings of the template, as reported by Command. Output only: this attribute is computed and cannot be set in configuration.",
+				Computed:    true,
+				Attributes:  tfsdk.SingleNestedAttributes(computedOnlyAttributes(templatePolicySchema())),
 			},
 
 			"template_regexes": {
-				Computed: true,
+				Description: "Subject field regex validation rules.",
+				Computed:    true,
 				Attributes: tfsdk.ListNestedAttributes(map[string]tfsdk.Attribute{
-					"subject_part":   {Type: types.StringType, Computed: true},
-					"regex":          {Type: types.StringType, Computed: true},
-					"error":          {Type: types.StringType, Computed: true},
-					"case_sensitive": {Type: types.BoolType, Computed: true},
+					"subject_part":   {Type: types.StringType, Computed: true, Description: "Subject part the regex applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`)."},
+					"regex":          {Type: types.StringType, Computed: true, Description: "Regular expression that the value of the subject part must match."},
+					"error":          {Type: types.StringType, Computed: true, Description: "Error message shown when the value does not match the regex."},
+					"case_sensitive": {Type: types.BoolType, Computed: true, Description: "Whether the regex match is case sensitive."},
 				}),
 			},
 			"template_defaults": {
-				Computed: true,
+				Description: "Default values for subject fields.",
+				Computed:    true,
 				Attributes: tfsdk.ListNestedAttributes(map[string]tfsdk.Attribute{
-					"subject_part": {Type: types.StringType, Computed: true},
-					"value":        {Type: types.StringType, Computed: true},
+					"subject_part": {Type: types.StringType, Computed: true, Description: "Subject part the default value applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`)."},
+					"value":        {Type: types.StringType, Computed: true, Description: "Default value for the subject part."},
 				}),
 			},
 			"enrollment_fields": {
-				Computed: true,
+				Description: "Custom enrollment fields for CSR/PFX enrollment.",
+				Computed:    true,
 				Attributes: tfsdk.ListNestedAttributes(map[string]tfsdk.Attribute{
-					"id":        {Type: types.Int64Type, Computed: true},
-					"name":      {Type: types.StringType, Computed: true},
-					"data_type": {Type: types.Int64Type, Computed: true},
-					"options":   {Type: types.ListType{ElemType: types.StringType}, Computed: true},
+					"id":        {Type: types.Int64Type, Computed: true, Description: "Keyfactor Command ID of the enrollment field."},
+					"name":      {Type: types.StringType, Computed: true, Description: "Name of the custom enrollment field."},
+					"data_type": {Type: types.Int64Type, Computed: true, Description: "Data type of the enrollment field: 1=String, 2=MultiValue."},
+					"options":   {Type: types.ListType{ElemType: types.StringType}, Computed: true, Description: "Allowed values for the field when `data_type` is multi-value."},
 				}),
 			},
 			"metadata_fields": {
-				Computed: true,
+				Description: "Metadata field associations for the template.",
+				Computed:    true,
 				Attributes: tfsdk.ListNestedAttributes(map[string]tfsdk.Attribute{
-					"id":             {Type: types.Int64Type, Computed: true},
-					"metadata_id":    {Type: types.Int64Type, Computed: true},
-					"default_value":  {Type: types.StringType, Computed: true},
-					"validation":     {Type: types.StringType, Computed: true},
-					"enrollment":     {Type: types.Int64Type, Computed: true},
-					"message":        {Type: types.StringType, Computed: true},
-					"case_sensitive": {Type: types.BoolType, Computed: true},
+					"id":             {Type: types.Int64Type, Computed: true, Description: "Keyfactor Command ID of the template metadata field association."},
+					"metadata_id":    {Type: types.Int64Type, Computed: true, Description: "ID of the metadata field definition."},
+					"default_value":  {Type: types.StringType, Computed: true, Description: "Default value for the metadata field."},
+					"validation":     {Type: types.StringType, Computed: true, Description: "Regular expression used to validate values of the metadata field."},
+					"enrollment":     {Type: types.Int64Type, Computed: true, Description: "Enrollment requirement: 0=None, 1=Optional, 2=Required."},
+					"message":        {Type: types.StringType, Computed: true, Description: "Message shown when a value fails the validation regex."},
+					"case_sensitive": {Type: types.BoolType, Computed: true, Description: "Whether the validation regex is case sensitive."},
 				}),
 			},
 			"extended_key_usages": {
-				Computed: true,
+				Description: "Extended key usages defined on the template.",
+				Computed:    true,
 				Attributes: tfsdk.ListNestedAttributes(map[string]tfsdk.Attribute{
-					"id":           {Type: types.Int64Type, Computed: true},
-					"oid":          {Type: types.StringType, Computed: true},
-					"display_name": {Type: types.StringType, Computed: true},
+					"id":           {Type: types.Int64Type, Computed: true, Description: "Keyfactor Command ID of the extended key usage."},
+					"oid":          {Type: types.StringType, Computed: true, Description: "Object identifier (OID) of the extended key usage."},
+					"display_name": {Type: types.StringType, Computed: true, Description: "Display name of the extended key usage."},
 				}),
 			},
 			"key_algorithms": {
-				Computed: true,
+				Description: "Supported key algorithms reported by the CA.",
+				Computed:    true,
 				Attributes: tfsdk.ListNestedAttributes(map[string]tfsdk.Attribute{
-					"algorithm":   {Type: types.StringType, Computed: true},
-					"bit_lengths": {Type: types.ListType{ElemType: types.Int64Type}, Computed: true},
-					"curves":      {Type: types.ListType{ElemType: types.StringType}, Computed: true},
+					"algorithm":   {Type: types.StringType, Computed: true, Description: "Name of the key algorithm as reported by Command (for example `RSA`, `ECDSA`, `Ed25519` or `Ed448`)."},
+					"bit_lengths": {Type: types.ListType{ElemType: types.Int64Type}, Computed: true, Description: "Key bit lengths supported for the algorithm."},
+					"curves":      {Type: types.ListType{ElemType: types.StringType}, Computed: true, Description: "Curve OIDs supported for the algorithm, where applicable (for example for `ECDSA`)."},
 				}),
 			},
 
-			"manageability":               {Type: types.Int64Type, Computed: true},
-			"certificate_cleanup_enabled": {Type: types.BoolType, Computed: true},
-			"time_after_expiration":       {Type: types.Int64Type, Computed: true},
-			"time_after_expiration_units": {Type: types.Int64Type, Computed: true},
-			"delete_with_archived_key":    {Type: types.BoolType, Computed: true},
+			"manageability":               {Type: types.Int64Type, Computed: true, Description: "Manageability level of the template (Command v25+)."},
+			"certificate_cleanup_enabled": {Type: types.BoolType, Computed: true, Description: "Whether expired certificate cleanup is enabled (Command v25+)."},
+			"time_after_expiration":       {Type: types.Int64Type, Computed: true, Description: "Time after expiration before cleanup eligibility (Command v25+)."},
+			"time_after_expiration_units": {Type: types.Int64Type, Computed: true, Description: "Units for time_after_expiration: 0=Days, 1=Weeks, 2=Months (Command v25+)."},
+			"delete_with_archived_key":    {Type: types.BoolType, Computed: true, Description: "Whether to delete certificates with archived keys during cleanup (Command v25+)."},
 		},
 	}, nil
+}
+
+// computedOnlyAttributes returns a deep copy of attrs in which every attribute,
+// at every nesting level, is Computed only: Required and Optional are cleared
+// and plan modifiers and validators are dropped, since neither applies to a
+// data source output. The template data source reuses the certificate template
+// resource's nested schema (templatePolicySchema) so the two stay in sync, but
+// that schema marks its leaves Optional+Computed because the resource accepts
+// configuration for them. Without this conversion the generated data source
+// docs list those leaves under "Optional:" even though the parent attribute is
+// read-only and Terraform rejects any configuration for it.
+func computedOnlyAttributes(attrs map[string]tfsdk.Attribute) map[string]tfsdk.Attribute {
+	out := make(map[string]tfsdk.Attribute, len(attrs))
+	for name, a := range attrs { // a is a copy, so the input map is not mutated
+		a.Required = false
+		a.Optional = false
+		a.Computed = true
+		a.PlanModifiers = nil
+		a.Validators = nil
+		if a.Attributes != nil {
+			inner := computedOnlyAttributes(a.Attributes.GetAttributes())
+			switch a.Attributes.GetNestingMode() {
+			case tfsdk.NestingModeSingle:
+				a.Attributes = tfsdk.SingleNestedAttributes(inner)
+			case tfsdk.NestingModeList:
+				a.Attributes = tfsdk.ListNestedAttributes(inner)
+			case tfsdk.NestingModeSet:
+				a.Attributes = tfsdk.SetNestedAttributes(inner)
+			case tfsdk.NestingModeMap:
+				a.Attributes = tfsdk.MapNestedAttributes(inner)
+			}
+		}
+		out[name] = a
+	}
+	return out
 }
 
 func (d dataSourceCertificateTemplateType) NewDataSource(_ context.Context, p tfsdk.Provider) (tfsdk.DataSource, diag.Diagnostics) {

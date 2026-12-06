@@ -53,14 +53,12 @@ resource "keyfactor_application" "minimal" {
 - `schedule_exactly_once_time` (String) Run inventory exactly once at the specified ISO 8601 UTC datetime (e.g. '2025-06-01T02:00:00Z'). Mutually exclusive with all other schedule_* attributes.
 - `schedule_immediate` (Boolean) When true, schedules an immediate one-shot inventory run. Note: after the job executes the server may convert this to an ExactlyOnce entry, causing plan drift on the next refresh.
 - `schedule_interval_minutes` (Number) Inventory schedule interval in minutes (e.g. 60 for hourly). Mutually exclusive with all other schedule_* attributes.
-- `schedule_monthly_day` (Number) Day of the month (1–31) for a monthly inventory schedule. Requires schedule_monthly_time. Mutually exclusive with all other schedule_* attributes.
+- `schedule_monthly_day` (Number) Day of the month (1–31) for a monthly inventory schedule. Requires schedule_monthly_time. Mutually exclusive with the other schedule types (all schedule_* attributes except schedule_monthly_time).
 - `schedule_monthly_time` (String) Time-of-day for the monthly schedule as an ISO 8601 datetime string. Required when schedule_monthly_day is set.
-- `schedule_weekly_days` (List of String) Days of the week for a weekly inventory schedule. Accepted values: Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday. Requires schedule_weekly_time. Mutually exclusive with all other schedule_* attributes.
+- `schedule_weekly_days` (List of String) Days of the week for a weekly inventory schedule. Accepted values: Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday. Requires schedule_weekly_time. Mutually exclusive with the other schedule types (all schedule_* attributes except schedule_weekly_time).
 - `schedule_weekly_time` (String) Time-of-day for the weekly schedule as an ISO 8601 datetime string. Required when schedule_weekly_days is set.
 
 ### Read-Only
 
 - `id` (String) Keyfactor Command application ID.
 - `store_count` (Number) Number of certificate stores currently assigned to this application.
-
-

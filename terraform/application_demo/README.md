@@ -59,7 +59,7 @@ make lifecycle
 make apply
 make import-all
 make reconcile     # re-apply to settle schedule_immediate / schedule_exactly_once drift
-make drift-check   # should show "No changes"
+make drift-check   # strict: fails on anything but write-only attributes and documented known drift
 make destroy
 
 # 4. Use a custom name suffix to avoid conflicts
@@ -69,14 +69,15 @@ make all SUFFIX=_STAGING
 ## Individual targets
 
 ```
-make build          Compile and install provider to this worktree's terraform/.provider-bin (not ~/go/bin)
+make build          Compile the provider (module mode) and install it to <checkout>/.bin
 make init           terraform init
 make validate       terraform validate
 make plan           terraform plan
 make apply          terraform apply -auto-approve
 make import-all     Capture state, remove resources, re-import each by numeric ID
 make reconcile      terraform apply -auto-approve (settles immediate/exactly-once drift post-import)
-make drift-check    terraform plan: should show "No changes" after reconcile
+make post-import-check  Report-only plan right after import-all: lists every diff that is not write-only (documented gaps: ../known-drift/); POST_IMPORT_STRICT=1 fails
+make drift-check    Final STRICT check (plan -out + ../drift-check.sh): fails on anything but write-only attributes and documented known drift
 make destroy        terraform destroy -auto-approve
 make clean          Remove generated files (tf_state.json, _import_pairs.txt, etc.)
 ```
@@ -86,11 +87,12 @@ make clean          Remove generated files (tf_state.json, _import_pairs.txt, et
 These targets source `KEYFACTOR_ENV_FILE` (default: `~/.env_kfclab`) automatically.
 
 ```
-make lifecycle          Full test: apply → update → import-all → reconcile → drift-check → destroy
+make lifecycle          Full test: apply → update → import-all → post-import-check → reconcile → drift-check → destroy
 make lab-plan           Plan using lab credentials
 make lab-apply          Apply using lab credentials
 make lab-update         Update interval_minutes + daily_time; verify in-place update; revert to defaults
 make lab-import-all     Import all applications using lab credentials
+make lab-post-import-check  Post-import check (report mode) using lab credentials
 make lab-reconcile      Reconcile (re-apply) using lab credentials
 make lab-drift-check    Drift-check using lab credentials
 make lab-destroy        Destroy using lab credentials
@@ -125,7 +127,7 @@ Both steps verify in-place update: no application should be destroyed and re-cre
    settles any drift from `schedule_immediate` (server may convert to ExactlyOnce
    after the job fires) and `schedule_exactly_once_time` (server clears it once fired).
 
-4. **`make drift-check`** runs `terraform plan` and should report `No changes`,
+4. **`make drift-check`** is the strict final check (`plan -out` + `../drift-check.sh`): it passes only when the plan is empty apart from write-only attributes and documented known drift,
    proving that the imported and reconciled state matches the configuration.
 
 5. **`make destroy`** deletes all seven applications from the Command instance.

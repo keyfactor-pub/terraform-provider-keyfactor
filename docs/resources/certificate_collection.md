@@ -46,5 +46,3 @@ import {
 - `estimated_cert_count` (Number) The estimated number of certificates matching this collection's query.
 - `id` (Number) The server-assigned ID of the certificate collection.
 - `last_estimated` (String) Timestamp of when the estimated certificate count was last calculated.
-
-

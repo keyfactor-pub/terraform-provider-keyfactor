@@ -29,12 +29,10 @@ data "keyfactor_role" "admin" {
 
 ### Required
 
-- `name` (String) An string associated with a Keyfactor security role.
+- `name` (String) A string associated with a Keyfactor security role.
 
 ### Read-Only
 
 - `description` (String) A string containing the description of the role in Keyfactor
 - `id` (Number) Internal ID of the role.
 - `permissions` (List of String) An array containing the permissions assigned to the role in a list of Name:Value pairs
-
-

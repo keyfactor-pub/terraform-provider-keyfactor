@@ -17,19 +17,84 @@ build: fmtcheck
 	go mod tidy
 	go install
 
+# ---------------------------------------------------------------------------
+# Docs generation and the docs gate (see "Docs gate" in CLAUDE.md)
+# ---------------------------------------------------------------------------
+# tfplugindocs is pinned and run through `go run` so generation is identical
+# on every machine and architecture and in CI (no locally installed binary).
+# GOWORK=off / GOFLAGS=-mod=mod keep the provider build that tfplugindocs runs
+# on the released modules in go.mod, independent of go.work or a vendor/
+# directory symlinked to local dev copies.
+#
+# --provider-name must be the full "terraform-provider-keyfactor": tfplugindocs
+# uses it for the page_title suffix and derives the short name ("keyfactor")
+# by trimming the prefix. Left empty it falls back to the checkout directory
+# name, which is wrong in worktrees. --rendered-provider-name does NOT affect
+# page_title, so it is not used.
+TFPLUGINDOCS_VERSION ?= v0.21.0
+TFDOCS_PROVIDER_NAME := terraform-provider-keyfactor
+TFPLUGINDOCS := env GOWORK=off GOFLAGS=-mod=mod go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs@$(TFPLUGINDOCS_VERSION)
+
+## tfdocs: Regenerates docs/ from the provider schema, templates/ and examples/,
+##   and formats examples/. Works in worktrees and on any architecture.
 tfdocs:
 	$(eval SCREENSHOTS_TMP := $(shell mktemp -d))
 	@if [ -d docs/screenshots ]; then cp -r docs/screenshots "$(SCREENSHOTS_TMP)/"; fi
-	tfplugindocs generate
+	$(TFPLUGINDOCS) generate --provider-name $(TFDOCS_PROVIDER_NAME)
 	terraform fmt -recursive ./examples/
-	@if [ -d "$(SCREENSHOTS_TMP)/screenshots" ]; then cp -r "$(SCREENSHOTS_TMP)/screenshots" docs/; fi
+	@if [ -d "$(SCREENSHOTS_TMP)/screenshots" ]; then rm -rf docs/screenshots && cp -r "$(SCREENSHOTS_TMP)/screenshots" docs/; fi
 	@rm -rf "$(SCREENSHOTS_TMP)"
 
 ## tfdocs-validate: Validates docs/ against the provider's actual schema
 ##   (catches missing/stale attribute docs, broken frontmatter, etc.) without
 ##   regenerating anything.
 tfdocs-validate:
-	tfplugindocs validate
+	$(TFPLUGINDOCS) validate --provider-name $(TFDOCS_PROVIDER_NAME)
+
+## docs-check: The deterministic half of the docs gate (also run by CI and by
+##   githooks/pre-push). Checks examples/ formatting, regenerates docs/,
+##   validates, and fails if docs/ or examples/ then differ from HEAD (stale,
+##   uncommitted or untracked). Leaves a clean tree untouched.
+docs-check:
+	@terraform fmt -check -recursive -diff examples/ || { echo; echo "docs-check: examples/ is not terraform-fmt clean. Run 'make tfdocs' and commit the result."; exit 1; }
+	@$(MAKE) --no-print-directory tfdocs
+	@$(MAKE) --no-print-directory tfdocs-validate
+	@if [ -n "$$(git status --porcelain -- docs examples)" ]; then \
+		echo; echo "docs-check FAILED: docs/ or examples/ differ from HEAD after regeneration:"; \
+		git status --short -- docs examples; \
+		echo; git diff --stat -- docs examples; \
+		echo; echo "Run 'make tfdocs', review the changes, commit them, then re-run 'make docs-check'."; \
+		exit 1; \
+	fi
+	@echo "docs-check OK: docs/ and examples/ match the provider schema at HEAD."
+
+## docs-review-status: Reports whether a tf-docs-reviewer marker exists for the
+##   current docs state (docs/ + examples/ + HEAD tree). Exit 1 if not.
+docs-review-status:
+	@scripts/docs-gate.sh status
+
+## docs-review-scope: Lists the doc pages the tf-docs-reviewer agent must review
+##   (incremental since the last marker in this branch's history, or FULL).
+docs-review-scope:
+	@scripts/docs-gate.sh scope
+
+## docs-review-mark: Records that the current docs state has been reviewed.
+##   ONLY the tf-docs-reviewer agent runs this, and only after a CLEAN review
+##   (or with WAIVED set to the user's explicit, quoted waiver). Never run it
+##   to get past the gate. MODE=full forces a full-scope marker.
+docs-review-mark:
+	@scripts/docs-gate.sh mark $(if $(MODE),--mode $(MODE)) $(if $(WAIVED),--waived "$(WAIVED)")
+
+## install-githooks: Opts this clone in to the versioned hooks in githooks/
+##   (pre-push runs `make docs-check`).
+install-githooks:
+	git config core.hooksPath githooks
+	@echo "git hooks enabled: core.hooksPath=githooks (pre-push runs 'make docs-check')"
+
+## test-docs-gate: Exercises scripts/docs-gate.sh and .claude/hooks/docs-gate.sh
+##   against a throwaway repository fixture. No network, lab or provider build.
+test-docs-gate:
+	@scripts/test-docs-gate.sh
 
 ## tfdocs-preview: Renders every docs/**/*.md to standalone HTML approximating
 ##   the Terraform Registry presentation, into build/docs-preview/, plus an
@@ -1371,3 +1436,310 @@ api-get-cert-store:
 		-H "Authorization: Bearer $$TOKEN" | jq .
 
 .PHONY: release-harness release-harness-dev build release install test testacc testunit testunit-record testunit-record-one testunit-record-csr testunit-record-cert-import testunit-record-keytypes testunit-record-keytypes-pfx testunit-record-keytypes-csr testunit-record-application testunit-record-pam-provider testunit-record-pam-provider-type testunit-record-security-identity testunit-record-security-role testunit-record-cert-store-type testunit-record-cert-store-types testunit-record-cert-store-ds-guid testunit-record-agent-ds testunit-record-permission-set testunit-record-oauth-claim testunit-record-oauth-role testunit-record-oauth-role-ds testunit-record-oauth-role-claim-assoc testunit-record-enrollment-pattern testunit-record-application-schedules testunit-record-cert-authority testunit-record-cert-template testunit-record-cert-deploy testunit-record-template-role-binding testunit-record-template-role-binding-import testunit-record-cert-store-import testunit-record-oauth-role-import testunit-record-oauth-role-claim-assoc-import testunit-record-oauth-role-claim-assoc-multi testunit-record-oauth-role-nil testunit-record-oauth-claim-nil testunit-record-all testunit-check testunit-ca testint testint-check testint-run testint-debug testint-debug-run testint-pam testint-ca testint-template testint-keytypes-pfx testint-keytypes-csr testint-oauth-access-token testint-ca-snapshot testint-ca-diff testall lint check vet fmtcheck fmt tag setversion vendor vendor-dev showlines api-list-applications api-list-cas api-get-ca api-list-cas-short api-update-ca api-ca-schema-diff api-ca-gap-fields api-get-application api-create-application api-update-application api-delete-application api-options-application api-list-pam-providers api-get-pam-provider api-delete-pam-provider api-list-pam-provider-types api-get-pam-provider-type api-delete-pam-provider-type api-list-templates api-get-template api-update-template api-list-certs api-get-cert api-download-cert api-inspect-cert-download api-recover-cert api-recover-cert-pfx api-inspect-cert-recover-pfx api-recover-cert-pem api-list-enrollment-patterns api-get-enrollment-pattern api-enroll-pfx-rsa api-enroll-pfx-rsa-2048 api-enroll-pfx-rsa-3072 api-enroll-pfx-rsa-4096 api-enroll-pfx-rsa-8192 api-enroll-pfx-ecc-p256 api-enroll-pfx-ecc-p384 api-enroll-pfx-ecc-p521 api-enroll-pfx-ecc-p256-both api-enroll-pfx-ecc-p384-both api-enroll-pfx-ecc-p521-both api-enroll-pfx-ecc-curve api-enroll-pfx-ecc-keylen api-enroll-pfx-ecc-nokey api-enroll-pfx-ed25519 api-enroll-pfx-ed448 api-enroll-pfx-ed25519-tmpl api-enroll-pfx-ed448-tmpl api-enroll-pfx-ed25519-both api-enroll-pfx-ed448-both api-enroll-pfx-ed25519-altkey api-enroll-pfx-ed448-altkey api-enroll-pfx-ed25519-255 api-enroll-pfx-ed25519-256 api-enroll-pfx-ed448-448 api-enroll-pfx-ed25519-v1 api-enroll-pfx-ed448-v1 api-check-cert-key api-list-agents
+.PHONY: tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate
+
+
+# ===========================================================================
+# Investigation probes (kfclab)
+#
+# Authenticated, read-mostly requests against a Command lab, used to verify
+# orchestrator / store / job-history semantics. REMOTE lab only by default.
+#
+# Credentials
+#   * Read from KEYFACTOR_ENV_FILE (default ~/.env_kfclab): KEYFACTOR_HOSTNAME,
+#     KEYFACTOR_AUTH_TOKEN_URL, KEYFACTOR_AUTH_CLIENT_ID/_SECRET, KEYFACTOR_API_PATH.
+#   * If the env file's OIDC client secret is stale (token endpoint rejects it,
+#     e.g. invalid_grant after the lab rotated it), probe-req transparently fetches
+#     the CURRENT Command OIDC client id/secret from `kfclab creds` (read-only) and
+#     keeps them IN MEMORY for that one request. Nothing is written to disk, so
+#     there is no long-lived credential copy to forget about. This is the preferred
+#     path; you normally never need probe-env-refresh.
+#   * probe-env-refresh is the ONE target that writes creds to disk (for tools that
+#     need an env file, e.g. the terraform demo harness). It writes a mode-600 copy
+#     to PROBE_ENV_OUT, or to a fresh mktemp file when unset, and prints only the path.
+#     The CALLER MUST DELETE THAT FILE when finished.
+#   * Bearer tokens and client secrets are never printed. Every response body is
+#     passed through PROBE_REDACT (Pkcs12Blob, passwords, secrets, tokens, private-key
+#     PEM, secrets embedded in JSON-string fields such as store Properties).
+#   * TLS: curl -k by default (lab CA is private). Set PROBE_CACERT=<lab-ca.crt> to verify.
+#
+# Write scope: stores named tfprobe-* only (create/delete/add/remove refuse otherwise
+# unless PROBE_FORCE=1). Remove entries (probe-store-remove) BEFORE deleting a store.
+#
+# Variables (common)   STORE_ID CERT_ID JOB_ID JOB_HISTORY_ID  PROBE_NAME (store ClientMachine)
+#                      PROBE_BASE_MAXID (ignore JobHistory rows <= this id)
+#
+#   probe-token-check       token endpoint status only (stale-secret check)
+#   probe-env-refresh       write a mode-600 env-file copy with live creds; prints path only
+#   probe-req               generic request: P_PATH=/X [P_METHOD=GET] [P_BODY=file] [P_VER=1] [P_HDR=1] [P_XHDR='-H "k: v"']
+#   probe-agents            agents: id, machine, status, version, capabilities count
+#   probe-store-types       K8S* store types: id, short name
+#   probe-job-history       raw JobHistory: [PROBE_Q=<QueryString>] [PROBE_SORT=OperationEnd] [PROBE_LIMIT=10]
+#   probe-jobs              compact JobHistory rows for PROBE_NAME (> PROBE_BASE_MAXID), oldest first
+#   probe-history-order     JobHistoryId vs OperationEnd/Start inversions across recent history
+#   probe-job-status        JOB_HISTORY_ID -> /OrchestratorJobs/JobStatus/Data
+#   probe-scheduled-jobs    pending jobs (/OrchestratorJobs/ScheduledJobs) [JOB_ID=..|PROBE_NAME=..]
+#   probe-unschedule        POST /OrchestratorJobs/Unschedule {JobIds:[JOB_ID,...]}  (JOB_ID comma-separated)
+#   probe-reschedule        POST /OrchestratorJobs/Reschedule {JobAuditIds:[JOB_HISTORY_ID]}
+#   probe-enroll-pfx        enroll a throwaway PFX cert (PROBE_CN/PROBE_CA/PROBE_EP); prints ids only
+#   probe-revoke-cert       revoke a throwaway cert (CERT_ID)
+#   probe-create-store      create tfprobe-* K8S store: PROBE_NAME PROBE_AGENT_ID PROBE_STORE_TYPE [PROBE_STORE_PROPS PROBE_STORE_PATH PROBE_STORE_PW]
+#   probe-delete-store      delete a tfprobe-* store (STORE_ID)
+#   probe-store             GET store + its inventory schedule fields
+#   probe-store-inventory   GET store inventory (entry counts, aliases, HasPrivateKey) [P_HDR=1]
+#   probe-store-aliases     GET /CertificateStores/Aliases?ids=STORE_ID
+#   probe-cert-locations    GET /Certificates/Locations/CERT_ID
+#   probe-inventory-schedule POST /CertificateStores/Schedule (PROBE_SCHED, default Immediate)
+#   probe-store-add         POST /CertificateStores/Certificates/Add (STORE_ID CERT_ID PROBE_ALIAS PROBE_OVERWRITE PROBE_INCKEY PROBE_SCHED)
+#   probe-store-remove      POST /CertificateStores/Certificates/Remove (STORE_ID CERT_ID PROBE_ALIAS PROBE_SCHED)
+#   probe-watch             poll; print a line only when jobs/scheduled/inventory/locations change
+#   probe-k8s-secret        READ-ONLY kubectl: key names + sizes of one secret (PROBE_SECRET), never values
+#   probe-k8s-secrets       READ-ONLY kubectl: list tfprobe-* secrets (names, keys, sizes)
+# ===========================================================================
+PROBE_SPEC ?= $(HOME)/GolandProjects/kfclab/examples/full/kfclab.yaml
+PROBE_KUBECONFIG ?= $(HOME)/.kube/kfc-lab.yaml
+PROBE_NS ?= keyfactor-lab
+PROBE_CACERT ?=
+PROBE_CURL = curl -s $(if $(PROBE_CACERT),--cacert $(PROBE_CACERT),-k)
+PROBE_ENV_OUT ?=
+PROBE_FORCE ?=
+
+P_METHOD ?= GET
+P_PATH ?=
+P_BODY ?=
+P_VER ?= 1
+P_HDR ?=
+P_XHDR ?=
+PROBE_Q ?=
+PROBE_SORT ?=
+PROBE_SORT_DIR ?= 1# SortAscending enum: 0=ascending, 1=descending (verified on lab)
+PROBE_LIMIT ?= 10
+PROBE_JOBLIMIT ?= 300
+PROBE_BASE_MAXID ?= 0
+PROBE_NAME ?=
+PROBE_POLL_SECS ?= 5
+PROBE_POLL_MAX ?= 120
+STORE_ID ?=
+CERT_ID ?=
+JOB_ID ?=
+JOB_HISTORY_ID ?=
+
+PROBE_AGENT_ID ?=
+PROBE_STORE_TYPE ?= 105
+PROBE_STORE_PROPS ?= {"KubeSecretType":"opaque","ServerUseSsl":"true"}
+PROBE_STORE_PATH ?=
+PROBE_STORE_PW ?=
+PROBE_ALIAS ?= tfprobe-alias
+PROBE_OVERWRITE ?= false
+PROBE_INCKEY ?= true
+PROBE_SCHED ?= {"Immediate":true}
+PROBE_CN ?= tfprobe.lab.local
+PROBE_CA ?= OpenBao PKI
+PROBE_EP ?= 5
+PROBE_SECRET ?=
+
+# jq filter applied to every printed response (exported so no shell quoting is needed).
+# Redacts: string values under key names suggesting key material/credentials, PEM private keys,
+# and "password/secretvalue/token/privatekey":"..." pairs embedded inside JSON-in-string fields.
+define PROBE_REDACT
+walk(
+  if type=="object" then with_entries(
+    if (.key|test("PrivateKey|Pkcs12|Blob|Password|Secret|Token|Pfx|Key$$";"i"))
+       and (.value|type=="string") and (.value|length>0)
+       and (.key|test("Id$$|Type$$|Name$$|Allowed$$|Required$$|Entry$$")|not)
+    then .value="<redacted len=\(.value|length)>" else . end)
+  elif type=="string" then
+    gsub("-----BEGIN [A-Z ]*PRIVATE KEY-----[^-]*-----END [A-Z ]*PRIVATE KEY-----";"<redacted pem>")
+    | gsub("(?<k>password|secretvalue|token|privatekey)(?<m>[\\\\\"]*:[\\\\\"]*)(?<v>[^\\\\\"]+)";"\(.k)\(.m)<redacted>";"i")
+  else . end)
+endef
+export PROBE_REDACT
+
+# Shell snippet: sets $TOKEN (and sources the env file). Uses $PROBE_TOKEN if already set (watch loops),
+# else env-file creds, else live creds from kfclab held in memory only. Exits 1 on failure.
+PROBE_AUTH_SH = . $(KEYFACTOR_ENV_FILE); \
+  if [ -n "$$PROBE_TOKEN" ]; then TOKEN="$$PROBE_TOKEN"; else \
+    _t() { printf 'data = "grant_type=client_credentials&client_id=%s&client_secret=%s"\n' "$$1" "$$2" | $(PROBE_CURL) -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" -K - 2>/dev/null | jq -r '.access_token // empty' 2>/dev/null; }; \
+    TOKEN=$$(_t "$$KEYFACTOR_AUTH_CLIENT_ID" "$$KEYFACTOR_AUTH_CLIENT_SECRET"); \
+    if [ -z "$$TOKEN" ]; then \
+      echo "probe: env-file creds rejected; using live creds from kfclab (memory only)" >&2; \
+      _j=$$(kfclab creds -f $(PROBE_SPEC) --format json 2>/dev/null); \
+      TOKEN=$$(_t "$$(printf %s "$$_j" | jq -r '.apps[]|select(.app=="Command").credentials[]|select(.label=="OIDC Client ID").value')" "$$(printf %s "$$_j" | jq -r '.apps[]|select(.app=="Command").credentials[]|select(.label=="OIDC Client Secret").value')"); \
+      unset _j; \
+    fi; \
+  fi; \
+  if [ -z "$$TOKEN" ]; then echo "probe: token fetch failed" >&2; exit 1; fi
+
+# Shell snippet: refuse to touch a store whose ClientMachine does not start with tfprobe- (needs STORE_ID).
+PROBE_GUARD_SH = if [ -z "$(PROBE_FORCE)" ]; then \
+    _cm=$$($(MAKE) --no-print-directory -s probe-req P_PATH=/CertificateStores/$(STORE_ID) 2>/dev/null | jq -r '.ClientMachine // empty'); \
+    case "$$_cm" in tfprobe-*) ;; *) echo "probe: refusing: store $(STORE_ID) ClientMachine='$$_cm' is not tfprobe-* (PROBE_FORCE=1 to override)" >&2; exit 1;; esac; \
+  fi
+
+# probe-token-check: prints only HTTP status and the OAuth error code (never the token or secret)
+probe-token-check:
+	@. $(KEYFACTOR_ENV_FILE); O=$$(mktemp); \
+	printf 'data = "grant_type=client_credentials&client_id=%s&client_secret=%s"\n' "$$KEYFACTOR_AUTH_CLIENT_ID" "$$KEYFACTOR_AUTH_CLIENT_SECRET" \
+		| $(PROBE_CURL) -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" -K - -o "$$O" -w 'token endpoint HTTP %{http_code}\n'; \
+	jq -r 'if .access_token then "access_token present" else (.error // "unknown") end' "$$O"; rm -f "$$O"
+
+# probe-env-refresh: write a mode-600 copy of KEYFACTOR_ENV_FILE with the current Command OIDC client id/secret
+# from `kfclab creds` (read-only). Original untouched. Output path = PROBE_ENV_OUT or a fresh mktemp file; only the
+# path is printed. CALLER MUST DELETE THE FILE. Prefer the in-memory fallback in probe-req unless a file is required.
+probe-env-refresh:
+	@umask 077; OUT="$(PROBE_ENV_OUT)"; if [ -z "$$OUT" ]; then OUT=$$(mktemp -t probe-env.XXXXXX); fi; \
+	J=$$(kfclab creds -f $(PROBE_SPEC) --format json 2>/dev/null) || { echo "kfclab creds failed" >&2; rm -f "$$OUT"; exit 1; }; \
+	ID=$$(printf %s "$$J" | jq -r '.apps[]|select(.app=="Command").credentials[]|select(.label=="OIDC Client ID").value'); \
+	SEC=$$(printf %s "$$J" | jq -r '.apps[]|select(.app=="Command").credentials[]|select(.label=="OIDC Client Secret").value'); unset J; \
+	if [ -z "$$ID" ] || [ -z "$$SEC" ]; then echo "could not extract Command OIDC creds" >&2; rm -f "$$OUT"; exit 1; fi; \
+	grep -v '^KEYFACTOR_AUTH_CLIENT_ID=\|^KEYFACTOR_AUTH_CLIENT_SECRET=' $(KEYFACTOR_ENV_FILE) > "$$OUT"; \
+	printf 'KEYFACTOR_AUTH_CLIENT_ID=%s\nKEYFACTOR_AUTH_CLIENT_SECRET=%s\n' "$$ID" "$$SEC" >> "$$OUT"; chmod 600 "$$OUT"; \
+	echo "$$OUT  (mode 600; delete it when done)"
+
+# probe-req: generic authenticated request. stderr: "HTTP <code> <utc time> t=<secs>"; stdout: redacted body (jq-pretty if JSON).
+probe-req:
+	@if [ -z "$(P_PATH)" ]; then echo "Usage: make probe-req P_PATH=/Some/Path [P_METHOD=GET] [P_BODY=file.json] [P_VER=1] [P_HDR=1] [P_XHDR='-H \"k: v\"']"; exit 1; fi
+	@$(PROBE_AUTH_SH); \
+	OUT=$$(mktemp); HDRS=$$(mktemp); trap 'rm -f "$$OUT" "$$HDRS"' EXIT; \
+	set --; if [ -n "$(P_BODY)" ]; then set -- --data-binary "@$(P_BODY)"; fi; \
+	printf 'header = "Authorization: Bearer %s"\n' "$$TOKEN" | $(PROBE_CURL) -K - -X "$(P_METHOD)" \
+		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-KeyfactorAPI}$(P_PATH)" \
+		-H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: $(P_VER)" \
+		-H "Content-Type: application/json" $(P_XHDR) "$$@" \
+		-D "$$HDRS" -o "$$OUT" -w "%{stderr}HTTP %{http_code} $$(date -u +%FT%TZ) t=%{time_total}s\n"; \
+	if [ -n "$(P_HDR)" ]; then grep -iv '^set-cookie\|^authorization' "$$HDRS" >&2; fi; \
+	if [ -s "$$OUT" ]; then \
+	  K=$$(jq -r '[.. | objects | to_entries[] | select((.key|test("PrivateKey|Pkcs12|Blob|Password|Secret|Token|Pfx|Key$$";"i")) and (.value|type=="string") and (.value|length>0) and (.key|test("Id$$|Type$$|Name$$|Allowed$$|Required$$|Entry$$")|not)) | .key] | unique | join(",")' "$$OUT" 2>/dev/null); \
+	  if [ -n "$$K" ]; then echo "probe: secret-looking fields redacted: $$K" >&2; fi; \
+	  jq "$$PROBE_REDACT" "$$OUT" 2>/dev/null || { head -c 2000 "$$OUT" | sed -E 's/-----BEGIN [A-Z ]*PRIVATE KEY-----.*/<redacted pem>/'; echo; }; \
+	fi
+
+# --- discovery ---
+probe-agents:
+	@$(MAKE) --no-print-directory -s probe-req P_PATH=/Agents 2>/dev/null | jq -c '.[]|{AgentId,ClientMachine,Status,Version,Capabilities:(.Capabilities|length)}'
+probe-store-types:
+	@$(MAKE) --no-print-directory -s probe-req P_PATH=/CertificateStoreTypes 2>/dev/null | jq -c '.[]|select(.ShortName|test("K8S"))|{StoreType,ShortName,Name}'
+
+# --- orchestrator jobs ---
+# probe-job-history: raw JobHistory with optional QueryString filter / sort / limit
+probe-job-history:
+	@$(MAKE) --no-print-directory probe-req P_PATH='/OrchestratorJobs/JobHistory?ReturnLimit=$(PROBE_LIMIT)$(if $(PROBE_Q),&QueryString=$(PROBE_Q))$(if $(PROBE_SORT),&SortField=$(PROBE_SORT)&SortAscending=$(PROBE_SORT_DIR))'
+
+# probe-jobs: compact JobHistory rows whose ClientMachine == PROBE_NAME and id > PROBE_BASE_MAXID, ascending by id.
+# (JobHistory QueryString cannot filter by store, so rows are matched client-side from the newest PROBE_JOBLIMIT.)
+probe-jobs:
+	@if [ -z "$(PROBE_NAME)" ]; then echo "Usage: make probe-jobs PROBE_NAME=<store ClientMachine> [PROBE_BASE_MAXID=n] [PROBE_JOBLIMIT=300]"; exit 1; fi
+	@$(MAKE) --no-print-directory -s probe-req P_PATH="/OrchestratorJobs/JobHistory?ReturnLimit=$(PROBE_JOBLIMIT)&SortField=OperationEnd&SortAscending=1" 2>/dev/null \
+	| jq -c --arg n "$(PROBE_NAME)" --argjson b $(PROBE_BASE_MAXID) '[.[]|select(.ClientMachine==$$n and .JobHistoryId>$$b)]|sort_by(.JobHistoryId)|.[]|{id:.JobHistoryId,job:.JobId,type:.JobType,st:.Status,res:.Result,start:.OperationStart,end:.OperationEnd,msg:(.Message//""|.[0:300])}'
+
+# probe-history-order: does a higher JobHistoryId imply a later OperationEnd/OperationStart? Reports inversions among the newest PROBE_JOBLIMIT rows.
+probe-history-order:
+	@$(MAKE) --no-print-directory -s probe-req P_PATH="/OrchestratorJobs/JobHistory?ReturnLimit=$(PROBE_JOBLIMIT)&SortField=OperationEnd&SortAscending=1" 2>/dev/null \
+	| jq -c '[.[]|select(.OperationEnd!=null)|{id:.JobHistoryId,type:.JobType,m:.ClientMachine,s:.OperationStart,e:.OperationEnd}]|sort_by(.id) as $$r | [range(1;($$r|length))|select($$r[.].e < $$r[.-1].e)|{prev:$$r[.-1],next:$$r[.]}] as $$inv | ([$$r|group_by(.m)[]|sort_by(.id) as $$g|range(1;($$g|length))|select($$g[.].e < $$g[.-1].e)|{prev:$$g[.-1],next:$$g[.]}]) as $$per | ([$$r|group_by(.m)[]|sort_by(.id) as $$g|range(1;($$g|length))|select($$g[.].s < $$g[.-1].s)]|length) as $$sinv | {rows:($$r|length),global_end_inversions:($$inv|length),per_store_end_inversions:($$per|length),per_store_start_inversions:$$sinv,per_store_examples:($$per[0:5]),global_examples:($$inv[0:3])}'
+
+probe-job-status:
+	@if [ -z "$(JOB_HISTORY_ID)" ]; then echo "Usage: make probe-job-status JOB_HISTORY_ID=<n>"; exit 1; fi
+	@$(MAKE) --no-print-directory probe-req P_PATH='/OrchestratorJobs/JobStatus/Data?JobHistoryId=$(JOB_HISTORY_ID)'
+
+# probe-scheduled-jobs: pending jobs. Filter by JOB_ID, or by PROBE_NAME (Target/ClientMachine); no filter = all (compact).
+probe-scheduled-jobs:
+	@$(MAKE) --no-print-directory -s probe-req P_PATH='/OrchestratorJobs/ScheduledJobs?ReturnLimit=1000' 2>/dev/null \
+	| jq -c --arg j "$(JOB_ID)" --arg n "$(PROBE_NAME)" '.[]|select(($$j==""  or .Id==$$j) and ($$n=="" or .Target==$$n or (.Target|startswith($$n+" - ")) or .ClientMachine==$$n))|{Id,Target,JobType,Schedule,Requested}'
+
+# probe-unschedule: POST /OrchestratorJobs/Unschedule {"JobIds":[...]}. Never sends a Query; JOB_ID is required.
+#   make probe-unschedule JOB_ID=<guid>[,<guid>...]
+probe-unschedule:
+	@if [ -z "$(JOB_ID)" ]; then echo "Usage: make probe-unschedule JOB_ID=<guid>[,<guid>...]"; exit 1; fi
+	@F=$$(mktemp) && jq -n --arg j "$(JOB_ID)" '{JobIds:($$j|split(","))}' > $$F && echo "submit_utc=$$(date -u +%FT%TZ) body: $$(jq -c . $$F)" && \
+	$(MAKE) --no-print-directory probe-req P_METHOD=POST P_PATH=/OrchestratorJobs/Unschedule P_BODY=$$F; rm -f $$F
+
+# probe-reschedule: POST /OrchestratorJobs/Reschedule {JobAuditIds:[JOB_HISTORY_ID]} (re-run a past job)
+probe-reschedule:
+	@if [ -z "$(JOB_HISTORY_ID)" ]; then echo "Usage: make probe-reschedule JOB_HISTORY_ID=<n>"; exit 1; fi
+	@F=$$(mktemp) && jq -n --argjson i $(JOB_HISTORY_ID) '{JobAuditIds:[$$i]}' > $$F && echo "submit_utc=$$(date -u +%FT%TZ)" && \
+	$(MAKE) --no-print-directory probe-req P_METHOD=POST P_PATH=/OrchestratorJobs/Reschedule P_BODY=$$F; rm -f $$F
+
+# --- certificates (throwaway) ---
+# probe-enroll-pfx: enroll a throwaway PFX cert; prints disposition + ids only (never the PFX bytes).
+probe-enroll-pfx:
+	@F=$$(mktemp) && jq -n --arg cn "CN=$(PROBE_CN)" --arg ca "$(PROBE_CA)" --argjson ep $(PROBE_EP) \
+		'{Subject:$$cn,CertificateAuthority:$$ca,EnrollmentPatternId:$$ep,KeyType:"RSA",KeyLength:2048,Password:"Tftest123456",IncludeChain:false,Timestamp:(now|todate)}' > $$F && \
+	$(MAKE) --no-print-directory -s probe-req P_METHOD=POST P_VER=2 P_XHDR='-H "x-certificateformat: PFX"' P_PATH=/Enrollment/PFX P_BODY=$$F \
+	| jq -c 'if .CertificateInformation then {KeyfactorId:.CertificateInformation.KeyfactorId,Serial:.CertificateInformation.SerialNumber,Thumbprint:.CertificateInformation.Thumbprint} else . end' | head -c 1500; rm -f $$F
+probe-revoke-cert:
+	@if [ -z "$(CERT_ID)" ]; then echo "Usage: make probe-revoke-cert CERT_ID=<id>"; exit 1; fi
+	@F=$$(mktemp) && jq -n --argjson c $(CERT_ID) '{CertificateIds:[$$c],Reason:5,Comment:"tfprobe cleanup",EffectiveDate:(now|todate)}' > $$F && \
+	$(MAKE) --no-print-directory probe-req P_METHOD=POST P_PATH=/Certificates/Revoke P_BODY=$$F; rm -f $$F
+probe-cert-locations:
+	@if [ -z "$(CERT_ID)" ]; then echo "Usage: make probe-cert-locations CERT_ID=<id>"; exit 1; fi
+	@$(MAKE) --no-print-directory -s probe-req P_PATH=/Certificates/Locations/$(CERT_ID) 2>/dev/null | jq -c '.'
+
+# --- stores (tfprobe-* only) ---
+# probe-create-store: PROBE_NAME must start with tfprobe-. JKS-type stores need PROBE_STORE_PW (store password).
+#   make probe-create-store PROBE_NAME=tfprobe-verify-123 PROBE_AGENT_ID=<guid> PROBE_STORE_TYPE=105
+probe-create-store:
+	@case "$(PROBE_NAME)" in tfprobe-*) ;; *) echo "Usage: make probe-create-store PROBE_NAME=tfprobe-<x> PROBE_AGENT_ID=<guid> [PROBE_STORE_TYPE=105] [PROBE_STORE_PROPS=json] [PROBE_STORE_PATH=ns/secret] [PROBE_STORE_PW=..]"; exit 1;; esac; \
+	if [ -z "$(PROBE_AGENT_ID)" ]; then echo "PROBE_AGENT_ID required (see make probe-agents)"; exit 1; fi
+	@F=$$(mktemp) && jq -n --arg n "$(PROBE_NAME)" --arg a "$(PROBE_AGENT_ID)" --argjson t $(PROBE_STORE_TYPE) --arg p '$(PROBE_STORE_PROPS)' --arg sp '$(PROBE_STORE_PATH)' --arg pw '$(PROBE_STORE_PW)' \
+		'{ClientMachine:$$n,Storepath:(if $$sp!="" then $$sp else "keyfactor-lab/"+$$n end),CertStoreType:$$t,AgentId:$$a,CreateIfMissing:true,Properties:$$p,ServerUsername:"kubeconfig"} + (if $$pw!="" then {Password:{SecretValue:$$pw}} else {} end)' > $$F && \
+	$(MAKE) --no-print-directory probe-req P_METHOD=POST P_PATH=/CertificateStores P_BODY=$$F; rm -f $$F
+probe-delete-store:
+	@if [ -z "$(STORE_ID)" ]; then echo "Usage: make probe-delete-store STORE_ID=<guid>   (only tfprobe-* stores; remove entries first)"; exit 1; fi
+	@$(PROBE_GUARD_SH); $(MAKE) --no-print-directory probe-req P_METHOD=DELETE P_PATH=/CertificateStores/$(STORE_ID)
+probe-store:
+	@if [ -z "$(STORE_ID)" ]; then echo "Usage: make probe-store STORE_ID=<guid>"; exit 1; fi
+	@$(MAKE) --no-print-directory -s probe-req P_PATH=/CertificateStores/$(STORE_ID) 2>/dev/null | jq -c '{Id,ClientMachine,Storepath,CertStoreType,AgentId,InventorySchedule,CertStoreInventoryJobId,Properties}'
+probe-store-inventory:
+	@if [ -z "$(STORE_ID)" ]; then echo "Usage: make probe-store-inventory STORE_ID=<guid> [P_HDR=1]"; exit 1; fi
+	@$(MAKE) --no-print-directory probe-req P_HDR=$(P_HDR) P_PATH=/CertificateStores/$(STORE_ID)/Inventory
+probe-store-aliases:
+	@if [ -z "$(STORE_ID)" ]; then echo "Usage: make probe-store-aliases STORE_ID=<guid>"; exit 1; fi
+	@$(MAKE) --no-print-directory probe-req P_PATH='/CertificateStores/Aliases?ids=$(STORE_ID)'
+# probe-inventory-schedule: POST /CertificateStores/Schedule {StoreIds,Schedule}; PROBE_SCHED default {"Immediate":true}
+probe-inventory-schedule:
+	@if [ -z "$(STORE_ID)" ]; then echo "Usage: make probe-inventory-schedule STORE_ID=<guid> [PROBE_SCHED=json]"; exit 1; fi
+	@$(PROBE_GUARD_SH); F=$$(mktemp) && jq -n --arg s "$(STORE_ID)" --argjson sch '$(PROBE_SCHED)' '{StoreIds:[$$s],Schedule:$$sch}' > $$F && \
+	echo "submit_utc=$$(date -u +%FT%TZ)" && $(MAKE) --no-print-directory probe-req P_METHOD=POST P_PATH=/CertificateStores/Schedule P_BODY=$$F; rm -f $$F
+
+# probe-store-add / probe-store-remove: exactly what the provider's deploy resource sends. PROBE_SCHED='' omits Schedule.
+#   make probe-store-add STORE_ID=<guid> CERT_ID=<id> PROBE_ALIAS=<a> PROBE_OVERWRITE=true|false PROBE_INCKEY=true|false
+probe-store-add:
+	@if [ -z "$(STORE_ID)" ] || [ -z "$(CERT_ID)" ]; then echo "Usage: make probe-store-add STORE_ID=<guid> CERT_ID=<id> [PROBE_ALIAS= PROBE_OVERWRITE= PROBE_INCKEY= PROBE_SCHED=]"; exit 1; fi
+	@$(PROBE_GUARD_SH); F=$$(mktemp) && jq -n --arg s "$(STORE_ID)" --argjson c $(CERT_ID) --arg a "$(PROBE_ALIAS)" --argjson o $(PROBE_OVERWRITE) --argjson k $(PROBE_INCKEY) --arg sch '$(PROBE_SCHED)' \
+		'{CertificateId:$$c,CertificateStores:[{CertificateStoreId:$$s,Alias:$$a,Overwrite:$$o,IncludePrivateKey:$$k}]} + (if $$sch=="" then {} else {Schedule:($$sch|fromjson)} end)' > $$F && \
+	echo "REQ: $$(jq -c . $$F)"; echo "submit_utc=$$(date -u +%FT%TZ)"; $(MAKE) --no-print-directory probe-req P_METHOD=POST P_PATH=/CertificateStores/Certificates/Add P_BODY=$$F; rm -f $$F
+probe-store-remove:
+	@if [ -z "$(STORE_ID)" ] || [ -z "$(CERT_ID)" ]; then echo "Usage: make probe-store-remove STORE_ID=<guid> CERT_ID=<id> [PROBE_ALIAS= PROBE_SCHED=]"; exit 1; fi
+	@$(PROBE_GUARD_SH); F=$$(mktemp) && jq -n --arg s "$(STORE_ID)" --argjson c $(CERT_ID) --arg a "$(PROBE_ALIAS)" --arg sch '$(PROBE_SCHED)' \
+		'{CertificateId:$$c,Alias:$$a,CertificateStores:[{CertificateStoreId:$$s,Alias:$$a}]} + (if $$sch=="" then {} else {Schedule:($$sch|fromjson)} end)' > $$F && \
+	echo "REQ: $$(jq -c . $$F)"; echo "submit_utc=$$(date -u +%FT%TZ)"; $(MAKE) --no-print-directory probe-req P_METHOD=POST P_PATH=/CertificateStores/Certificates/Remove P_BODY=$$F; rm -f $$F
+
+# probe-watch: every PROBE_POLL_SECS (max PROBE_POLL_MAX polls) print one line, ONLY when something changed:
+#   rows = JobHistory rows for PROBE_NAME with id > PROBE_BASE_MAXID  [id,type,status,end hh:mm]
+#   sched = pending ScheduledJobs ids (8 chars) whose Target == PROBE_NAME
+#   inv = number of inventory entries for STORE_ID;  loc = locations of CERT_ID on STORE_ID
+#   make probe-watch STORE_ID=<guid> PROBE_NAME=<name> [CERT_ID=<id>] [PROBE_BASE_MAXID=<n>]
+probe-watch:
+	@if [ -z "$(STORE_ID)" ] || [ -z "$(PROBE_NAME)" ]; then echo "Usage: make probe-watch STORE_ID=<guid> PROBE_NAME=<name> [CERT_ID=<id>] [PROBE_BASE_MAXID=n]"; exit 1; fi
+	@prev=""; i=0; while [ $$i -lt $(PROBE_POLL_MAX) ]; do i=$$((i+1)); \
+	LINE=$$( unset PROBE_TOKEN; $(PROBE_AUTH_SH); export PROBE_TOKEN="$$TOKEN"; \
+	R=$$($(MAKE) --no-print-directory -s probe-req P_PATH='/OrchestratorJobs/JobHistory?ReturnLimit=150&SortField=OperationEnd&SortAscending=1' 2>/dev/null | jq -c --arg n "$(PROBE_NAME)" --argjson b $(PROBE_BASE_MAXID) '[.[]|select(.ClientMachine==$$n and .JobHistoryId>$$b)]|sort_by(.JobHistoryId)|map([.JobHistoryId,(.JobType|sub("^K8S";"")),.Status,(.OperationEnd//"null"|.[11:16])])'); \
+	S=$$($(MAKE) --no-print-directory -s probe-req P_PATH='/OrchestratorJobs/ScheduledJobs?ReturnLimit=1000' 2>/dev/null | jq -c --arg n "$(PROBE_NAME)" '[.[]|select(.Target==$$n or (.Target|startswith($$n+" - ")))|(.Id[0:8]+":"+.JobType)]'); \
+	I=$$($(MAKE) --no-print-directory -s probe-req P_PATH=/CertificateStores/$(STORE_ID)/Inventory 2>/dev/null | jq -c '[.[].Certificates|length]|add//0'); \
+	L=""; if [ -n "$(CERT_ID)" ]; then L=$$($(MAKE) --no-print-directory -s probe-req P_PATH=/Certificates/Locations/$(CERT_ID) 2>/dev/null | jq -c '[.Details[]?.Locations[]?|select(.StoreId=="$(STORE_ID)")]|length'); fi; \
+	echo "rows=$$R sched=$$S inv=$$I loc=$$L" ); \
+	if [ "$$LINE" != "$$prev" ]; then echo "$$(date -u +%T) $$LINE"; prev="$$LINE"; fi; sleep $(PROBE_POLL_SECS); done
+
+# probe-k8s-secret: READ-ONLY kubectl (remote lab kubeconfig only). Prints type, data key names and base64 lengths; never values.
+probe-k8s-secret:
+	@if [ -z "$(PROBE_SECRET)" ]; then echo "Usage: make probe-k8s-secret PROBE_SECRET=<name>"; exit 1; fi
+	@kubectl --kubeconfig $(PROBE_KUBECONFIG) -n $(PROBE_NS) get secret $(PROBE_SECRET) -o json 2>&1 | jq -c 'if .data then {name:.metadata.name,type,keys:(.data|to_entries|map({k:.key,b64len:(.value|length)})),created:.metadata.creationTimestamp,rv:.metadata.resourceVersion} else . end'
+probe-k8s-secrets:
+	@kubectl --kubeconfig $(PROBE_KUBECONFIG) -n $(PROBE_NS) get secrets -o json 2>&1 | jq -c '.items[]|select(.metadata.name|test("tfprobe"))|{name:.metadata.name,type,keys:((.data//{})|to_entries|map({k:.key,b64len:(.value|length)})),created:.metadata.creationTimestamp}'
+
+.PHONY: probe-token-check probe-env-refresh probe-req probe-agents probe-store-types probe-job-history probe-jobs probe-history-order probe-job-status probe-scheduled-jobs probe-unschedule probe-reschedule probe-enroll-pfx probe-revoke-cert probe-cert-locations probe-create-store probe-delete-store probe-store probe-store-inventory probe-store-aliases probe-inventory-schedule probe-store-add probe-store-remove probe-watch probe-k8s-secret probe-k8s-secrets
+
+# probe-redact-selftest: prove PROBE_REDACT hides secret-looking fields (offline)
+probe-redact-selftest:
+	@printf '%s' '{"Pkcs12Blob":"AAAABBBB","Password":{"SecretValue":"hunter2"},"access_token":"abc","HasPrivateKey":true,"PrivateKeyAllowed":"Optional","Properties":"{\"KubeSecretType\":\"opaque\",\"ServerPassword\":\"pw1\"}","Note":"-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----","Alias":"a","KeyType":"RSA"}' | jq -c "$$PROBE_REDACT"
+.PHONY: probe-redact-selftest

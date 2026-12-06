@@ -12,6 +12,9 @@
 
 include ../demo-common.mk
 
+# Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
+DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)"
+
 # ---------------------------------------------------------------------------
 # Terraform lifecycle
 # ---------------------------------------------------------------------------
@@ -47,9 +50,9 @@ import-all:
 reconcile:
 	$(UNSET_BASIC) $(TF) apply -auto-approve -var="suffix=$(SUFFIX)"
 
-## drift-check: Plan after reconcile (should show "No changes"
+## drift-check: Final check, STRICT: plan -out + drift-check.sh; fails on anything that is not a write-only attribute or documented known drift
 drift-check:
-	$(UNSET_BASIC) $(TF) plan -var="suffix=$(SUFFIX)"
+	$(drift_check_strict)
 
 ## destroy: Destroy all managed OAuth security resources
 destroy:
@@ -63,11 +66,11 @@ clean:
 # Combined workflows
 # ---------------------------------------------------------------------------
 
-## all: Full workflow: build, init, validate, plan, apply, import-all, reconcile, drift-check, destroy
-all: build init validate plan apply import-all reconcile drift-check destroy
+## all: Full workflow: build, init, validate, plan, apply, import-all, post-import-check, reconcile, drift-check, destroy
+all: build init validate plan apply import-all post-import-check reconcile drift-check destroy
 
 ## demo-no-destroy: Run workflow without final destroy (leaves resources on server)
-demo-no-destroy: build init validate plan apply import-all reconcile drift-check
+demo-no-destroy: build init validate plan apply import-all post-import-check reconcile drift-check
 
 # ---------------------------------------------------------------------------
 # Lab convenience targets (source KEYFACTOR_ENV_FILE automatically)
@@ -102,6 +105,10 @@ lab-import-all:
 lab-reconcile:
 	$(LAB_ENV) $(MAKE) reconcile SUFFIX=$(SUFFIX)
 
+## lab-post-import-check: Post-import check (report mode; POST_IMPORT_STRICT=1 fails) using lab credentials
+lab-post-import-check:
+	$(LAB_ENV) $(MAKE) post-import-check SUFFIX=$(SUFFIX)
+
 ## lab-drift-check: Drift-check using lab credentials
 lab-drift-check:
 	$(LAB_ENV) $(MAKE) drift-check SUFFIX=$(SUFFIX)
@@ -110,8 +117,41 @@ lab-drift-check:
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
 
-## lifecycle: Full lifecycle: apply → update → import-all → reconcile → drift-check → destroy
-lifecycle: lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab-destroy
+## lifecycle: Full lifecycle: apply → update → import-all → post-import-check → reconcile → drift-check → destroy
+lifecycle: terraformrc lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy
 
-.PHONY: build init validate plan apply import-all reconcile drift-check destroy clean all demo-no-destroy \
-        lab-plan lab-apply lab-update lab-import-all lab-reconcile lab-drift-check lab-destroy lifecycle
+.PHONY: build init validate plan apply import-all post-import-check reconcile drift-check destroy clean all demo-no-destroy \
+        lab-plan lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy lifecycle
+
+# ---------------------------------------------------------------------------
+# Opt-in PR #228 lab check (NOT part of `lifecycle`; self-cleaning)
+# ---------------------------------------------------------------------------
+## lab-import-name-check: PR #228 check -- keyfactor_oauth_security_role imports by NAME (not ID), plans clean
+##   afterwards, and a differently-cased name still imports (Command role names are case-insensitive) with a
+##   WARNING naming both the supplied and the actual value. Applies, runs both imports, destroys.
+lab-import-name-check:
+	@set -e; LOG=$$(mktemp); trap 'rm -f "$$LOG"' EXIT; \
+	 echo "==> [1/7] apply"; \
+	 $(LAB_ENV) $(MAKE) --no-print-directory apply SUFFIX=$(SUFFIX) >/dev/null; \
+	 NAME=$$($(LAB_ENV) $(UNSET_BASIC) $(TF) output -raw role_name); UPPER=$$(echo "$$NAME" | tr 'a-z' 'A-Z'); \
+	 echo "    role name: $$NAME  (case variant: $$UPPER)"; \
+	 RC=0; \
+	 echo "==> [2/7] state rm role; import by exact NAME"; \
+	 $(LAB_ENV) $(UNSET_BASIC) $(TF) state rm keyfactor_oauth_security_role.demo | tail -1; \
+	 $(LAB_ENV) $(UNSET_BASIC) $(TF) import -no-color -var="suffix=$(SUFFIX)" keyfactor_oauth_security_role.demo "$$NAME" > "$$LOG" 2>&1 || RC=$$?; \
+	 echo "    import exit $$RC"; grep -nE "Import successful|Warning|Error|imported" "$$LOG" | cut -c1-250 || true; \
+	 echo "==> [3/7] plan after name import (expect no changes: strict drift-check)"; \
+	 $(LAB_ENV) $(call drift_check_sh,strict,import-name-check) > "$$LOG" 2>&1 || RC=$$?; \
+	 grep -nE "^DRIFT|^KNOWN-DRIFT|No changes|Plan:|will be|must be|~ |Error" "$$LOG" | cut -c1-250 || true; \
+	 echo "==> [4/7] state rm role; import by CASE-VARIANT name $$UPPER"; \
+	 $(LAB_ENV) $(UNSET_BASIC) $(TF) state rm keyfactor_oauth_security_role.demo | tail -1; \
+	 $(LAB_ENV) $(UNSET_BASIC) $(TF) import -no-color -var="suffix=$(SUFFIX)" keyfactor_oauth_security_role.demo "$$UPPER" > "$$LOG" 2>&1 || RC=$$?; \
+	 echo "    import exit $$RC"; grep -nE -A6 "Warning|Error" "$$LOG" | cut -c1-300 || true; \
+	 echo "==> [5/7] plan after case-variant import (expect no changes: strict drift-check)"; \
+	 $(LAB_ENV) $(call drift_check_sh,strict,import-name-check) > "$$LOG" 2>&1 || RC=$$?; \
+	 grep -nE "^DRIFT|^KNOWN-DRIFT|No changes|Plan:|will be|must be|~ |Error" "$$LOG" | cut -c1-250 || true; \
+	 echo "==> [6/7] destroy"; \
+	 $(LAB_ENV) $(MAKE) --no-print-directory destroy SUFFIX=$(SUFFIX) 2>&1 | grep -E "Destroy complete|Error"; \
+	 echo "==> [7/7] done (import and drift-check exits accumulated: $$RC)"; exit $$RC
+
+.PHONY: lab-import-name-check

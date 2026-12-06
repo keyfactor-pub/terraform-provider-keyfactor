@@ -18,7 +18,7 @@ data "keyfactor_pam_provider_type" "thycotic" {
   identifier = "Thycotic"
 }
 
-# PAM provider using a known provider type GUID and parameter IDs
+# PAM provider using the provider type ID looked up by name and parameter IDs
 resource "keyfactor_pam_provider" "example" {
   name             = "My Thycotic Provider"
   provider_type_id = data.keyfactor_pam_provider_type.thycotic.id
@@ -60,7 +60,7 @@ resource "keyfactor_pam_provider" "minimal" {
 
 ### Read-Only
 
-- `id` (String) Integer ID of the PAM provider in Keyfactor Command.
+- `id` (String) ID of the PAM provider in Keyfactor Command (the integer ID, held as a string).
 
 <a id="nestedatt--param_values"></a>
 ### Nested Schema for `param_values`
@@ -70,5 +70,3 @@ Required:
 - `name` (String) Name of the PAM provider type parameter. Required by the Keyfactor API.
 - `param_id` (Number) Integer ID of the PAM provider type parameter.
 - `value` (String, Sensitive) Value for this parameter. For secret parameters, this value is write-only; it will not drift even if modified outside Terraform.
-
-

@@ -61,5 +61,3 @@ output "store_ids" {
 - `schedule_monthly_time` (String) Time-of-day for the monthly schedule as an ISO 8601 datetime string.
 - `schedule_weekly_days` (List of String) Days of the week for a weekly schedule (e.g. ["Monday", "Wednesday"]).
 - `schedule_weekly_time` (String) Time-of-day for the weekly schedule as an ISO 8601 datetime string.
-
-

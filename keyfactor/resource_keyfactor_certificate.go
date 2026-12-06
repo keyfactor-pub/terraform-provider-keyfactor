@@ -164,7 +164,13 @@ func (m privateKeyPlanModifier) Modify(ctx context.Context, req tfsdk.ModifyAttr
 // Unknown so the Update function is free to populate the correct field for
 // the new format without triggering a "provider produced inconsistent result"
 // error.
-type formatDependentModifier struct{}
+//
+// keystoreFormat is set (PFX, JKS or ZIP) on the keystore attribute for that format. It is also left Unknown
+// while the certificate_format is stable but the keystore is going to be recovered again with a different
+// password (key_password changed in place), see keystorePasswordWillChange: Update then stores a new keystore.
+type formatDependentModifier struct {
+	keystoreFormat string
+}
 
 func (m formatDependentModifier) Description(_ context.Context) string {
 	return "Preserves state for stable certificate_format; leaves Unknown when format is changing."
@@ -197,8 +203,50 @@ func (m formatDependentModifier) Modify(ctx context.Context, req tfsdk.ModifyAtt
 	if effectiveCertificateFormat(config.CertificateFormat.Value) != effectiveCertificateFormat(state.CertificateFormat.Value) {
 		return // leave Unknown : format is changing, value will differ
 	}
+	if m.keystoreFormat != "" && effectiveCertificateFormat(config.CertificateFormat.Value) == m.keystoreFormat &&
+		keystorePasswordWillChange(config.CertificateFormat.Value, state.CertificateFormat.Value, config.KeyPassword, state.EnrollmentPassword) {
+		return // leave Unknown : the keystore is recovered again with a different password
+	}
 	// Format is stable : preserve state (or null if state is null).
 	resp.AttributePlan = req.AttributeState
+}
+
+// enrollmentPasswordModifier is the plan modifier for enrollment_password. It behaves like
+// useStateOrNullModifier (the prior state value is kept, so an unrelated change does not show the password as
+// "known after apply"), except when Update is going to store a keystore that is protected by a different
+// password (key_password changed in place, or the format changed to a keystore with no password stored: see
+// keystorePasswordWillChange). Update then reports that password as enrollment_password, so the plan has to
+// leave it Unknown; a plan that kept the old value would be "Provider produced inconsistent result after
+// apply".
+type enrollmentPasswordModifier struct{}
+
+func (m enrollmentPasswordModifier) Description(_ context.Context) string {
+	return "Uses prior state value if known, except when the keystore is going to be protected by a different password."
+}
+
+func (m enrollmentPasswordModifier) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+
+func (m enrollmentPasswordModifier) Modify(ctx context.Context, req tfsdk.ModifyAttributePlanRequest, resp *tfsdk.ModifyAttributePlanResponse) {
+	if req.AttributeState == nil || resp.AttributePlan == nil || req.AttributeConfig == nil {
+		return // creating the resource
+	}
+	if !resp.AttributePlan.IsUnknown() || req.AttributeConfig.IsUnknown() || req.AttributeState.IsUnknown() {
+		return
+	}
+
+	var keyPassword, planFormat, stateFormat types.String
+	diags := req.Config.GetAttribute(ctx, path.Root("key_password"), &keyPassword)
+	diags.Append(req.Config.GetAttribute(ctx, path.Root("certificate_format"), &planFormat)...)
+	diags.Append(req.State.GetAttribute(ctx, path.Root("certificate_format"), &stateFormat)...)
+	stateEnrollmentPassword, isString := req.AttributeState.(types.String)
+	if !diags.HasError() && isString &&
+		(planFormat.IsUnknown() || keystorePasswordWillChange(planFormat.Value, stateFormat.Value, keyPassword, stateEnrollmentPassword)) {
+		return // leave Unknown : Update reports the password that protects the keystore it stores
+	}
+
+	useStateOrNullModifier{}.Modify(ctx, req, resp)
 }
 
 type resourceCommandCertificateType struct{}
@@ -223,7 +271,7 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				Optional: true,
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 				Sensitive:   true,
-				Description: "Password used to recover the private key from Keyfactor Command. NOTE: If no value is provided a random password will be generated for key recovery. This value is not stored and does not encrypt the private key in Terraform state. Also note that if a password is provided it must meet any password complexity requirements enforced by the CA template or creation will fail. Auto-generated passwords will be of length 32 and contain a minimum of 4 of the following: uppercase, lowercase, numeric, and special characters.",
+				Description: "Password used to recover the private key from Keyfactor Command. NOTE: If no value is provided a random password will be generated for key recovery. A configured value is kept (as a sensitive value) in the Terraform state; it does not encrypt the private key stored in state. Changing it updates the certificate in place. When `certificate_format` is `PFX`, `JKS` or `ZIP`, changing it can make the provider try to recover the `pfx`, `jks` or `zip` keystore again with the new password. When `certificate_format` is `PEM` (the default), no keystore is stored and `enrollment_password` is left as it is. Also note that if a password is provided it must meet any password complexity requirements enforced by the CA template or creation will fail. Auto-generated passwords follow the provider's `pfx_password_length`, `pfx_password_min_uppercases`, `pfx_password_min_digits` and `pfx_password_max_special_chars` settings (see the provider schema for the defaults).",
 			},
 			"common_name": {
 				Type:     types.StringType,
@@ -231,7 +279,7 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				//Required:      true,
 				Optional:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
-				Description:   "Subject common name (CN) of the certificate.",
+				Description:   "Subject common name (CN) of the certificate. Changing this forces the certificate to be replaced.",
 			},
 			"locality": {
 				Type:          types.StringType,
@@ -273,14 +321,14 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				Optional:      true,
 				Computed:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown(), tfsdk.RequiresReplace()},
-				Description:   "Name of the certificate authority to use for enrollment. Optional when using a certificate template or enrollment pattern: Command will automatically select a CA associated with the template or pattern. Required when enrolling against a standalone CA. Example: \"MYCA\\\\My Issuing CA\"",
+				Description:   "Name of the certificate authority to use for enrollment. Optional when using a certificate template or enrollment pattern: Command will automatically select a CA associated with the template or pattern. Required when enrolling against a standalone CA. Changing this forces the certificate to be replaced. Example: \"MYCA\\\\My Issuing CA\"",
 			},
 			"certificate_template": {
 				Type:          types.StringType,
 				Required:      false,
 				Optional:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{RequiresReplaceIfPreviouslySet()},
-				Description:   "A string that sets the name of the certificate template that should be used to issue the certificate. The template short name should be used. See also EnrollmentPatternId.\n\nOne of either the Template or the EnrollmentPatternId is required unless the enrollment is being done against a standalone CA. If both the Template and EnrollmentPatternId are provided, the settings from the enrollment pattern take precedence. If both are specified, the enrollment will fail if the Template does not match the one defined by the specified enrollment pattern.\n\nImportant:  The template must be configured with at least one enrollment pattern in order to be used for enrollment (see POST Enrollment Patterns).\nNote:  This parameter is considered deprecated as for Keyfactor Command v25.1.0 and may be removed in a future release.",
+				Description:   "A string that sets the name of the certificate template that should be used to issue the certificate. The template short name should be used. See also `certificate_enrollment_pattern`.\n\nAt least one of `certificate_template` or `certificate_enrollment_pattern` must be set: the provider rejects a configuration that sets neither at plan time. If both are provided, the settings from the enrollment pattern take precedence, and the enrollment will fail if the template does not match the one defined by the specified enrollment pattern.\n\nImportant:  The template must be configured with at least one enrollment pattern in order to be used for enrollment (see POST Enrollment Patterns in the Command API).\nNote:  Command deprecates this parameter as of Keyfactor Command v25.1.0 and it may be removed in a future release. The provider itself does not mark the attribute deprecated.",
 				Validators: []tfsdk.AttributeValidator{
 					atLeastOneOfValidator{otherAttr: "certificate_enrollment_pattern"},
 				},
@@ -292,7 +340,7 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				PlanModifiers: []tfsdk.AttributePlanModifier{RequiresReplaceIfPreviouslySet()},
 				Description: "Either the `name` or internal `ID` (" +
 					"integer) indicating the enrollment pattern to use when" +
-					" requesting the certificate. If this value is not provided, the default enrollment pattern defined for the template provided in the request (see the Template parameter) will be used.\n\nOne of either the Template or the EnrollmentPatternId is required unless the enrollment is being done against a standalone CA. If both the Template and EnrollmentPatternId are provided, the settings from the enrollment pattern take precedence. If both are specified, the enrollment will fail if the Template does not match the one defined by the specified enrollment pattern. IMPORTANT: Requires Keyfactor Command v25.1.0+",
+					" requesting the certificate. If this value is not provided, the default enrollment pattern defined for the template provided in the request (see `certificate_template`) will be used.\n\nAt least one of `certificate_template` or `certificate_enrollment_pattern` must be set: the provider rejects a configuration that sets neither at plan time. If both are provided, the settings from the enrollment pattern take precedence, and the enrollment will fail if the template does not match the one defined by the specified enrollment pattern. IMPORTANT: Requires Keyfactor Command v25.1.0+",
 				Validators: []tfsdk.AttributeValidator{
 					atLeastOneOfValidator{otherAttr: "certificate_template"},
 				},
@@ -337,7 +385,7 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				Optional:      true,
 				Computed:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown(), tfsdk.RequiresReplace()},
-				Description: "List of DNS names to use as subjects of the certificate. " +
+				Description: "List of IP addresses to use as subject alternative names of the certificate. " +
 					"NOTE: This field **does not work with CSR enrollments**, " +
 					"all SANs should be included in the CSR. " +
 					"Additional SANs added by the CA during enrollment **will" +
@@ -356,8 +404,9 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				Type:     types.StringType,
 				Optional: true,
 				Description: "Optional: The output format to return the enrolled certificate in. " +
-					"Valid PFX enrollment options are: `PEM, PFX, JKS, " +
-					"Zip`. Valid CSR enrollment options are `PEM, DER`. Defaults to: `PEM`",
+					"Valid PFX enrollment options are: `PEM`, `PFX`, `JKS` and `ZIP` (case-insensitive). " +
+					"`STORE` is also accepted for PFX enrollment, but it is an internal value that behaves the same as `PEM` (it is what an unset value resolves to) and should not be set. " +
+					"CSR enrollment accepts `PEM` and `DER`, but the certificate is returned in PEM either way: `DER` is not implemented, and the certificate attributes (`certificate_pem`, `certificate_chain` and `ca_certificate`) are always PEM. Defaults to: `PEM`",
 				//Validators: []tfsdk.AttributeValidator{},
 			},
 			"metadata": {
@@ -366,7 +415,7 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				},
 				Optional:      true,
 				Computed:      true,
-				Description:   "Metadata key-value pairs to be attached to certificate. Set to null or an empty map to clear all metadata on the server. Changes are applied in-place (no certificate replacement).",
+				Description:   "Metadata key-value pairs to be attached to certificate. Omitting this attribute (null) leaves the metadata currently on the server unmanaged: it is not cleared. Changes to the declared map are applied in-place (no certificate replacement).",
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 			},
 			"serial_number": {
@@ -400,13 +449,10 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"identifier": {
-				Type:     types.StringType,
-				Required: false,
-				Computed: true,
-				Description: "Keyfactor certificate identifier. This can be any of the following values: thumbprint, CN, " +
-					"or Keyfactor Command Certificate ID. If using CN to lookup the last issued certificate, the CN must " +
-					"be an exact match and if multiple certificates are returned the certificate that was most recently " +
-					"issued will be returned. ",
+				Type:          types.StringType,
+				Required:      false,
+				Computed:      true,
+				Description:   "Read-only. Keyfactor Command identifier of the certificate managed by this resource: the Keyfactor Command certificate ID, as a string.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"collection_id": {
@@ -478,46 +524,45 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 				Type:          types.StringType,
 				Computed:      true,
 				Sensitive:     true,
-				Description:   "PEM formatted PKCS#1 private key imported if cert_template has KeyRetention set to a value other than None, and the certificate was not enrolled using a CSR.",
+				Description:   "PEM formatted private key, returned if the certificate template has KeyRetention set to a value other than None and the certificate was not enrolled using a CSR. The PEM type depends on the key algorithm: `RSA PRIVATE KEY` (PKCS#1) for RSA keys, `EC PRIVATE KEY` (SEC1) for ECC keys, and `PRIVATE KEY` (PKCS#8) for Ed25519 keys.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{privateKeyPlanModifier{}},
 			},
 			"enrollment_password": {
 				Type:      types.StringType,
 				Computed:  true,
 				Sensitive: true,
-				Description: "The password used during certificate issuance. Also used to unlock PFX/PKCS12 and JKS" +
-					" keystores. Only returned if the certificate template has KeyRetention set to a value other than" +
-					" None. Will use `key_password` value if specified else will generate a random password of length" +
-					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_LEN) + " with a minimum of " + fmt.Sprintf(
-					"%d",
-					DEFAULT_PFX_PASSWORD_UPPER_COUNT,
-				) +
-					" uppercase, " + fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_NUMBER_COUNT) + " numeric, and " +
-					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_SPECIAL_CHAR_COUNT) + " special characters." +
-					" Review this provider's schema docs for more details: https://registry.terraform." +
-					"io/providers/keyfactor-pub/keyfactor/latest/docs#schema",
-				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
+				Description: "The password that protects the PKCS#12 (PFX) returned by Command when the certificate is enrolled, and that unlocks the `pfx`, `jks` and `zip` keystores. " +
+					"For PFX enrollment it is the `key_password` value if specified, otherwise a random password generated by the provider, and it is always stored in state, whatever the template's KeyRetention setting. " +
+					"When `certificate_format` is `PFX`, `JKS` or `ZIP` it always matches the keystores in state; setting or changing `key_password` later can make the provider try to recover the keystores again with it. " +
+					"When `certificate_format` is `PEM` (the default), no keystore is stored and `enrollment_password` is left as it is. " +
+					"It is null for CSR enrollment. After `terraform import` it is a one-time password the provider generated to recover the private key, and is set only if the private key could be recovered. " +
+					"Generated passwords follow the provider's `pfx_password_length`, `pfx_password_min_uppercases`, `pfx_password_min_digits` and `pfx_password_max_special_chars` settings, " +
+					"which default to a length of " + fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_LEN) + " with a minimum of " +
+					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_UPPER_COUNT) + " uppercase, " +
+					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_NUMBER_COUNT) + " numeric, and " +
+					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_SPECIAL_CHAR_COUNT) + " special characters.",
+				PlanModifiers: []tfsdk.AttributePlanModifier{enrollmentPasswordModifier{}},
 			},
 			"jks": {
 				Type:          types.StringType,
 				Computed:      true,
 				Sensitive:     true,
 				Description:   "Base64 encoded JKS keystore containing the certificate, private key (if available), and certificate chain. Only returned if the certificate template has KeyRetention set to a value other than None, and the certificate was not enrolled using a CSR.",
-				PlanModifiers: []tfsdk.AttributePlanModifier{formatDependentModifier{}},
+				PlanModifiers: []tfsdk.AttributePlanModifier{formatDependentModifier{keystoreFormat: "JKS"}},
 			},
 			"pfx": {
 				Type:          types.StringType,
 				Computed:      true,
 				Sensitive:     true,
 				Description:   "Base64 encoded PFX keystore containing the certificate, private key (if available), and certificate chain. Only returned if the certificate template has KeyRetention set to a value other than None.",
-				PlanModifiers: []tfsdk.AttributePlanModifier{formatDependentModifier{}},
+				PlanModifiers: []tfsdk.AttributePlanModifier{formatDependentModifier{keystoreFormat: "PFX"}},
 			},
 			"zip": {
 				Type:          types.StringType,
 				Computed:      true,
 				Sensitive:     true,
 				Description:   "Base64 encoded ZIP archive containing the certificate, private key (if available), and certificate chain in PEM and DER formats. Only returned if the certificate template has KeyRetention set to a value other than None.",
-				PlanModifiers: []tfsdk.AttributePlanModifier{formatDependentModifier{}},
+				PlanModifiers: []tfsdk.AttributePlanModifier{formatDependentModifier{keystoreFormat: "ZIP"}},
 			},
 			"use_cn_as_friendly_name": {
 				Type:     types.BoolType,
@@ -537,9 +582,18 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 				Optional: true,
 			},
 			"is_expired": {
-				Type:        types.BoolType,
-				Computed:    true,
-				Description: "Whether the certificate is expired. When true, Terraform will plan a certificate replacement on the next apply.",
+				Type:     types.BoolType,
+				Computed: true,
+				Description: "Whether the certificate is expired, as of the last refresh. Informational only: this attribute " +
+					"does not make Terraform replace the certificate. With `renewal_config` set and a positive " +
+					"`renew_days`, the next plan replaces an expired certificate (see `renewal_config.renew_days`). " +
+					"Without `renewal_config`, expiry does not cause a replacement. To re-enroll an expired " +
+					"certificate, replace it explicitly, for example with `terraform apply -replace=<resource address>`.",
+				// NOTE: this RequiresReplaceIf never fires. The framework skips RequiresReplaceIf when the
+				// attribute is Computed and its config value is null, which is always the case here, so the
+				// replacement is driven only by renewal_config (see renewEligibleReplaceOnExpiryWindow).
+				// Confirmed for is_revoked against a real lab plan (is_expired has the same modifier shape);
+				// kept as is to leave provider behaviour unchanged.
 				PlanModifiers: []tfsdk.AttributePlanModifier{
 					tfsdk.UseStateForUnknown(),
 					tfsdk.RequiresReplaceIf(
@@ -553,9 +607,13 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 				},
 			},
 			"is_revoked": {
-				Type:        types.BoolType,
-				Computed:    true,
-				Description: "Whether the certificate is revoked. When true, Terraform will plan a certificate replacement on the next apply.",
+				Type:     types.BoolType,
+				Computed: true,
+				Description: "Whether the certificate is revoked, as of the last refresh. Informational only: this attribute " +
+					"does not make Terraform replace the certificate, and `renewal_config` does not consider revocation " +
+					"either (see `renewal_config.renew_days`). To re-enroll a revoked certificate, replace it explicitly, " +
+					"for example with `terraform apply -replace=<resource address>`.",
+				// NOTE: this RequiresReplaceIf never fires; see the note on is_expired.
 				PlanModifiers: []tfsdk.AttributePlanModifier{
 					tfsdk.UseStateForUnknown(),
 					tfsdk.RequiresReplaceIf(
@@ -583,7 +641,7 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 			"revoke_on_destroy": {
 				Type:        types.BoolType,
 				Optional:    true,
-				Description: "Whether to revoke the certificate on resource `destroy`. IMPORTANT: If set to `false` the certificate will not be revoked on `destroy`ing operations. This means the certificate will need to be revoked outside of Terraform. Defaults to `true`.",
+				Description: "Whether to revoke the certificate on resource `destroy`. IMPORTANT: If set to `false` the certificate will not be revoked on `destroy`ing operations. This means the certificate will need to be revoked outside of Terraform. Revocation on destroy is also skipped when `renewal_config.revoke_on_renew` is `false`. Defaults to `true`.",
 			},
 			"expiry_warn_days": {
 				Type:     types.Int64Type,
@@ -637,16 +695,22 @@ Triggers replacement of resource when true.
 							},
 						},
 						"renew_days": {
-							Type:        types.Int64Type,
-							Required:    true,
-							Description: "The number of days before the certificate expires to trigger renewal.",
+							Type:     types.Int64Type,
+							Required: true,
+							Description: "The renewal window, in days. Set a positive value to enable renewal-based replacement. With a positive value, when the time left until the certificate's `not_after` is " +
+								"no more than this many days, or the certificate has already expired, the next plan " +
+								"replaces (re-enrolls) the certificate; the plan marks `renew_eligible` as forcing the " +
+								"replacement. Revocation is not considered.",
 							//PlanModifiers:,
 						},
 						"renew_eligible": {
 							Type:     types.BoolType,
 							Computed: true,
-							Description: "Calculated value indicating whether the certificate is eligible for renewal" +
-								" based on `renew_days`, current date, and certificate expiry date.",
+							Description: "Calculated value. This is the attribute that forces a replacement: with a positive " +
+								"`renew_days`, when the plan finds the certificate inside the renewal window " +
+								"(the time left until `not_after` is no more than `renew_days` days, or the certificate has " +
+								"already expired), it reports `renew_eligible` as `# forces replacement`. " +
+								"Revocation does not change it.",
 							PlanModifiers: []tfsdk.AttributePlanModifier{
 								replaceIfNotAfterWithinRenewalDays,
 							},
@@ -654,7 +718,7 @@ Triggers replacement of resource when true.
 						"revoke_on_renew": {
 							Type:        types.BoolType,
 							Optional:    true,
-							Description: "Whether the existing certificate should be revoked on renewal.",
+							Description: "Whether the existing certificate should be revoked on renewal. When `false`, the certificate is also not revoked when the resource is destroyed, regardless of `revoke_on_destroy`.",
 						},
 					},
 				),
@@ -758,11 +822,23 @@ Triggers replacement of resource when true.
 				//},
 				Computed: false,
 				Description: "Configuration for certificate renewal. " +
+					"This block is what makes Terraform replace (re-enroll) a certificate that is about to expire or " +
+					"has expired. With a positive `renew_days`, the next plan replaces the certificate when the " +
+					"time left until `not_after` is no more than `renew_days` days, or when it has already expired. " +
+					"Without this block nothing replaces " +
+					"a certificate for being expiring, expired or revoked; `is_expired`, `is_revoked` and " +
+					"`expiry_warn_days` only report or warn. The block does not consider revocation. " +
 					"IMPORTANT: This does not deploy the updated certificate to associated certificate store" +
 					" locations/endpoints. " +
 					"To deploy the updated certificate you must define a `keyfactor_certificate_deployment` resource" +
 					" or deploy via the Command UI.",
 				MarkdownDescription: `Configuration for certificate renewal.
+
+This block is what makes Terraform replace (re-enroll) a certificate that is about to expire or has expired. With a
+positive ` + "`renew_days`" + `, the next plan replaces the certificate when the time left until ` + "`not_after`" + ` is no more than
+` + "`renew_days`" + ` days, or when it has already expired. Without this block nothing replaces a certificate for being
+expiring, expired or revoked; ` + "`is_expired`, `is_revoked` and `expiry_warn_days`" + ` only report or warn. The block does not
+consider revocation.
 
 **Important:** This does not deploy the updated certificate to associated certificate store locations. To deploy the updated
 certificate you must define a "keyfactor_certificate_deployment" Terraform resource that references this
@@ -1019,16 +1095,38 @@ func (r resourceCommandCertificate) Read(
 		tflog.Warn(ctx, fmt.Sprintf("Failed to retrieve certificate from GET /Certificates/%d", certificateID))
 	}
 
-	certificateFormat := state.CertificateFormat.Value
+	// certificate_format is not case-sensitive and is stored as it was written ("pfx"), so the value is
+	// normalised before anything branches on it: certificateFormat is what Command is asked for, and
+	// outputFormat ("PEM" for an unset or STORE format) decides which attributes are populated.
+	certificateFormat := strings.ToUpper(strings.TrimSpace(state.CertificateFormat.Value))
 	if certificateFormat == "" {
 		certificateFormat = DEFAULT_CERTIFICATE_ENROLLMENT_FORMAT
 	}
+	outputFormat := effectiveCertificateFormat(certificateFormat)
+
+	// The password the keystore is recovered with: key_password, else the enrollment_password already in
+	// state. It is reported as enrollment_password below when a keystore is stored. RecoverCertificate
+	// requires a non-empty password (it encrypts the PFX response with it), so generate one if neither stored
+	// password is available.
+	recoverPassword := keystoreRecoveryPassword(state.KeyPassword, state.EnrollmentPassword)
+	if recoverPassword == "" {
+		generated, pwErr := generatePassword(PFXPasswordLength, PFXPasswordSpecialChars, PFXPasswordDigits, PFXPasswordUpperCases)
+		if pwErr != nil {
+			response.Diagnostics.AddError(
+				ERR_SUMMARY_CERTIFICATE_RESOURCE_READ,
+				fmt.Sprintf("Unable to generate a private key recovery password: %s", pwErr),
+			)
+			return
+		}
+		recoverPassword = generated
+	}
+
 	// Attempt to recover or download certificate from Command
 	leafPEM, chainPEM, pKeyPEM, rawData, rDiags := recoverOrDownloadCertificate(
 		ctx,
 		certificateID,
 		collectionIdInt,
-		state.KeyPassword.Value,
+		recoverPassword,
 		r.p.client,
 		certificateFormat,
 	)
@@ -1037,17 +1135,8 @@ func (r resourceCommandCertificate) Read(
 	// do a secondary PFX recovery attempt so that private_key stays populated in
 	// state and drift-check doesn't report "changed outside Terraform".
 	if pKeyPEM == "" && certGetResp != nil && certGetResp.HasPrivateKey {
-		recoverPwd := state.KeyPassword.Value
-		if recoverPwd == "" {
-			recoverPwd = state.EnrollmentPassword.Value
-		}
-		// RecoverCertificate requires a non-empty password (it encrypts the PFX
-		// response with it). Generate one if neither stored password is available.
-		if recoverPwd == "" {
-			recoverPwd = generatePassword(PFXPasswordLength, PFXPasswordSpecialChars, PFXPasswordDigits, PFXPasswordUpperCases)
-		}
 		pKeyPEM, _, _, _, _ = recoverPrivateKeyFromKeyfactorCommand(
-			ctx, certificateID, collectionIdInt, recoverPwd, r.p.client, "PFX",
+			ctx, certificateID, collectionIdInt, recoverPassword, r.p.client, "PFX",
 		)
 	}
 
@@ -1433,7 +1522,7 @@ func (r resourceCommandCertificate) Read(
 		result.OrganizationalUnit = state.OrganizationalUnit
 	}
 
-	switch certificateFormat {
+	switch outputFormat {
 	case "PEM":
 		result.PEM = types.String{Value: leafPEM, Null: isNullString(leafPEM)}
 		result.PEMCACert = types.String{Value: chainPEM, Null: isNullString(chainPEM)}
@@ -1453,11 +1542,20 @@ func (r resourceCommandCertificate) Read(
 		}
 	default:
 		// should never happen due to validation
-		tflog.Warn(ctx, fmt.Sprintf("Unknown certificate format '%s'", certificateFormat))
+		tflog.Warn(ctx, fmt.Sprintf("Unknown certificate format '%s'", state.CertificateFormat.Value))
 		result.PEM = types.String{Value: leafPEM, Null: isNullString(leafPEM)}
 		result.PEMCACert = types.String{Value: chainPEM, Null: isNullString(chainPEM)}
 		result.PEMChain = types.String{Value: fullChain, Null: isNullString(fullChain)}
 		result.PrivateKey = types.String{Value: pKeyPEM, Null: isNullString(pKeyPEM)}
+	}
+
+	// The keystore that was just recovered is protected by recoverPassword, so that is the password that has
+	// to be reported as enrollment_password, or the stored pfx, jks or zip could not be opened with it. It is
+	// the one already stored unless key_password is set and differs from it (key_password changed in place, or
+	// a state that kept the previous password), or no password was stored at all and one was generated above.
+	// (For PEM the password protects nothing that is stored, so enrollment_password is left as it is.)
+	if rawData != nil && *rawData != "" && isKeystoreFormat(outputFormat) {
+		result.EnrollmentPassword = types.String{Value: recoverPassword}
 	}
 
 	// ca_certificate is public issuer information that never changes for a given
@@ -1684,15 +1782,14 @@ func (r resourceCommandCertificate) Update(
 		var uriSANs []string
 		var planMetadata map[string]string
 		var stateMetadata map[string]string
-		diags = state.DNSSANs.ElementsAs(ctx, &dnsSANs, true)
-		diags = state.IPSANs.ElementsAs(ctx, &ipSANs, true)
-		diags = state.URISANs.ElementsAs(ctx, &uriSANs, true)
-		diags = plan.Metadata.ElementsAs(ctx, &planMetadata, false)
-		diags = state.Metadata.ElementsAs(ctx, &stateMetadata, false)
+		response.Diagnostics.Append(state.DNSSANs.ElementsAs(ctx, &dnsSANs, true)...)
+		response.Diagnostics.Append(state.IPSANs.ElementsAs(ctx, &ipSANs, true)...)
+		response.Diagnostics.Append(state.URISANs.ElementsAs(ctx, &uriSANs, true)...)
+		response.Diagnostics.Append(plan.Metadata.ElementsAs(ctx, &planMetadata, false)...)
+		response.Diagnostics.Append(state.Metadata.ElementsAs(ctx, &stateMetadata, false)...)
 
 		//diags = request.Plan.Get(ctx, &metadata)
 
-		response.Diagnostics.Append(diags...)
 		if response.Diagnostics.HasError() {
 			return
 		}
@@ -1820,9 +1917,12 @@ func (r resourceCommandCertificate) Update(
 		var planMetadata map[string]string
 		var stateMetadata map[string]string
 		tflog.Debug(ctx, "Reading metadata from state and plan")
-		diags = plan.Metadata.ElementsAs(ctx, &planMetadata, false)
+		response.Diagnostics.Append(plan.Metadata.ElementsAs(ctx, &planMetadata, false)...)
 		tflog.Debug(ctx, "Reading metadata from state and plan")
-		diags = state.Metadata.ElementsAs(ctx, &stateMetadata, false)
+		response.Diagnostics.Append(state.Metadata.ElementsAs(ctx, &stateMetadata, false)...)
+		if response.Diagnostics.HasError() {
+			return
+		}
 
 		if !plan.Metadata.Equal(state.Metadata) {
 			tflog.Debug(ctx, "Metadata is updated. Attempting to update metadata on Keyfactor.")
@@ -1930,7 +2030,56 @@ func (r resourceCommandCertificate) Update(
 		// are effectively equivalent and don't require a re-download.
 		effectivePlanFmt := effectiveCertificateFormat(plan.CertificateFormat.Value)
 		effectiveStateFmt := effectiveCertificateFormat(state.CertificateFormat.Value)
-		if effectivePlanFmt != effectiveStateFmt {
+		formatChanged := effectivePlanFmt != effectiveStateFmt
+
+		// The password that protects the keystore this Update stores: key_password if it is set, else the
+		// enrollment_password already in state. A keystore the format change stores with neither gets a new
+		// generated password. Whichever it is, it is reported as enrollment_password below, so the stored
+		// pfx, jks or zip always opens with it. (The plan modifiers leave enrollment_password and the keystore
+		// unknown in exactly the cases keystorePasswordWillChange reports.)
+		keystorePassword := keystoreRecoveryPassword(plan.KeyPassword, state.EnrollmentPassword)
+		if keystorePassword == "" && formatChanged && isKeystoreFormat(effectivePlanFmt) {
+			generated, pwErr := generatePassword(PFXPasswordLength, PFXPasswordSpecialChars, PFXPasswordDigits, PFXPasswordUpperCases)
+			if pwErr != nil {
+				response.Diagnostics.AddError(
+					ERR_SUMMARY_CERTIFICATE_RESOURCE_UPDATE,
+					fmt.Sprintf("Unable to generate a private key recovery password: %s", pwErr),
+				)
+				return
+			}
+			keystorePassword = generated
+		}
+
+		if !formatChanged && keystorePasswordWillChange(effectivePlanFmt, effectiveStateFmt, plan.KeyPassword, state.EnrollmentPassword) {
+			// key_password changed in place. The stored keystore is still protected by the previous password,
+			// and the next refresh would recover it with key_password, leaving the reported enrollment_password
+			// unable to open it. Recover it now, so the stored keystore and enrollment_password change together.
+			tflog.Info(ctx, "key_password no longer matches the keystore password, recovering the keystore with it.")
+			_, _, _, ksRawData, ksDiags := recoverOrDownloadCertificate(
+				ctx,
+				int(state.CertificateId.Value),
+				int(plan.CollectionId.Value),
+				keystorePassword,
+				r.p.client,
+				effectivePlanFmt,
+			)
+			if !ksDiags.HasError() && result.setKeystore(effectivePlanFmt, ksRawData) {
+				result.EnrollmentPassword = types.String{Value: keystorePassword}
+			} else {
+				// Command did not return a keystore (for example the private key is not retained). The stored
+				// keystore and enrollment_password are still the pair they were: keep both.
+				tflog.Warn(ctx, "The keystore could not be recovered with the new key_password; keeping the stored keystore and enrollment_password.")
+				response.Diagnostics.AddWarning(
+					"Certificate keystore not refreshed",
+					fmt.Sprintf(
+						"Could not recover the %s keystore of certificate '%s' with the new key_password, so the stored keystore "+
+							"and enrollment_password are unchanged.", effectivePlanFmt, state.ID.Value,
+					),
+				)
+			}
+		}
+
+		if formatChanged {
 			tflog.Info(
 				ctx, fmt.Sprintf(
 					"certificate_format changed from %q to %q (effective: %q → %q), re-downloading certificate.",
@@ -1942,7 +2091,7 @@ func (r resourceCommandCertificate) Update(
 				ctx,
 				int(state.CertificateId.Value),
 				int(plan.CollectionId.Value),
-				plan.KeyPassword.Value,
+				keystorePassword,
 				r.p.client,
 				effectivePlanFmt,
 			)
@@ -1968,17 +2117,11 @@ func (r resourceCommandCertificate) Update(
 					result.PEMCACert = types.String{Value: dlChainPEM, Null: isNullString(dlChainPEM)}
 					result.PEMChain = types.String{Value: dlFullChain, Null: isNullString(dlFullChain)}
 					result.PrivateKey = types.String{Value: dlPKeyPEM, Null: isNullString(dlPKeyPEM)}
-				case "JKS":
-					if dlRawData != nil {
-						result.JKS = types.String{Value: *dlRawData, Null: isNullString(*dlRawData)}
-					}
-				case "PFX":
-					if dlRawData != nil {
-						result.PFX = types.String{Value: *dlRawData, Null: isNullString(*dlRawData)}
-					}
-				case "ZIP":
-					if dlRawData != nil {
-						result.Zip = types.String{Value: *dlRawData, Null: isNullString(*dlRawData)}
+				case "JKS", "PFX", "ZIP":
+					// The new keystore is protected by keystorePassword, so that is what enrollment_password
+					// has to report (it is not necessarily the one it held).
+					if result.setKeystore(effectivePlanFmt, dlRawData) {
+						result.EnrollmentPassword = types.String{Value: keystorePassword}
 					}
 				}
 			}
@@ -2198,7 +2341,15 @@ func (r resourceCommandCertificate) ImportState(
 		// uses this to encrypt the PFX response (it is NOT the original enrollment
 		// password). Any non-empty password works. We store it as EnrollmentPassword
 		// so that subsequent Read calls can re-recover the key without a reconcile apply.
-		importRecoverPwd = generatePassword(PFXPasswordLength, PFXPasswordSpecialChars, PFXPasswordDigits, PFXPasswordUpperCases)
+		var pwErr error
+		importRecoverPwd, pwErr = generatePassword(PFXPasswordLength, PFXPasswordSpecialChars, PFXPasswordDigits, PFXPasswordUpperCases)
+		if pwErr != nil {
+			response.Diagnostics.AddError(
+				ERR_SUMMARY_CERTIFICATE_RESOURCE_READ,
+				fmt.Sprintf("Unable to generate a private key recovery password for import: %s", pwErr),
+			)
+			return
+		}
 		leafPEM, chainPEM, pKeyPEM, rawData, rDiags = recoverOrDownloadCertificate(
 			ctx,
 			certificateIdInt,
@@ -2783,12 +2934,21 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 	if plan.KeyPassword.Value == "" {
 		tflog.Debug(ctx, "No password provided, generating random enrollment password.")
 
-		autoPassword = generatePassword(
+		var pwErr error
+		autoPassword, pwErr = generatePassword(
 			PFXPasswordLength,
 			PFXPasswordSpecialChars,
 			PFXPasswordDigits,
 			PFXPasswordUpperCases,
 		)
+		if pwErr != nil {
+			// Do not enroll: a PFX protected by an empty or predictable password would expose the private key.
+			diags.AddError(
+				"Unable to generate an enrollment password",
+				fmt.Sprintf("Generating a random PFX enrollment password failed, so no enrollment was submitted: %s", pwErr),
+			)
+			return nil, diags
+		}
 		lookupPassword = autoPassword
 	} else {
 		tflog.Debug(ctx, "Password provided, using provided password as enrollment password.")
@@ -2807,12 +2967,16 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 
 	dnsSANs, ipSANs, uriSANs, dnsSANsDiags := r.parseSans(ctx, plan)
 	if dnsSANsDiags.HasError() {
+		// Do not enroll with SANs that could not be read from the plan: that would issue a
+		// certificate for the wrong identity.
 		diags.Append(dnsSANsDiags...)
+		return nil, diags
 	}
 
 	metadata, metadataErr := r.parseMetadata(ctx, plan)
-	if metadataErr != nil {
+	if metadataErr.HasError() {
 		diags.Append(metadataErr...)
+		return nil, diags
 	}
 
 	certificateFormat := DEFAULT_CERTIFICATE_ENROLLMENT_FORMAT
@@ -3303,7 +3467,7 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 		var (
 			pfxErr error
 		)
-		pKeyPEM, leafPEM, pChain, pfxErr = api.UnpackPkcs12(
+		pKeyPEM, leafPEM, pChain, pfxErr = unpackPKCS12(
 			enrollResponse.CertificateInformation.PKCS12Blob,
 			lookupPassword,
 		)
@@ -3323,7 +3487,7 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 			} else {
 				tflog.Error(ctx, "Error unpacking PKCS12 blob, attempting to recover private key.")
 				//attempt to recover private key
-				rErr := diag.Diagnostics{}
+				var rErr diag.Diagnostics
 				pKeyPEM, leafPEM, chainPEM, _, rErr = recoverPrivateKeyFromKeyfactorCommand(
 					ctx,
 					enrolledId,
@@ -3434,11 +3598,11 @@ func (r resourceCommandCertificate) parseSans(ctx context.Context, plan *Command
 	diags := diag.Diagnostics{}
 
 	tflog.Debug(ctx, fmt.Sprintf("Parsing DNS SANs: %s", plan.DNSSANs))
-	diags = plan.DNSSANs.ElementsAs(ctx, &dnsSANs, true)
+	diags.Append(plan.DNSSANs.ElementsAs(ctx, &dnsSANs, true)...)
 	tflog.Debug(ctx, fmt.Sprintf("Parsing IP SANs: %s", plan.IPSANs))
-	diags = plan.IPSANs.ElementsAs(ctx, &ipSANs, true)
+	diags.Append(plan.IPSANs.ElementsAs(ctx, &ipSANs, true)...)
 	tflog.Debug(ctx, fmt.Sprintf("Parsing URI SANs: %s", plan.URISANs))
-	diags = plan.URISANs.ElementsAs(ctx, &uriSANs, true)
+	diags.Append(plan.URISANs.ElementsAs(ctx, &uriSANs, true)...)
 
 	return dnsSANs, ipSANs, uriSANs, diags
 }
@@ -3710,12 +3874,16 @@ func (r resourceCommandCertificate) enrollCSR(
 	tflog.Debug(ctx, "Calling parseSans()")
 	dnsSANs, ipSANs, uriSANs, dnsSANsDiags := r.parseSans(ctx, plan)
 	if dnsSANsDiags.HasError() {
+		// Do not enroll with SANs that could not be read from the plan: that would issue a
+		// certificate for the wrong identity.
 		diags.Append(dnsSANsDiags...)
+		return nil, diags
 	}
 
 	metadata, metadataDiags := r.parseMetadata(ctx, plan)
 	if metadataDiags.HasError() {
 		diags.Append(metadataDiags...)
+		return nil, diags
 	}
 
 	certificateFormat := DEFAULT_CERTIFICATE_CSR_ENROLLMENT_FORMAT

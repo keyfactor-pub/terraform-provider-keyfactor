@@ -243,7 +243,7 @@ func (r dataSourceEnrollmentPatternType) GetSchema(_ context.Context) (tfsdk.Sch
 			"use_ad_permissions": {
 				Type:        types.BoolType,
 				Computed:    true,
-				Description: "A Boolean indicating whether Active Directory permissions should be used for certificate enrollment authorization (true) or whether Keyfactor Command security roles should be used (false). If set to false, at least one value must be provided for AssociatedRoles.",
+				Description: "A Boolean indicating whether Active Directory permissions should be used for certificate enrollment authorization (true) or whether Keyfactor Command security roles should be used (false). When false, the roles that grant access are listed in `associated_roles`.",
 			},
 			"associated_roles": {
 				Type: types.ListType{
@@ -275,7 +275,7 @@ func (r dataSourceEnrollmentPatternType) GetSchema(_ context.Context) (tfsdk.Sch
 			"allowed_enrollment_types": {
 				Type:        types.Int64Type,
 				Computed:    true,
-				Description: "An integer indicating the type of enrollment allowed for the enrollment pattern. Setting these options causes the enrollment pattern to appear in dropdowns in the corresponding section of the Management Portal. In the case of CSR Enrollment and PFX Enrollment, the enrollment patterns only appear in dropdowns on the enrollment pages if they are available for enrollment from a CA also configured for enrollment within Keyfactor Command. See HTTPS CAs - Enrollment Section or DCOM CAs - Enrollment Section for more information.",
+				Description: "An integer indicating the type of enrollment allowed for the enrollment pattern. Setting these options causes the enrollment pattern to appear in dropdowns in the corresponding section of the Management Portal. In the case of CSR Enrollment and PFX Enrollment, the enrollment patterns only appear in dropdowns on the enrollment pages if they are available for enrollment from a CA also configured for enrollment within Keyfactor Command. See HTTPS CAs - Enrollment Section or DCOM CAs - Enrollment Section for more information. The value is a bitmask: 1=PFX enrollment, 2=CSR enrollment, 4=CSR generation; add the values to combine them (0=none, 3=PFX and CSR enrollment, 7=all three).",
 			},
 			"regexes": {
 				Type: types.ListType{
@@ -320,7 +320,7 @@ Metadata field settings defined on an enrollment pattern apply to enrollments ma
 			"restrict_cas": {
 				Type:        types.BoolType,
 				Computed:    true,
-				Description: "A Boolean indicating whether the enrollment pattern should be restricted to use with a specified list of certificate authorities (true) or not (false). If set to true, at least one CA must be configured using the CertificateAuthorities parameter.",
+				Description: "A Boolean indicating whether the enrollment pattern should be restricted to use with a specified list of certificate authorities (true) or not (false). When true, the permitted certificate authorities are listed in `certificate_authorities`.",
 			},
 			"policies": {
 				Type: types.ObjectType{
@@ -389,7 +389,7 @@ Metadata field settings defined on an enrollment pattern apply to enrollments ma
 				Computed:    true,
 				Description: "List of enrollment fields for the enrollment pattern.",
 				MarkdownDescription: `
-An object containing custom enrollment fields. These are configured for each enrollment pattern to allow you to submit custom fields with CSR enrollments and PFX enrollments, supplying custom request attributes to the CA during the enrollment process. This functionality offers benefits such as:
+A list of objects containing custom enrollment fields. These are configured for each enrollment pattern to allow you to submit custom fields with CSR enrollments and PFX enrollments, supplying custom request attributes to the CA during the enrollment process. This functionality offers benefits such as:
 
 - Preventing users from requesting invalid certificates, based on your specific certificate requirements per enrollment pattern.
 - Providing additional information to the CA with the CSR.

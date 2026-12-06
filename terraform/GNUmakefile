@@ -11,11 +11,15 @@
 ##   PROVIDER_MODE=registry (default) -- plain `terraform`, real init from
 ##     the public registry (keyfactor-pub/keyfactor). This is what
 ##     `harness`/`harness-registry` use.
-##   PROVIDER_MODE=dev -- TF_CLI_CONFIG_FILE=terraform/.terraformrc.dev
-##     (GENERATED) with dev_overrides pointing at THIS worktree's
-##     terraform/.provider-bin (never the shared ~/go/bin, so a run cannot
-##     silently test another worktree's build). This is what `harness-dev`
-##     uses; each demo's `make build` runs first.
+##   PROVIDER_MODE=dev -- TF_CLI_CONFIG_FILE=.terraformrc with dev_overrides
+##     pointing at PROVIDER_BIN (default <checkout>/.bin, a provider binary
+##     built from this checkout in module mode; see demo-common.mk). This is
+##     what `harness-dev` uses. `<demo>-lifecycle` runs `make build` first and
+##     each demo's `init` writes the .terraformrc itself (target `terraformrc`
+##     in demo-common.mk), so a fresh clone or worktree needs no hand-made file.
+##     Dev mode fails closed: a missing binary stops the demo, `init` fails when
+##     terraform installs keyfactor-pub/keyfactor from the registry, and the
+##     harness classifies a log containing that install as INVALID, not PASS.
 ##
 ## Usage:
 ##   make harness              # PROVIDER_MODE=registry, all demos
@@ -23,13 +27,23 @@
 ##   make harness-dev          # PROVIDER_MODE=dev, all demos (builds provider first)
 ##   make application_demo-lifecycle
 ##   make store_container_demo-repro175   # demo-specific extra target, if defined
+##   make harness-dev POST_IMPORT_STRICT=1   # post-import-check fails instead of reporting
+##   make harness-classify-selftest          # classifier over synthetic logs (no lab)
+##   make drift-check-selftest               # drift-check.sh over synthetic plan JSON (no lab)
+##   make import-pairs-selftest              # import-pairs.sh (import-all loop) with a fake terraform (no lab)
+##
+## Drift checks (terraform/demo-common.mk, terraform/drift-check.sh): every demo's final `drift-check`
+## is STRICT (fails on any planned change that is not a write-only attribute or documented known
+## drift), and demos with a reconcile step run a report-only `post-import-check` between import-all
+## and reconcile. Documented known drift lives in terraform/known-drift/ and <demo>/known-drift.txt;
+## the harness CSV shows report-mode drift as `PASS (drift: N attrs)` (see harness/classify-log.sh).
 ##
 ## Quiet / agent-friendly (harness/README.md has the details):
 ##   make <demo>-run                # full log -> .harness-logs/, ~8-line summary on stdout
 ##   make harness-run               # same for every demo, plus a results table
 ##   make <demo>-cleanup            # destroy what this worktree's state still tracks
 ##   make harness-test              # offline tests of the parser/redactor/wrapper
-##   DRIFT_FAIL=1 make <demo>-run   # status DRIFT (plan changes) exits 3 instead of 0
+##   DRIFT_FAIL=1 make <demo>-run   # legacy status DRIFT (see harness/README.md) exits 3 instead of 0
 
 SHELL := /bin/bash
 PROVIDER_MODE ?= registry
@@ -146,13 +160,13 @@ $(foreach demo,$(DEMOS),$(eval $(call DEMO_TARGET,$(demo))))
 
 # ---------------------------------------------------------------------------
 # Aggregate harness: run every demo's lifecycle, continue past failures,
-# record PASS/FAIL/SKIP/DRIFT/... per demo, print + write a summary table.
+# record PASS/FAIL/SKIP/INVALID/... per demo, print + write a summary table.
 #
 # Each demo goes through harness/run.sh, which tees the demo's output into
 # .harness-logs/<demo>-<ts>.log AS IT RUNS (so a killed run keeps its output),
 # traps INT/TERM and still records a result line (status INTERRUPTED), and
 # appends to harness-results.txt (this CSV, same format as before, with the
-# new statuses DRIFT / INTERRUPTED / AUTH_PREFLIGHT_FAIL) and to
+# new statuses INTERRUPTED / AUTH_PREFLIGHT_FAIL / DRIFT) and to
 # harness-results.jsonl (one JSON object per run).
 #
 # A demo counts as SKIP when its own lifecycle target printed a line
@@ -160,13 +174,45 @@ $(foreach demo,$(DEMOS),$(eval $(call DEMO_TARGET,$(demo))))
 # ca_dcom_demo, ca_ejbca_demo, pam_provider_demo, certificate_authority_demo,
 # and certificate_template_demo for lab/credential preconditions that
 # aren't met) AND exited 0. A nonzero exit with no SKIPPED marker is a FAIL.
-# DRIFT = lifecycle exited 0 but a `terraform plan` step showed changes that
-# the demo's drift-allowlist.txt does not cover; it only fails the harness
-# when DRIFT_FAIL=1.
+#
+# A demo counts as INVALID, whatever its exit code, when PROVIDER_MODE=dev and
+# its log shows terraform installing keyfactor-pub/keyfactor from the registry
+# ("Installing keyfactor-pub/keyfactor"): that run exercised the published
+# provider, not this checkout's build, so a PASS (or a FAIL) says nothing about
+# the code under test. INVALID fails the harness like FAIL does.
+#
+# The classification lives in harness/classify-log.sh (CLASSIFY_LOG sources it)
+# so `harness` (through harness/run.sh) and the `harness-classify-selftest`
+# target run the same code. It reads the shell variables mode (dev|registry),
+# logfile and exit_code and sets status and detail (no commas: it goes into a CSV).
+#
+# Drift. drift-check.sh (demo-common.mk's drift checks) prints one line per
+# check at the start of a line:
+#   DRIFT: <N> attrs not allowlisted (check=... mode=... known=<K> ...)
+# classify-log.sh sums N and K over the demo's log. Strict checks fail the demo
+# when N > 0, so a PASS with N > 0 can only come from report-mode checks
+# (post-import-check) and is shown as `PASS (drift: N attrs)`: the demo
+# passed, but the post-import plan listed N attributes that are neither
+# write-only nor documented known drift. K counts documented known-drift
+# hits (KNOWN-DRIFT lines) and goes in the detail column, so a known gap is
+# visible without changing the status. A FAIL gets "; drift: N attrs" when
+# its log shows N > 0.
+#
+# run.sh's own status DRIFT (lifecycle exited 0 but a `terraform plan` step in
+# the log showed changes that the demo's drift-allowlist.txt does not cover;
+# it only fails the harness when DRIFT_FAIL=1) is the pre-drift-check.sh way
+# of finding drift by scraping plan text. It applies only to a log with no
+# `DRIFT: N attrs` verdict line: where drift-check.sh ran, its plan-JSON
+# verdict is authoritative and the plan text (which legitimately lists
+# write-only attributes) is not re-judged. See harness/README.md.
 # ---------------------------------------------------------------------------
+# CLASSIFY_LOG: shell fragment (a recipe line may follow it with `;`) that classifies a demo log.
+# Sources harness/classify-log.sh, which reads $$mode, $$logfile, $$exit_code and sets $$status/$$detail.
+CLASSIFY_LOG = . $(HARNESS_DIR)/classify-log.sh
+
 harness:
 	@echo "demo,status,detail" > $(RESULTS_FILE)
-	@overall_fail=0; \
+	@overall_fail=0; mode=$(PROVIDER_MODE); \
 	for demo in $(DEMOS); do \
 	  if [ "$(HARNESS_VERBOSE)" = "1" ]; then \
 	    echo "=============================================================="; \
@@ -213,4 +259,47 @@ harness-tighten-perms:
 	 if [ -d .harness-logs ]; then chmod 700 .harness-logs; find .harness-logs -type f -exec chmod 600 {} + ; fi; \
 	 echo "tightened state/plan/secret artifacts under $(CURDIR)"
 
-.PHONY: harness harness-registry harness-dev harness-run harness-test harness-tighten-perms
+## harness-classify-selftest: Run the harness classifier over synthetic logs (no lab, no terraform); exits non-zero on a wrong classification
+harness-classify-selftest:
+	@logfile=$$(mktemp); trap 'rm -f "$$logfile"' EXIT; bad=0; \
+	check() { mode=$$1; exit_code=$$2; want=$$3; printf '%b' "$$4" > "$$logfile"; wantdetail=$$5; \
+	  $(CLASSIFY_LOG); \
+	  if [ "$$status" = "$$want" ] && { [ -z "$$wantdetail" ] || [ "$$detail" = "$$wantdetail" ]; }; then echo "ok   mode=$$mode exit=$$exit_code -> $$status | $$detail"; \
+	  else echo "BAD  mode=$$mode exit=$$exit_code -> $$status | $$detail (want $$want | $$wantdetail)"; bad=1; fi; }; \
+	INST='Initializing provider plugins...\n- Installing keyfactor-pub/keyfactor v2.9.2...\n- Installed keyfactor-pub/keyfactor v2.9.2\n'; \
+	DEVOK='Warning: Provider development overrides are in effect\n'; \
+	check dev      0 INVALID "$$INST"; \
+	check dev      1 INVALID "$$INST"; \
+	check dev      0 INVALID "$$INST""SKIPPED: x\n"; \
+	check registry 0 PASS    "$$INST"; \
+	check dev      0 PASS    "$$DEVOK"; \
+	check dev      0 SKIP    "$$DEVOK""SKIPPED: needs a thing, really\n"; \
+	check dev      2 FAIL    "$$DEVOK"; \
+	check dev      0 PASS    "- Installing hashicorp/tls v4.0.0\n"; \
+	D0='DRIFT: 0 attrs not allowlisted (check=drift-check mode=strict known=0 allowlisted=2 structural=0)\n'; \
+	DK='DRIFT: 0 attrs not allowlisted (check=post-import mode=report known=7 allowlisted=1 structural=0)\n'; \
+	DR='DRIFT: 3 attrs not allowlisted (check=post-import mode=report known=2 allowlisted=1 structural=0)\n'; \
+	DR2='DRIFT: 2 attrs not allowlisted (check=post-import mode=report known=0 allowlisted=0 structural=1)\n'; \
+	DS='DRIFT: 4 attrs not allowlisted (check=drift-check mode=strict known=1 allowlisted=0 structural=0)\n'; \
+	DRD='report-mode drift not allowlisted; see the DRIFT-ATTR lines in the demo log'; \
+	check dev      0 PASS                     "$$DEVOK""$$D0"                          ""; \
+	check dev      0 PASS                     "$$DEVOK""$$DK""$$D0"                    "known-drift: 7 attrs"; \
+	check dev      0 "PASS (drift: 3 attrs)"  "$$DEVOK""$$DR""$$D0"                    "$$DRD; known-drift: 2 attrs"; \
+	check registry 0 "PASS (drift: 5 attrs)"  "$$DR""$$DR2""$$D0"                      "$$DRD; known-drift: 2 attrs"; \
+	check dev      1 FAIL                     "$$DEVOK""$$DS"                          "exit 1; drift: 4 attrs"; \
+	check dev      1 FAIL                     "$$DEVOK""$$D0"                          "exit 1"; \
+	check dev      0 INVALID                  "$$INST""$$DR"                           ""; \
+	check dev      0 SKIP                     "$$DEVOK""SKIPPED: nothing to do\n""$$DR" "SKIPPED: nothing to do"; \
+	check dev      0 PASS                     "$$DEVOK""    DRIFT: 9 attrs not allowlisted\nrecipe: echo DRIFT: 9 attrs\n" ""; \
+	check dev      0 PASS                     "$$DEVOK""DRIFT: x attrs\nDRIFT-ATTR a.b (changed)\nKNOWN-DRIFT t.a (UNFILED:x) at a\n" ""; \
+	exit $$bad
+
+## drift-check-selftest: Run drift-check.sh over the synthetic plan fixtures in drift-check-fixtures/ (no lab, no terraform); exits non-zero on a wrong result
+drift-check-selftest:
+	@$(CURDIR)/drift-check-selftest.sh
+
+## import-pairs-selftest: Run import-pairs.sh (the state rm + re-import loop of the demos' import-all targets) against a fake terraform (no lab, no network); exits non-zero on a wrong result
+import-pairs-selftest:
+	@$(CURDIR)/import-pairs-selftest.sh
+
+.PHONY: harness harness-registry harness-dev harness-run harness-test harness-tighten-perms harness-classify-selftest drift-check-selftest import-pairs-selftest

@@ -19,13 +19,14 @@ func (r resourceSecurityRoleType) GetSchema(_ context.Context) (tfsdk.Schema, di
 	return tfsdk.Schema{
 		Attributes: map[string]tfsdk.Attribute{
 			"id": {
-				Type:     types.Int64Type,
-				Computed: true,
+				Type:        types.Int64Type,
+				Computed:    true,
+				Description: "Keyfactor Command ID of the security role.",
 			},
 			"name": {
 				Type:        types.StringType,
 				Required:    true,
-				Description: "An string associated with a Keyfactor security role.",
+				Description: "A string associated with a Keyfactor security role.",
 			},
 			"description": {
 				Type:        types.StringType,

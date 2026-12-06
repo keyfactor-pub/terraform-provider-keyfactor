@@ -5,8 +5,9 @@
 # Covers: log parser (green / red / drift / secrets fixtures), allowlist rules,
 # secret redaction (stdout, summary JSON, redact.pl filter), run.sh end to end
 # against a fake `make` (exit-code propagation, DRIFT_FAIL, interrupt handling,
-# stdout size), cross-worktree lock, dev .terraformrc generation, cleanup.sh
-# logic, and a few makefile invariants (umask, per-worktree provider dir).
+# stdout size), classification (INVALID / drift-check verdicts), cross-worktree
+# lock, cleanup.sh logic, and a few makefile invariants (umask, per-checkout
+# provider dir, per-demo .terraformrc).
 #
 # Fixtures (fixtures/): green.log and red.log are real recorded demo runs
 # (sanitized: paths/hosts rewritten, polling lines dropped); drift.log and
@@ -190,16 +191,27 @@ printf 'pid=999999\nworktree=/gone\n' > "$T/locks/stale.lock/owner"
 "$HERE/with-lock.sh" stale true > /dev/null && ok "lock: stale lock (dead pid) is reclaimed" || bad "lock: stale lock not reclaimed"
 unset KF_HARNESS_LOCK_DIR
 
-echo "== gen-terraformrc.sh"
-"$HERE/gen-terraformrc.sh" "$T/bin" "$T/rc.dev"
-check "terraformrc: dev_overrides points at the given dir" grep -q "\"keyfactor-pub/keyfactor\" = \"$T/bin\"" "$T/rc.dev"
-check "terraformrc: provider dir created" test -d "$T/bin"
-m1=$(stat -f %m "$T/rc.dev" 2>/dev/null || stat -c %Y "$T/rc.dev")
-sleep 1.1
-"$HERE/gen-terraformrc.sh" "$T/bin" "$T/rc.dev"
-m2=$(stat -f %m "$T/rc.dev" 2>/dev/null || stat -c %Y "$T/rc.dev")
-[ "$m1" = "$m2" ] && ok "terraformrc: idempotent (not rewritten when unchanged)" || bad "terraformrc: rewritten"
-[ "$(stat -f %Lp "$T/rc.dev" 2>/dev/null || stat -c %a "$T/rc.dev")" = "600" ] && ok "terraformrc: mode 600" || bad "terraformrc: mode"
+echo "== run.sh classification (classify-log.sh, shared with make harness-classify-selftest)"
+runabs() { # runabs <fixture path> <rc> <demo> [extra env...]
+  local fx=$1 rc=$2 demo=$3
+  shift 3
+  env FAKE_FIXTURE="$fx" FAKE_RC="$rc" HARNESS_MAKE="$T/fakemake" HARNESS_MODE=dev KEYFACTOR_ENV_FILE="$T/envfile" "$@" "$HERE/run.sh" "$demo"
+}
+# INVALID: PROVIDER_MODE=dev, but terraform installed the registry provider (the lifecycle itself exited 0)
+{ printf -- '- Installing keyfactor-pub/keyfactor v2.9.2...\n'; cat "$FIX/green.log"; } > "$T/invalid.log"
+runabs "$T/invalid.log" 0 invalid_demo > "$T/out.invalid" 2>&1; rc=$?
+[ $rc -eq 4 ] && ok "invalid: dev mode + registry provider install exits 4 although the lifecycle exited 0" || bad "invalid: exit $rc, want 4"
+check "invalid: stdout says INVALID" grep -q '^HARNESS invalid_demo INVALID ' "$T/out.invalid"
+# a drift-check.sh verdict line supersedes the plan-text DRIFT scrape
+{ cat "$FIX/drift.log"; printf 'DRIFT: 0 attrs not allowlisted (check=drift-check mode=strict known=0 allowlisted=2 structural=0)\n'; } > "$T/verdict.log"
+runabs "$T/verdict.log" 0 verdict_demo DRIFT_FAIL=1 > "$T/out.verdict" 2>&1; rc=$?
+[ $rc -eq 0 ] && ok "verdict: plan text next to a drift-check.sh verdict is not re-judged as DRIFT (DRIFT_FAIL=1 exits 0)" || bad "verdict: exit $rc, want 0"
+check "verdict: status is PASS" grep -q '^HARNESS verdict_demo PASS ' "$T/out.verdict"
+# report-mode drift reported by drift-check.sh is carried into the status
+{ cat "$FIX/green.log"; printf 'DRIFT: 3 attrs not allowlisted (check=post-import mode=report known=2 allowlisted=1 structural=0)\n'; } > "$T/reportdrift.log"
+runabs "$T/reportdrift.log" 0 rdrift_demo > "$T/out.rdrift" 2>&1; rc=$?
+[ $rc -eq 0 ] && ok "report-mode drift does not fail the run" || bad "report-mode drift: exit $rc, want 0"
+check "report-mode drift: status is PASS (drift: 3 attrs)" grep -q '^HARNESS rdrift_demo PASS (drift: 3 attrs) ' "$T/out.rdrift"
 
 echo "== cleanup.sh"
 echo 3 > "$T/state"
@@ -238,8 +250,9 @@ mkdump=$(make -C "$DEMOMK" -pn PROVIDER_MODE=dev 2>/dev/null)
 echo "$mkdump" | grep -q '^UNSET_BASIC.*umask 077' && ok "demo-common.mk: UNSET_BASIC sets umask 077" || bad "demo-common.mk: umask missing from UNSET_BASIC"
 echo "$mkdump" | grep -q '^LAB_ENV.*umask 077' && ok "demo-common.mk: LAB_ENV sets umask 077" || bad "demo-common.mk: umask missing from LAB_ENV"
 echo "$mkdump" | grep -E '^(TF|PROVIDER_BIN) ' | grep -q 'go/bin' && bad "dev mode still references go/bin" || ok "dev mode does not reference ~/go/bin"
-echo "$mkdump" | grep '^TF ' | grep -q "TF_CLI_CONFIG_FILE=$TFDIR/.terraformrc.dev" && ok "dev mode TF uses the generated per-worktree .terraformrc.dev" || bad "dev TF is not the generated rc"
-echo "$mkdump" | grep '^PROVIDER_BIN' | grep -q "$TFDIR/.provider-bin" && ok "PROVIDER_BIN is this worktree's terraform/.provider-bin" || bad "PROVIDER_BIN not per-worktree"
+echo "$mkdump" | grep '^TF ' | grep -q "TF_CLI_CONFIG_FILE=.terraformrc terraform" && ok "dev mode TF uses the per-demo generated .terraformrc" || bad "dev TF is not the per-demo .terraformrc"
+echo "$mkdump" | grep '^PROVIDER_BIN' | grep -q "$(cd "$TFDIR/.." && pwd)/.bin" && ok "PROVIDER_BIN is this checkout's .bin" || bad "PROVIDER_BIN not per-checkout"
+echo "$mkdump" | grep -q '^build:' && echo "$mkdump" | grep -q '^terraformrc:' && ok "dev build and the terraformrc target exist" || bad "build/terraformrc target missing"
 reg=$(make -C "$DEMOMK" -pn PROVIDER_MODE=registry 2>/dev/null | grep '^TF ')
 echo "$reg" | grep -q 'terraformrc.registry' && ok "registry mode still uses .terraformrc.registry" || bad "registry mode changed: $reg"
 make -C "$TFDIR" -n certificate_collection_demo-run 2>/dev/null | grep -q 'harness/run.sh certificate_collection_demo' && ok "make -n <demo>-run is a dry print" || bad "<demo>-run recipe"

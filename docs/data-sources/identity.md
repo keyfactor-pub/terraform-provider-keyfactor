@@ -26,11 +26,11 @@ data "keyfactor_identity" "kf_user" {
 
 output "user_metadata" {
   value = {
-    id           = keyfactor_identity.kf_user.id
-    account_name = keyfactor_identity.kf_user.account_name
-    roles        = keyfactor_identity.kf_user.roles
-    type         = keyfactor_identity.kf_user.identity_type
-    valid        = keyfactor_identity.kf_user.valid
+    id           = data.keyfactor_identity.kf_user.id
+    account_name = data.keyfactor_identity.kf_user.account_name
+    roles        = data.keyfactor_identity.kf_user.roles
+    type         = data.keyfactor_identity.kf_user.identity_type
+    valid        = data.keyfactor_identity.kf_user.valid
   }
 }
 
@@ -59,12 +59,10 @@ output "group_metadata" {
 
 ### Optional
 
-- `roles` (List of String) An array containing the role IDs that the identity is attached to.
+- `roles` (List of String) An array containing the names of the roles that the identity is attached to.
 
 ### Read-Only
 
 - `id` (Number) An integer containing the Keyfactor Command identifier for the security identity.
 - `identity_type` (String) A string indicating the type of identity:User or Group.
 - `valid` (Boolean) A Boolean that indicates whether the security identity's audit XML is valid (true) or not (false). A security identity may become invalid if Keyfactor Command determines that it appears to have been tampered with.
-
-

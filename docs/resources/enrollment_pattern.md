@@ -6,8 +6,7 @@ description: |-
   Manages a Keyfactor Command enrollment pattern using the "/EnrollmentPatterns" API.
   Enrollment patterns provide a flexible way to streamline certificate enrollment by defining default values, policies, and access configurations for specific certificate templates and certificate authorities. This functionality helps reduce duplication of templates at the CA level while meeting diverse business requirements.
   ~> Important: Enrollment Patterns are only available in Keyfactor Command v25.0+
-  ~> Note: associated_role_names/certificate_authority_ids are modeled as Terraform sets, not lists: Keyfactor Command expands them server-side into associated_roles/certificate_authorities rather than echoing back the flat name/ID list that was submitted, and does not guarantee that expansion preserves submission order. A set's equality is membership-based, not order-based, so the provider safely re-derives both attributes from that expansion on every refresh -- meaning changes made directly in Command (e.g. via the UI, outside Terraform) are detected as drift on the next terraform plan -- without risking a spurious reordering diff.
-  ~> Role management: associated_role_names is authoritative — when you declare and change it, the new value replaces the entire role list. When it is undeclared, unchanged, or listed in lifecycle { ignore_changes }, an update re-reads the pattern's current roles from Command immediately before the update and sends those unchanged, so role changes made by keyfactor_enrollment_pattern_role_binding resources in the same apply are not undone (a very narrow window between that read and the update remains). Use it when Terraform owns this pattern's role membership. For shared patterns where other teams also manage roles, use keyfactor_enrollment_pattern_role_binding (non-authoritative, additive). Never mix both on the same pattern; see the RBAC guide ../guides/rbac_collection_scoped_access.md for the full pattern.
+  ~> Note: associated_role_names/certificate_authority_ids are modeled as Terraform sets, not lists, because Command doesn't guarantee the order it returns them in. Values are re-derived from the server on every refresh, so changes made outside Terraform (e.g. via the UI) will show up as drift on the next terraform plan; this is expected.
   For full information on enrollment patterns view the product documentation https://software.keyfactor.com/Core-OnPrem/v25.3/Content/ReferenceGuide/Enrollment-Pattern-Operations.htm?Highlight=enrollment%20pattern
 ---
 
@@ -19,26 +18,11 @@ Enrollment patterns provide a flexible way to streamline certificate enrollment 
 
 ~> **Important:** Enrollment Patterns are only available in Keyfactor Command v25.0+
 
-~> **Note:** `associated_role_names`/`certificate_authority_ids` are modeled as Terraform sets, not lists: Keyfactor Command expands them server-side into `associated_roles`/`certificate_authorities` rather than echoing back the flat name/ID list that was submitted, and does not guarantee that expansion preserves submission order. A set's equality is membership-based, not order-based, so the provider safely re-derives both attributes from that expansion on every refresh -- meaning changes made directly in Command (e.g. via the UI, outside Terraform) are detected as drift on the next `terraform plan` -- without risking a spurious reordering diff.
-
-~> **Role management:** `associated_role_names` is **authoritative** — when you declare and change it, the new value replaces the entire role list. When it is undeclared, unchanged, or listed in `lifecycle { ignore_changes }`, an update re-reads the pattern's current roles from Command immediately before the update and sends those unchanged, so role changes made by `keyfactor_enrollment_pattern_role_binding` resources in the same apply are not undone (a very narrow window between that read and the update remains). Use it when Terraform owns this pattern's role membership. For shared patterns where other teams also manage roles, use `keyfactor_enrollment_pattern_role_binding` (non-authoritative, additive). Never mix both on the same pattern; see the [RBAC guide](../guides/rbac_collection_scoped_access.md) for the full pattern.
+~> **Note:** `associated_role_names`/`certificate_authority_ids` are modeled as Terraform sets, not lists, because Command doesn't guarantee the order it returns them in. Values are re-derived from the server on every refresh, so changes made outside Terraform (e.g. via the UI) will show up as drift on the next `terraform plan`; this is expected.
 
 For full information on enrollment patterns view the [product documentation](https://software.keyfactor.com/Core-OnPrem/v25.3/Content/ReferenceGuide/Enrollment-Pattern-Operations.htm?Highlight=enrollment%20pattern)
 
-## Example Usage
 
-```terraform
-resource "keyfactor_enrollment_pattern" "web_server" {
-  name             = "Web Server Pattern"
-  template_id      = 42
-  template_default = true
-}
-
-import {
-  to = keyfactor_enrollment_pattern.web_server
-  id = "Web Server Pattern"
-}
-```
 
 <!-- schema generated by tfplugindocs -->
 ## Schema
@@ -50,21 +34,21 @@ import {
 
 ### Optional
 
-- `allowed_enrollment_types` (Number) Bitmask of enrollment types allowed for the enrollment pattern: 1=CSR, 2=PFX, 3=both.
-- `associated_role_names` (Set of String) Names of the security roles associated with the enrollment pattern. Only users holding one of these roles will be able to use the enrollment pattern if use_ad_permissions is false. Modeled as a set (not a list): Command's create/update/GetById responses only ever echo this back as the expanded associated_roles objects, never as a flat name list, and don't guarantee that expansion preserves submission order -- a set's membership-based equality means this attribute is safely re-derived from associated_roles on every refresh (detecting drift from changes made outside Terraform) without risking a spurious reordering diff.
-- `associated_roles` (Attributes List) The security roles associated with the enrollment pattern (read-only, expanded from associated_role_names). (see [below for nested schema](#nestedatt--associated_roles))
-- `certificate_authorities` (Attributes List) The certificate authorities to which the enrollment pattern is restricted (read-only, expanded from certificate_authority_ids). (see [below for nested schema](#nestedatt--certificate_authorities))
+- `allowed_enrollment_types` (Number) Bitmask of enrollment types allowed for the enrollment pattern: 1=PFX enrollment, 2=CSR enrollment, 4=CSR generation. Add the values to combine them (0=none, 3=PFX and CSR enrollment, 7=all three).
+- `associated_role_names` (Set of String) Names of the security roles associated with the enrollment pattern. Only users holding one of these roles will be able to use the enrollment pattern if use_ad_permissions is false. Modeled as a set (not a list) because Command doesn't guarantee the order it returns them in; the value is re-derived from associated_roles on every refresh, so out-of-band changes may show up as drift.
+- `associated_roles` (Attributes List) The security roles associated with the enrollment pattern (computed mirror of `associated_role_names`; do not set this attribute). (see [below for nested schema](#nestedatt--associated_roles))
+- `certificate_authorities` (Attributes List) The certificate authorities to which the enrollment pattern is restricted (computed mirror of `certificate_authority_ids`; do not set this attribute). (see [below for nested schema](#nestedatt--certificate_authorities))
 - `certificate_authority_ids` (Set of Number) IDs of the certificate authorities to which the enrollment pattern is restricted, if applicable (see restrict_cas). Modeled as a set (not a list) because Command doesn't guarantee the order it returns them in; the value is re-derived from certificate_authorities on every refresh, so out-of-band changes may show up as drift.
 - `defaults` (Attributes List) Default subject values specific to this enrollment pattern. These take precedence over system-wide default subject settings. (see [below for nested schema](#nestedatt--defaults))
 - `description` (String) A description of the enrollment pattern.
 - `enrollment_fields` (Attributes List) Custom enrollment fields for CSR/PFX enrollment specific to this enrollment pattern. These are not metadata fields; they are passed through to the CA. (see [below for nested schema](#nestedatt--enrollment_fields))
 - `force_template_default` (Boolean) Write-only directive: when true, forces this pattern to become the template's default even if another pattern currently holds that status. Not persisted server-side. To un-set the directive, leave this attribute undeclared on a later apply.
 - `metadata_fields` (Attributes List) Metadata field settings specific to this enrollment pattern. These take precedence over global-level metadata field settings. (see [below for nested schema](#nestedatt--metadata_fields))
-- `policies` (Attributes) Individual policy settings for the enrollment pattern. Policies defined here take precedence over system-wide policies. Keyfactor Command requires a Policies object on every create/update; if this attribute is left undeclared, the provider still sends an empty policy object so server-side defaults apply. (see [below for nested schema](#nestedatt--policies))
+- `policies` (Attributes) Individual policy settings for the enrollment pattern. Policies defined here take precedence over system-wide policies. Keyfactor Command requires a Policies object on every create and update. On create, an undeclared `policies` attribute is sent as an empty policy object (and an undeclared nested attribute is left out), so server-side defaults apply. On update, anything left undeclared keeps the value Command currently has, so removing `policies` (or a nested attribute) from the configuration does not clear it. (see [below for nested schema](#nestedatt--policies))
 - `regexes` (Attributes List) Regular expressions specific to this enrollment pattern, used to validate subject data. Regular expressions defined here take precedence over system-wide regular expressions. (see [below for nested schema](#nestedatt--regexes))
 - `restrict_cas` (Boolean) Whether the enrollment pattern should be restricted to the certificate authorities listed in certificate_authority_ids. If true, at least one CA must be configured.
-- `template` (Attributes) The certificate template associated with the enrollment pattern (read-only, expanded from template_id). (see [below for nested schema](#nestedatt--template))
-- `template_default` (Boolean) Whether this enrollment pattern is the default pattern for the associated template. A certificate template can have only one default enrollment pattern, which is required for the template to be used for enrollment. If no other enrollment pattern for the template exists or is marked as default, this option is automatically enabled when a new pattern is created. ~> If this is the very first enrollment pattern created for its template, Command may automatically mark it as the default regardless of an explicit `template_default = false` here; this provider cannot detect that case ahead of time, so declaring `template_default = false` for what may turn out to be a template's first pattern carries a risk of "Provider produced inconsistent result after apply". Leaving this attribute undeclared avoids the risk entirely.
+- `template` (Attributes) The certificate template associated with the enrollment pattern (computed mirror of `template_id`; do not set this attribute). (see [below for nested schema](#nestedatt--template))
+- `template_default` (Boolean) Whether this enrollment pattern is the default pattern for the associated template. A certificate template can have only one default enrollment pattern, which is required for the template to be used for enrollment. If no other enrollment pattern for the template exists or is marked as default, this option is automatically enabled when a new pattern is created. Note: if this is the very first enrollment pattern created for its template, Command may automatically mark it as the default regardless of an explicit `template_default = false` here; this provider cannot detect that case ahead of time, so declaring `template_default = false` for what may turn out to be a template's first pattern carries a risk of "Provider produced inconsistent result after apply". Leaving this attribute undeclared avoids the risk entirely.
 - `use_ad_permissions` (Boolean) Whether Active Directory permissions should be used for certificate enrollment authorization (true) or whether Keyfactor Command security roles should be used (false). If false, at least one value must be provided for associated_role_names.
 
 ### Read-Only
@@ -76,8 +60,8 @@ import {
 
 Read-Only:
 
-- `id` (Number)
-- `name` (String)
+- `id` (Number) Keyfactor Command ID of the security role.
+- `name` (String) Name of the security role.
 
 
 <a id="nestedatt--certificate_authorities"></a>
@@ -85,10 +69,10 @@ Read-Only:
 
 Read-Only:
 
-- `configuration_tenant` (String)
-- `host_name` (String)
-- `id` (Number)
-- `logical_name` (String)
+- `configuration_tenant` (String) Configuration tenant of the certificate authority.
+- `host_name` (String) Host name of the certificate authority.
+- `id` (Number) Keyfactor Command ID of the certificate authority.
+- `logical_name` (String) Logical name of the certificate authority.
 
 
 <a id="nestedatt--defaults"></a>
@@ -96,8 +80,8 @@ Read-Only:
 
 Required:
 
-- `subject_part` (String)
-- `value` (String)
+- `subject_part` (String) Subject part the default value applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`).
+- `value` (String) Default value for the subject part.
 
 
 <a id="nestedatt--enrollment_fields"></a>
@@ -106,11 +90,11 @@ Required:
 Required:
 
 - `data_type` (Number) 1=String, 2=MultiValue.
-- `name` (String)
+- `name` (String) Name of the custom enrollment field.
 
 Optional:
 
-- `options` (List of String)
+- `options` (List of String) Allowed values for the field when it is a multiple-choice field.
 
 
 <a id="nestedatt--metadata_fields"></a>
@@ -122,11 +106,11 @@ Required:
 
 Optional:
 
-- `case_sensitive` (Boolean)
-- `default_value` (String)
+- `case_sensitive` (Boolean) Whether the validation regex is case sensitive.
+- `default_value` (String) Default value for the metadata field.
 - `enrollment` (Number) Enrollment requirement: 0=None, 1=Optional, 2=Required.
-- `message` (String)
-- `validation` (String)
+- `message` (String) Message shown when a value fails the validation regex.
+- `validation` (String) Regular expression used to validate values of the metadata field.
 
 
 <a id="nestedatt--policies"></a>
@@ -179,13 +163,13 @@ Optional:
 
 Required:
 
-- `subject_part` (String)
+- `subject_part` (String) Subject part the regex applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`).
 
 Optional:
 
-- `case_sensitive` (Boolean)
-- `error` (String)
-- `regex` (String)
+- `case_sensitive` (Boolean) Whether the regex match is case sensitive.
+- `error` (String) Error message shown when the value does not match the regex.
+- `regex` (String) Regular expression that the value of the subject part must match.
 
 
 <a id="nestedatt--template"></a>
@@ -193,11 +177,9 @@ Optional:
 
 Read-Only:
 
-- `common_name` (String)
-- `configuration_tenant` (String)
-- `friendly_name` (String)
-- `id` (Number)
-- `requires_approval` (Boolean)
-- `template_name` (String)
-
-
+- `common_name` (String) Common name of the certificate template as defined in the CA.
+- `configuration_tenant` (String) Configuration tenant of the certificate template.
+- `friendly_name` (String) Friendly name of the certificate template.
+- `id` (Number) Keyfactor Command ID of the certificate template.
+- `requires_approval` (Boolean) Whether certificate requests for the template require approval.
+- `template_name` (String) Short name of the certificate template.

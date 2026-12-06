@@ -166,9 +166,15 @@ resource "tls_cert_request" "ed25519" {
 # a deterministic CSR (Ed448 signatures are deterministic per RFC 8032, so
 # the same key + subject always produces identical CSR bytes : no drift).
 #
-# Prerequisites: openssl >= 1.1.1, python3 (both already required by README)
+# Prerequisites: an OpenSSL (not LibreSSL) >= 1.1.1 and python3. The script
+# prints a clear error, with OpenSSL's own stderr, when the openssl in use
+# cannot do Ed448.
+#
+# Only generated when var.enable_ed448 is true (default false), so no
+# OpenSSL is needed otherwise; see keyfactor_certificate.ed448.
 # -------------------------------------------------------------------------
 data "external" "ed448_csr" {
+  count   = var.enable_ed448 ? 1 : 0
   program = ["bash", "${path.module}/gen_ed448_csr.sh"]
   query = {
     suffix = local.dns_suffix

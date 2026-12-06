@@ -18,6 +18,9 @@
 
 include ../demo-common.mk
 
+# Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
+DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)"
+
 # ---------------------------------------------------------------------------
 # Terraform lifecycle
 # ---------------------------------------------------------------------------
@@ -47,9 +50,9 @@ import-all:
 reconcile:
 	$(UNSET_BASIC) $(TF) apply -auto-approve -var="suffix=$(SUFFIX)"
 
-## drift-check: Plan after reconcile (should show "No changes"
+## drift-check: Final check, STRICT: plan -out + drift-check.sh; fails on anything that is not a write-only attribute or documented known drift
 drift-check:
-	$(UNSET_BASIC) $(TF) plan -var="suffix=$(SUFFIX)"
+	$(drift_check_strict)
 
 ## destroy: Destroy the managed security role resource
 destroy:
@@ -63,11 +66,11 @@ clean:
 # Combined workflows
 # ---------------------------------------------------------------------------
 
-## all: Full workflow: build, init, validate, plan, apply, import-all, reconcile, drift-check, destroy
-all: build init validate plan apply import-all reconcile drift-check destroy
+## all: Full workflow: build, init, validate, plan, apply, import-all, post-import-check, reconcile, drift-check, destroy
+all: build init validate plan apply import-all post-import-check reconcile drift-check destroy
 
 ## demo-no-destroy: Run workflow without final destroy (leaves resources on server)
-demo-no-destroy: build init validate plan apply import-all reconcile drift-check
+demo-no-destroy: build init validate plan apply import-all post-import-check reconcile drift-check
 
 # ---------------------------------------------------------------------------
 # Lab convenience targets (source KEYFACTOR_ENV_FILE automatically)
@@ -89,6 +92,10 @@ lab-import-all:
 lab-reconcile:
 	$(LAB_ENV) $(MAKE) reconcile SUFFIX=$(SUFFIX)
 
+## lab-post-import-check: Post-import check (report mode; POST_IMPORT_STRICT=1 fails) using lab credentials
+lab-post-import-check:
+	$(LAB_ENV) $(MAKE) post-import-check SUFFIX=$(SUFFIX)
+
 ## lab-drift-check: Drift-check using lab credentials
 lab-drift-check:
 	$(LAB_ENV) $(MAKE) drift-check SUFFIX=$(SUFFIX)
@@ -97,8 +104,8 @@ lab-drift-check:
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
 
-## lifecycle: Full lifecycle: apply → import-all → reconcile → drift-check → destroy
-lifecycle: lab-apply lab-import-all lab-reconcile lab-drift-check lab-destroy
+## lifecycle: Full lifecycle: apply → import-all → post-import-check → reconcile → drift-check → destroy
+lifecycle: terraformrc lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy
 
 # ---------------------------------------------------------------------------
 # PR #178 regression proof: out-of-band drift detection
@@ -111,8 +118,9 @@ lifecycle: lab-apply lab-import-all lab-reconcile lab-drift-check lab-destroy
 #   4. apply again to reconcile the role back to the Terraform-managed value
 #   5. plan again (must show "No changes"
 #
-# Uses `terraform plan -detailed-exitcode` for the assertion rather than
-# grepping text: exit 0 = no changes, exit 2 = changes present, exit 1 = error.
+# Uses the strict drift check (plan -out + ../drift-check.sh, see demo-common.mk) for the
+# assertion rather than grepping text: exit 0 = no drift, exit 1 = drift present (and the log
+# carries a "DRIFT: <n>" line with n > 0), anything else = the check itself failed.
 # ---------------------------------------------------------------------------
 
 ## lab-oob-drift: Regression proof for PR178 (detect out-of-band drift on Read)
@@ -145,11 +153,12 @@ lab-oob-drift:
 	@echo "==> [3/5] plan (expect drift to be detected (PR178 regression proof)..."
 	@PLANFILE=$$(mktemp) && \
 	 echo "    scratch plan file: $$PLANFILE" && \
-	 $(LAB_ENV) $(TF) plan -var="suffix=$(SUFFIX)" -detailed-exitcode -no-color > "$$PLANFILE" 2>&1; \
+	 $(LAB_ENV) $(call drift_check_sh,strict,oob-drift) > "$$PLANFILE" 2>&1; \
 	 PLAN_EXIT=$$?; \
 	 cat "$$PLANFILE"; \
+	 DRIFT_SEEN=0; if grep -q '^DRIFT: [1-9]' "$$PLANFILE"; then DRIFT_SEEN=1; fi; \
 	 rm -f "$$PLANFILE"; \
-	 if [ $$PLAN_EXIT -eq 2 ]; then \
+	 if [ $$PLAN_EXIT -eq 1 ] && [ $$DRIFT_SEEN -eq 1 ]; then \
 	   echo "PASS: terraform plan detected the out-of-band drift (PR178 fix confirmed)."; \
 	 elif [ $$PLAN_EXIT -eq 0 ]; then \
 	   echo "FAIL: terraform plan reported \"No changes\" despite out-of-band mutation -- drift detection regressed."; \
@@ -163,7 +172,7 @@ lab-oob-drift:
 	@echo "==> [5/5] final drift-check -- expect \"No changes\"..."
 	@PLANFILE=$$(mktemp) && \
 	 echo "    scratch plan file: $$PLANFILE" && \
-	 $(LAB_ENV) $(TF) plan -var="suffix=$(SUFFIX)" -detailed-exitcode -no-color > "$$PLANFILE" 2>&1; \
+	 $(LAB_ENV) $(call drift_check_sh,strict,oob-drift-final) > "$$PLANFILE" 2>&1; \
 	 PLAN_EXIT=$$?; \
 	 cat "$$PLANFILE"; \
 	 rm -f "$$PLANFILE"; \
@@ -174,5 +183,5 @@ lab-oob-drift:
 	   exit 1; \
 	 fi
 
-.PHONY: build init validate plan apply import-all reconcile drift-check destroy clean all demo-no-destroy \
-        lab-plan lab-apply lab-import-all lab-reconcile lab-drift-check lab-destroy lifecycle lab-oob-drift
+.PHONY: build init validate plan apply import-all post-import-check reconcile drift-check destroy clean all demo-no-destroy \
+        lab-plan lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy lifecycle lab-oob-drift

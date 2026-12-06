@@ -36,8 +36,16 @@ jobs:
       - run: go mod download
       - run: go build -v .
 
+  # Docs gate (deterministic half): regenerate docs/ with the pinned tfplugindocs
+  # (see TFPLUGINDOCS_VERSION in GNUmakefile), validate, check examples/
+  # formatting, and fail if anything differs from the committed files. This is
+  # the same `make docs-check` that githooks/pre-push and the Claude Code hook
+  # run, so CI and local never disagree. The AI review (tf-docs-reviewer) is
+  # intentionally not part of CI.
   generate:
+    name: Docs (make docs-check)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -47,11 +55,7 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_wrapper: false
-      - run: go generate ./...
-      - name: git diff
-        run: |
-          git diff --compact-summary --exit-code || \
-            (echo; echo "Unexpected difference in directories after code generation. Run 'go generate ./...' command and commit."; exit 1)
+      - run: make docs-check
 
   # Run unit tests (VCR cassettes, no lab connection needed)
   unit-test:

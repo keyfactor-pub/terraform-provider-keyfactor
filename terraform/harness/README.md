@@ -18,7 +18,7 @@ DRIFT_FAIL=1 make <demo>-run                 # status DRIFT exits 3 (default: re
 ```
 
 `<demo>-run` exit code = the lifecycle's exit code (130/143 if interrupted, 3 for
-DRIFT with `DRIFT_FAIL=1`).
+DRIFT with `DRIFT_FAIL=1`, 4 for INVALID when the lifecycle itself exited 0).
 
 ## What `-run` writes
 
@@ -29,7 +29,12 @@ DRIFT with `DRIFT_FAIL=1`).
 | `harness-results.jsonl` | one compact JSON line per run (gitignored) |
 | `harness-results.txt` | `demo,status,detail` CSV, only written by `harness`/`harness-run` (as before) |
 
-Status: `PASS | FAIL | SKIP | DRIFT | INTERRUPTED | AUTH_PREFLIGHT_FAIL`.
+Status: `PASS | PASS (drift: N attrs) | FAIL | SKIP | INVALID | DRIFT | INTERRUPTED | AUTH_PREFLIGHT_FAIL`.
+`PASS`, `PASS (drift: N attrs)`, `SKIP`, `FAIL` and `INVALID` come from `classify-log.sh`, the same classifier
+`make harness-classify-selftest` runs: `INVALID` = `PROVIDER_MODE=dev` but the log shows terraform installing
+`keyfactor-pub/keyfactor` from the registry (the run did not test this checkout); `PASS (drift: N attrs)` =
+report-mode `drift-check.sh` checks (post-import) listed N attributes that are neither write-only nor documented
+known drift. `INTERRUPTED`, `AUTH_PREFLIGHT_FAIL` and `DRIFT` are the wrapper's own (see Drift).
 
 stdout is about 8 lines on green and at most about 50 on red: header, step list with plan counts,
 failing step/phase/exit and the `make` error chain, the error blocks (secret-redacted, 14 lines each,
@@ -42,7 +47,16 @@ validate/show/output. `terraform state rm` accepts none of them.
 
 ## Drift
 
-`drift-check` (and the plan after each update) is a plain `terraform plan`, so the lifecycle exits 0
+Two mechanisms, with a fixed precedence:
+
+1. **`drift-check.sh` (authoritative).** Every demo's `drift-check` is strict (plan JSON, write-only
+   allowlist, referenced known-drift lists) and its `post-import-check` is report-mode; both print
+   `DRIFT: N attrs not allowlisted (...)` verdict lines. Where such a line is in the log, `classify-log.sh`
+   decides and the plan text below is not re-judged (plan text legitimately lists write-only attributes).
+2. **Plan-text scrape (legacy, this section).** For a log WITHOUT a `DRIFT: N attrs` verdict line, status
+   `DRIFT` is reported as below.
+
+`drift-check` (and the plan after each update) used to be a plain `terraform plan`, so the lifecycle exits 0
 even when the plan shows changes. The parser reads every `terraform plan` step in the log (`Plan: N to
 add...` / `No changes.` and the `# addr will be updated in-place` blocks) and reports DRIFT when any
 shows changes that are not allowlisted. Plan text, not `-detailed-exitcode`, because make collapses
@@ -61,8 +75,10 @@ still listed in the summary (`drift_allowed`).
 
 ## Isolation
 
-* Dev mode builds into `terraform/.provider-bin` (this worktree only, never `~/go/bin`), and
-  `terraform/.terraformrc.dev` is generated from that path at make-parse time. The run prints
+* Dev mode builds into `PROVIDER_BIN` (default `<checkout>/.bin`, this checkout only, never `~/go/bin`) in
+  module mode (`GOWORK=off GOFLAGS=-mod=readonly`, the versions pinned in go.mod), each demo's `init` writes its
+  gitignored `.terraformrc` (target `terraformrc` in demo-common.mk), and dev mode fails closed when the binary is
+  missing or `terraform init` installs the registry provider. The run prints
   `==> Provider binary: <path> (sha256 ...)` and records it in the summary.
 * `<demo>-lifecycle` takes a per-demo lock shared by all worktrees of the user
   (`~/.cache/kf-terraform-harness/locks`, override `KF_HARNESS_LOCK_DIR`; bypass `HARNESS_NO_LOCK=1`).

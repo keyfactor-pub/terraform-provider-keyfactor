@@ -29,10 +29,9 @@ terraform/**/_import_pairs.txt
 terraform/**/store_types.tf
 terraform/_state_archive_*/
 
-# terraform/ harness: per-worktree provider build, generated dev CLI config, run logs
-# (full terraform output; owner-only), per-run result lines, plan files and key material
-terraform/.provider-bin/
-terraform/.terraformrc.dev
+# terraform/ harness: run logs (full terraform output; owner-only), per-run result lines,
+# plan files and key material. (The per-checkout provider build and the generated dev CLI
+# config are ignored by /.bin/ below and the demos' own .gitignore for .terraformrc.)
 terraform/.harness-logs/
 terraform/harness-results*.jsonl
 terraform/**/*.tfplan
@@ -184,6 +183,9 @@ sandbox/
 # `go build ./tools/...` without -o
 /build/
 /docspreview
+
+# per-checkout provider build for the terraform/ demo harness (PROVIDER_BIN, terraform/demo-common.mk)
+/.bin/
 mistakes.md
 HANDOFF_*.md
 KICKOFF_*.md

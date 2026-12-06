@@ -29,7 +29,7 @@ func (r resourceCertificateTemplateRoleBindingType) GetSchema(_ context.Context)
 			"role_name": {
 				Type:        types.StringType,
 				Required:    true,
-				Description: "An string associated with a Keyfactor security role being attached. This is just the name field found on Keyfactor. Changing this to a different role forces the binding to be replaced; a change that only differs in letter case (Command matches role names case-insensitively) is applied in place.",
+				Description: "A string associated with a Keyfactor security role being attached. This is just the name field found on Keyfactor. Changing this to a different role forces the binding to be replaced; a change that only differs in letter case (Command matches role names case-insensitively) is applied in place.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{
 					tfsdk.RequiresReplaceIf(
 						roleNameRequiresReplace,

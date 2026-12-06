@@ -58,7 +58,7 @@ func (r dataSourceCertificateType) GetSchema(_ context.Context) (tfsdk.Schema, d
 				Optional: true,
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 				Sensitive:   true,
-				Description: "Password used to recover the private key from Keyfactor Command. NOTE: If no value is provided a random password will be generated for key recovery. This value is not stored and does not encrypt the private key in Terraform state.",
+				Description: "Password used to recover the private key from Keyfactor Command. NOTE: If no value is provided a random password will be generated for key recovery. A configured value is kept (as a sensitive value) in the Terraform state; it does not encrypt the private key stored in state.",
 			},
 			"common_name": {
 				Type:          types.StringType,
@@ -103,41 +103,27 @@ func (r dataSourceCertificateType) GetSchema(_ context.Context) (tfsdk.Schema, d
 				//DiffSuppressFunc: func(k, old, new string, d *schema.ResourceData) bool {
 				//	return strings.EqualFold(old, new)
 				//},
-				Description: "Name of certificate authority (CA) to deploy certificate with Ex: Example Company CA 1",
+				Description: "Name of the certificate authority (CA) that issued the certificate. Ex: Example Company CA 1",
 			},
 			"certificate_template": {
 				Type:          types.StringType,
 				Computed:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
-				Description:   "Short name of certificate template to be used. Ex: Server Authentication",
+				Description:   "Short name of the certificate template the certificate was issued from. Ex: Server Authentication",
 			},
 			"certificate_enrollment_pattern": {
 				Type:          types.StringType,
 				Computed:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
-				Description: "Either the `name` or internal `ID` (" +
-					"integer) indicating the enrollment pattern to use when" +
-					" requesting the certificate. If this value is not provided, the default enrollment pattern defined for the template provided in the request (see the Template parameter) will be used.\n\nOne of either the Template or the EnrollmentPatternId is required unless the enrollment is being done against a standalone CA. If both the Template and EnrollmentPatternId are provided, the settings from the enrollment pattern take precedence. If both are specified, the enrollment will fail if the Template does not match the one defined by the specified enrollment pattern. IMPORTANT: Requires Keyfactor Command v25.1.0+",
+				Description: "Name of the enrollment pattern the certificate was enrolled with, as recorded by Keyfactor Command (read-only). " +
+					"If the pattern's name cannot be looked up (for example on Keyfactor Command versions without enrollment patterns), or the certificate has no pattern, " +
+					"the numeric pattern ID as a string is returned instead (`0` means no pattern).",
 			},
 			"owner_role_name": {
 				Type:     types.StringType,
 				Computed: true,
-				Description: "Optional owner role name. " +
-					"This is required if the certificate template being used requires an owner role to be set during" +
-					" enrollment. Only compatible with Keyfactor Command versions v12.3.0+ and later.",
-				MarkdownDescription: `
-A string containing the name of the security role assigned as the certificate owner. This name must match the existing name of the security role.
-
-Expanded Change Owner Permission: A user who holds the Certificates > Expanded Change Owner permission can set the certificate owner to any role within the permission sets they are a member of. This permission setting overrides the Certificates > Collections > Change Owner permission (both Global and Collection-level) if both are set.
-
-Collections > Change Owner Permission:
-
-Global or Collection Level:No Default Value: A user who holds only the Certificates > Collections > Change Owner permission at either the Global or Collection level can set the certificate owner to any role they belong to if there is not a default value populated from the enrollment pattern or existing certificate on a renewal.
-Global or Collection Level:Default Value: A user who holds only the Certificates > Collections > Change Owner permission at either the Global or Collection level can change the default certificate owner to any role they belong to. If the default value populated from the enrollment pattern or existing certificate on a renewal is not a role held by the acting user, the this value will not be populated in the Certificate Owner Role field. The user will still be allowed to add a new owner value.
-Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is required, not both. A certificate owner is required if the enrollment pattern or system-wide settings Certificate Owner Role policy has been configured as Required.
-
-**Important:** Only compatible with Keyfactor Command versions v12.3.0+ and later.
-`,
+				Description: "Name of the security role assigned as the certificate owner, as recorded by Keyfactor Command (read-only). " +
+					"Only populated on Keyfactor Command versions v12.3.0 and later.",
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"dns_sans": {
@@ -176,8 +162,10 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 			"certificate_format": {
 				Type:     types.StringType,
 				Optional: true,
-				Description: "Optional: The output format to return the enrolled certificate in. " +
-					"Valid options are: `PEM, PFX, JKS, Zip` Defaults to: `PEM`",
+				Description: "Optional: The format of the returned certificate and keystore attributes. " +
+					"Valid options are: `PEM`, `PFX`, `JKS` and `ZIP` (upper case; the value is case-sensitive). " +
+					"`STORE` is also accepted but is an internal value that should not be set: it returns none of the certificate, chain, private key or keystore attributes. " +
+					"Defaults to `PEM`.",
 				//Validators: []tfsdk.AttributeValidator{},
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
@@ -186,12 +174,12 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 					ElemType: types.StringType,
 				},
 				Optional:    true,
-				Description: "Metadata key-value pairs to be attached to certificate",
+				Description: "Metadata key-value pairs of the certificate, populated from Keyfactor Command by the lookup",
 			},
 			"serial_number": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Serial number of newly enrolled certificate",
+				Description: "Serial number of the certificate",
 			},
 			"issuer_dn": {
 				Type:        types.StringType,
@@ -201,17 +189,17 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 			"thumbprint": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Thumbprint of newly enrolled certificate",
+				Description: "Thumbprint of the certificate",
 			},
 			"not_before": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Not Before date of enrolled certificate",
+				Description: "Not Before date of the certificate",
 			},
 			"not_after": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Not After date of enrolled certificate",
+				Description: "Not After date of the certificate",
 			},
 			"id": {
 				Type:        types.StringType,
@@ -261,23 +249,21 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 				Type:        types.StringType,
 				Computed:    true,
 				Sensitive:   true,
-				Description: "PEM formatted PKCS#1 private key imported if cert_template has KeyRetention set to a value other than None, and the certificate was not enrolled using a CSR.",
+				Description: "PEM formatted private key, returned if the certificate template has KeyRetention set to a value other than None and the certificate was not enrolled using a CSR. The PEM type depends on the key algorithm: `RSA PRIVATE KEY` (PKCS#1) for RSA keys, `EC PRIVATE KEY` (SEC1) for ECC keys, and `OPENSSH PRIVATE KEY` for Ed25519 keys (the block holds the raw key seed). Only returned when `certificate_format` is `PEM` (the default).",
 			},
 			"enrollment_password": {
 				Type:      types.StringType,
 				Computed:  true,
 				Sensitive: true,
-				Description: "The password used during certificate issuance. Also used to unlock PFX/PKCS12 and JKS" +
-					" keystores. Only returned if the certificate template has KeyRetention set to a value other than" +
-					" None. Will use `key_password` value if specified else will generate a random password of length" +
-					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_LEN) + " with a minimum of " + fmt.Sprintf(
-					"%d",
-					DEFAULT_PFX_PASSWORD_UPPER_COUNT,
-				) +
-					" uppercase, " + fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_NUMBER_COUNT) + " numeric, and " +
-					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_SPECIAL_CHAR_COUNT) + " special characters." +
-					" Review this provider's schema docs for more details: https://registry.terraform." +
-					"io/providers/keyfactor-pub/keyfactor/latest/docs#schema",
+				Description: "The password that unlocks the `pfx`, `jks` and `zip` keystores. " +
+					"For those formats it is the `key_password` value if specified, otherwise a random password generated by the provider; " +
+					"it is only set when the certificate's private key could be recovered (the certificate template has KeyRetention set to a value other than None). " +
+					"For `PEM` it is the configured `key_password`, or null if none was configured. " +
+					"Generated passwords follow the provider's `pfx_password_length`, `pfx_password_min_uppercases`, `pfx_password_min_digits` and `pfx_password_max_special_chars` settings, " +
+					"which default to a length of " + fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_LEN) + " with a minimum of " +
+					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_UPPER_COUNT) + " uppercase, " +
+					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_NUMBER_COUNT) + " numeric, and " +
+					fmt.Sprintf("%d", DEFAULT_PFX_PASSWORD_SPECIAL_CHAR_COUNT) + " special characters.",
 			},
 			"jks": {
 				Type:        types.StringType,
@@ -298,21 +284,17 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 				Description: "Base64 encoded ZIP archive containing the certificate, private key (if available), and certificate chain in PEM and DER formats. Only returned if the certificate template has KeyRetention set to a value other than None.",
 			},
 			"use_cn_as_friendly_name": {
-				Type:     types.BoolType,
-				Computed: true,
-				Description: "Only applicable for PFX enrollments. Use the common name as the friendly name for the" +
-					" certificate. Defaults to `true`. " +
-					"NOTE: Keyfactor Command must be configured to `allow custom friendly name` for this to work" +
-					" under `Application Settings > Enrollment > PFX`.",
+				Type:          types.BoolType,
+				Computed:      true,
+				Description:   "Accepted for compatibility with the `keyfactor_certificate` resource; the lookup does not use it and a configured value is echoed back unchanged.",
 				Optional:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"friendly_name": {
 				Type:     types.StringType,
 				Computed: true,
-				Description: "Only applicable for PFX enrollments. A friendly name for the certificate. " +
-					"If not provided, " +
-					"the common name will be used unless `use_cn_as_friendly_name` is set to `false`.",
+				Description: "Accepted for compatibility with the `keyfactor_certificate` resource; the lookup does not use it and a configured value is echoed back unchanged. " +
+					"The friendly name Command stores for the certificate is not returned by this data source.",
 				Optional:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
@@ -342,7 +324,7 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 				Type:     types.Int64Type,
 				Optional: true,
 				Description: fmt.Sprintf(
-					"Number of days before expiry to warn about the certificate. "+
+					"Number of days before expiry at which the lookup emits a warning about the certificate. "+
 						"Defaults to %d days.", DEFAULT_EXPIRY_WARNING_DAYS,
 				),
 			},

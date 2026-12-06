@@ -15,4 +15,34 @@
 #
 # Finding ids look like <page>#<attribute-or-section>#<check-id>.
 # Only blocking findings need waivers; suggestions never block.
-waivers: []
+waivers:
+  - page: CHANGELOG.md
+    finding: "CHANGELOG.md#@changelog:v1.0.3#CL-1"
+    reason: "Released history is not rewritten."
+    approved_by: "Sean Bailey"
+    date: 2026-11-30
+  - page: CHANGELOG.md
+    finding: "CHANGELOG.md#@changelog:v2.1.4#CL-1"
+    reason: "Released history is not rewritten."
+    approved_by: "Sean Bailey"
+    date: 2026-11-30
+  - page: CHANGELOG.md
+    finding: "CHANGELOG.md#@changelog:v2.1.6#CL-1"
+    reason: "Released history is not rewritten."
+    approved_by: "Sean Bailey"
+    date: 2026-11-30
+  - page: CHANGELOG.md
+    finding: "CHANGELOG.md#@changelog:v2.4.0#CL-1"
+    reason: "Released history is not rewritten."
+    approved_by: "Sean Bailey"
+    date: 2026-11-30
+  - page: CHANGELOG.md
+    finding: "CHANGELOG.md#@changelog:v2.6.0#CL-1"
+    reason: "Released history is not rewritten."
+    approved_by: "Sean Bailey"
+    date: 2026-11-30
+  - page: CHANGELOG.md
+    finding: "CHANGELOG.md#@changelog:v2.8.0#CL-1"
+    reason: "Released history is not rewritten."
+    approved_by: "Sean Bailey"
+    date: 2026-11-30

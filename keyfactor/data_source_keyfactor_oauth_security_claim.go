@@ -39,7 +39,7 @@ func (r dataSourceOAuthSecurityClaimType) GetSchema(_ context.Context) (tfsdk.Sc
 			"provider_authentication_scheme": {
 				Type:        types.StringType,
 				Required:    true,
-				Description: "The identity provider associated with the OAuth security claim. Used only for resource creation. Not returned by the API.",
+				Description: "Authentication scheme of the identity provider associated with the OAuth security claim, used together with `claim_type` and `claim_value` to look up the claim.",
 			},
 			"provider": {
 				Type: types.ObjectType{

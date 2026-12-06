@@ -78,7 +78,7 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Type:     types.NumberType,
 				Optional: true,
 				Description: fmt.Sprintf(
-					"The maximum number of to use when generating a PFX password. "+
+					"The maximum number of special characters to use when generating a PFX password. "+
 						DefaultValMsg, DEFAULT_PFX_PASSWORD_SPECIAL_CHAR_COUNT,
 				),
 			},
@@ -126,7 +126,7 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Type:     types.StringType,
 				Optional: true,
 				Description: fmt.Sprintf(
-					"Path to Keyfactor Command API."+DefaultValMsg+EnvVarUsage,
+					"Path to Keyfactor Command API. "+DefaultValMsg+" "+EnvVarUsage,
 					auth_providers.DefaultCommandAPIPath, auth_providers.EnvKeyfactorAPIPath,
 				),
 			},
@@ -217,7 +217,7 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 						"This value is enforced as the HTTP client timeout on every API request the provider "+
 						"makes, not just a subset. A value that is too small can cause otherwise-valid, "+
 						"long-running operations (e.g. PFX enrollment) to fail with a timeout error. "+
-						"Values above %d are clamped to %d. "+EnvVarUsage+DefaultValMsg,
+						"Values above %d are clamped to %d. "+EnvVarUsage+" "+DefaultValMsg,
 					MaxClientTimeoutSeconds, MaxClientTimeoutSeconds,
 					auth_providers.EnvKeyfactorClientTimeout, auth_providers.DefaultClientTimeout,
 				),
@@ -226,8 +226,8 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Type:     types.BoolType,
 				Optional: true,
 				Description: fmt.Sprintf(
-					"Skip TLS verification when connecting to Keyfactor Command API and identity provider."+
-						DefaultValMsg+EnvVarUsage, false, auth_providers.EnvKeyfactorSkipVerify,
+					"Skip TLS verification when connecting to Keyfactor Command API and identity provider. "+
+						DefaultValMsg+" "+EnvVarUsage, false, auth_providers.EnvKeyfactorSkipVerify,
 				),
 			},
 			"kerberos_realm": {
@@ -293,7 +293,7 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Optional: true,
 				Description: fmt.Sprintf(
 					"Disable PA-FX-FAST for Active Directory Kerberos compatibility. "+
-						DefaultValMsg, false,
+						DefaultValMsg+" "+EnvVarUsage, false, auth_providers.EnvKeyfactorKrbDisablePAFXFast,
 				),
 			},
 		},

@@ -16,7 +16,7 @@ Returns a list of certificate store types defined in Keyfactor Command. Supports
 # Return all certificate store types
 data "keyfactor_certificate_store_types" "all" {}
 
-# Filter by short name prefix
+# Filter by short name (case-insensitive substring match)
 data "keyfactor_certificate_store_types" "k8s" {
   short_name_filter = "K8S"
 }
@@ -46,7 +46,7 @@ output "k8s_store_type_ids" {
 
 ### Read-Only
 
-- `id` (String) Placeholder ID for Terraform framework compatibility.
+- `id` (String) Identifier of this data source instance, required by the Terraform framework. It carries no information about the store types returned.
 - `store_types` (Attributes List) List of certificate store types matching the filter criteria. (see [below for nested schema](#nestedatt--store_types))
 
 <a id="nestedatt--store_types"></a>

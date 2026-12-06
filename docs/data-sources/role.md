@@ -29,7 +29,7 @@ data "keyfactor_role" "admin" {
 
 ### Required
 
-- `name` (String) An string associated with a Keyfactor security role.
+- `name` (String) A string associated with a Keyfactor security role.
 
 ### Read-Only
 

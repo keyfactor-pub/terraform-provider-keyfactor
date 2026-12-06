@@ -82,9 +82,9 @@ resource "keyfactor_certificate_store" "legacy_container" {
 ### Required
 
 - `agent_identifier` (String) Can be either ClientMachine or the Keyfactor Command GUID of the orchestrator to use for managing the certificate store. The agent must support the certificate store type and be approved.
-- `client_machine` (String) Client machine name; value depends on certificate store type. See API reference guide and/or store type documentation.
-- `store_path` (String) Path to the new certificate store on a target. Format varies depending on store type see the store type documentation for more information.
-- `store_type` (String) Short name of certificate store type.
+- `client_machine` (String) Client machine name; value depends on certificate store type. See API reference guide and/or store type documentation. Changing this forces the store to be replaced.
+- `store_path` (String) Path to the new certificate store on a target. Format varies depending on store type see the store type documentation for more information. Changing this forces the store to be replaced.
+- `store_type` (String) Short name of certificate store type. Changing this forces the store to be replaced.
 
 ### Optional
 

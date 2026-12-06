@@ -24,12 +24,12 @@ func (r dataSourceOAuthSecurityRoleType) GetSchema(_ context.Context) (tfsdk.Sch
 			"name": {
 				Type:        types.StringType,
 				Required:    true,
-				Description: "Description of the security role",
+				Description: "Name of the OAuth security role to look up.",
 			},
 			"description": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "A string containing the description of the OAuth security claim in Keyfactor",
+				Description: "A string containing the description of the OAuth security role in Keyfactor",
 			},
 			"email_address": {
 				Type:        types.StringType,

@@ -42,19 +42,19 @@ func (r resourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Schema
 			"client_machine": {
 				Type:          types.StringType,
 				Required:      true,
-				Description:   "Client machine name; value depends on certificate store type. See API reference guide and/or store type documentation.",
+				Description:   "Client machine name; value depends on certificate store type. See API reference guide and/or store type documentation. Changing this forces the store to be replaced.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"store_path": {
 				Type:          types.StringType,
 				Required:      true,
-				Description:   "Path to the new certificate store on a target. Format varies depending on store type see the store type documentation for more information.",
+				Description:   "Path to the new certificate store on a target. Format varies depending on store type see the store type documentation for more information. Changing this forces the store to be replaced.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"store_type": {
 				Type:          types.StringType,
 				Required:      true,
-				Description:   "Short name of certificate store type.",
+				Description:   "Short name of certificate store type. Changing this forces the store to be replaced.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"approved": {

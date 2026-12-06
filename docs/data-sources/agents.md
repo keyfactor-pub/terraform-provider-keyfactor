@@ -24,7 +24,7 @@ Returns a list of orchestrator agents registered in Keyfactor Command. Supports 
 ### Read-Only
 
 - `agents` (Attributes List) List of orchestrator agents matching the filter criteria. (see [below for nested schema](#nestedatt--agents))
-- `id` (String) Placeholder ID for Terraform framework compatibility.
+- `id` (String) Identifier of this data source instance, required by the Terraform framework. It carries no information about the agents returned.
 
 <a id="nestedatt--agents"></a>
 ### Nested Schema for `agents`

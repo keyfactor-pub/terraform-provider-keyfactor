@@ -12,7 +12,7 @@ resource "keyfactor_oauth_security_claim" "object_id_system_claim" {
   provider_authentication_scheme = "System"
 }
 
-resource "keyfactor_oauth_security_claim" "group_system_claim" {
+resource "keyfactor_oauth_security_claim" "role_system_claim" {
   claim_type                     = "OAuthRole"
   claim_value                    = "Example Role Name" # Format will vary by identity provider
   description                    = "Example oAuth role claim"

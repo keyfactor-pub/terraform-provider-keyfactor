@@ -2752,6 +2752,62 @@ func effectiveCertificateFormat(format string) string {
 	return f
 }
 
+// keystoreRecoveryPassword returns the password to recover a certificate's keystore with when the resource
+// already holds one: the configured key_password, otherwise the enrollment_password kept in state (which is
+// the password the stored pfx, jks and zip were protected with at enrollment). It returns "" when neither is
+// set, and the caller then has to generate one.
+//
+// Recovering with anything else leaves enrollment_password (which the resource keeps as it is) unable to
+// open the refreshed keystore.
+func keystoreRecoveryPassword(keyPassword, enrollmentPassword types.String) string {
+	if !keyPassword.IsNull() && !keyPassword.IsUnknown() && keyPassword.Value != "" {
+		return keyPassword.Value
+	}
+	if !enrollmentPassword.IsNull() && !enrollmentPassword.IsUnknown() && enrollmentPassword.Value != "" {
+		return enrollmentPassword.Value
+	}
+	return ""
+}
+
+// isKeystoreFormat reports whether format is one of the formats that store a password-protected keystore
+// (pfx, jks or zip) rather than a PEM certificate. Like effectiveCertificateFormat, it is case-insensitive.
+func isKeystoreFormat(format string) bool {
+	switch effectiveCertificateFormat(format) {
+	case "PFX", "JKS", "ZIP":
+		return true
+	}
+	return false
+}
+
+// keystorePasswordWillChange reports whether the keystore the certificate resource's Update stores for a change
+// from stateFormat to planFormat is protected by a password other than stateEnrollmentPassword, the
+// enrollment_password the resource reports before the change. When it is, Update recovers the keystore again and
+// reports the new password as enrollment_password, so the plan has to leave enrollment_password and the keystore
+// attributes unknown.
+//
+// It is the single place the plan modifiers and Update agree on, so they cannot disagree: a plan that kept the
+// old values while Update returned new ones would be "Provider produced inconsistent result after apply".
+//
+//   - A format that is not a keystore stores nothing the password protects: it never changes.
+//   - A configured key_password that is not the reported enrollment_password changes it. An unknown key_password
+//     might, so it counts as a change.
+//   - With key_password unset the stored enrollment_password keeps protecting the keystore (see
+//     keystoreRecoveryPassword), so it does not change. If there is none either, a keystore is only stored when
+//     the format changes, and then a new password is generated.
+func keystorePasswordWillChange(planFormat, stateFormat string, planKeyPassword, stateEnrollmentPassword types.String) bool {
+	if !isKeystoreFormat(planFormat) {
+		return false
+	}
+	if planKeyPassword.IsUnknown() {
+		return true
+	}
+	password := keystoreRecoveryPassword(planKeyPassword, stateEnrollmentPassword)
+	if password == "" {
+		return effectiveCertificateFormat(planFormat) != effectiveCertificateFormat(stateFormat)
+	}
+	return password != stateEnrollmentPassword.Value
+}
+
 // determineCertificateIdType determines if the given ID is a certificate Thumbprint or CN.
 func determineCertificateIdType(certID string) (thumbprint, commonName string) {
 	if len(certID) == CERTIFICATE_THUMBPRINT_LENGTH {
@@ -2909,20 +2965,37 @@ func checkCertDiags(
 					"Certificate '%s' is revoked. Please renew the certificate.", cert.Thumbprint,
 				),
 			)
-			return revoked, expiring, expired, diags
+			// Revocation and expiry are independent, so a revoked certificate still gets its validity period
+			// checked below (it used to return here, which made every revoked certificate report expired = false).
+		}
+	}
+
+	// How the warnings name the certificate. cert is nil when Command's response is not available (see the
+	// warning above), so fall back to the thumbprint of the parsed certificate.
+	certLabel := "unknown"
+	if cert != nil && cert.Thumbprint != "" {
+		certLabel = cert.Thumbprint
+	} else if leaf != nil {
+		if tp, tpErr := api.GetCertificateThumbprint(leaf); tpErr == nil && tp != "" {
+			certLabel = tp
 		}
 	}
 
 	var expDate *string
 	expired, expDate = isExpired(ctx, leaf)
+	// A revoked certificate already carries the "Certificate Revoked" warning, which tells the same thing (renew
+	// it), so the expiry warnings below are only added for a certificate that is not revoked. The values are
+	// returned either way.
 	if expired {
 		tflog.Warn(ctx, "Certificate is expired")
-		diags.AddWarning(
-			"Certificate Expired",
-			fmt.Sprintf(
-				"Certificate '%s' is expired as of %s. Please renew the certificate.", cert.Thumbprint, *expDate,
-			),
-		)
+		if !revoked {
+			diags.AddWarning(
+				"Certificate Expired",
+				fmt.Sprintf(
+					"Certificate '%s' is expired as of %s. Please renew the certificate.", certLabel, *expDate,
+				),
+			)
+		}
 		return revoked, expiring, expired, diags
 	}
 
@@ -2931,15 +3004,17 @@ func checkCertDiags(
 	if expiring {
 		ctx = tflog.SetField(ctx, "expiring_date", *expDate)
 		tflog.Warn(ctx, fmt.Sprintf("Certificate is expiring in %d days", *remDays))
-		diags.AddWarning(
-			"Certificate Expiring Soon",
-			fmt.Sprintf(
-				"Certificate '%s' is expiring soon on `%s` in `%d` days. Please renew the certificate.",
-				cert.Thumbprint,
-				*expDate,
-				*remDays,
-			),
-		)
+		if !revoked {
+			diags.AddWarning(
+				"Certificate Expiring Soon",
+				fmt.Sprintf(
+					"Certificate '%s' is expiring soon on `%s` in `%d` days. Please renew the certificate.",
+					certLabel,
+					*expDate,
+					*remDays,
+				),
+			)
+		}
 	}
 
 	return revoked, expiring, expired, diags

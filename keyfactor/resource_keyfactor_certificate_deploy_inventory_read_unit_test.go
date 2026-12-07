@@ -98,6 +98,9 @@ func deploymentPlanFor() CommandCertificateDeployment {
 		// max_inventory_wait unset (wait indefinitely): a zero types.Int64 is a KNOWN 0, which means
 		// "skip verification" and would bypass the inventory paths these tests exercise.
 		MaxInventoryWait: types.Int64{Null: true},
+		// A deployment that inventory has confirmed: Read may report it removed from the store. (The zero
+		// types.Bool is a known false, which is "never confirmed", and Read then never reports removal.)
+		InventoryConfirmed: types.Bool{Value: true},
 	}
 }
 

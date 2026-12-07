@@ -28,6 +28,7 @@ type fakeWaitCommand struct {
 	mu             sync.Mutex
 	schedule       bool // the store has an inventory schedule
 	present        bool // certificate 7 is already in the store under "alias"
+	neverConfirms  bool // the orchestrator never runs the job: the inventory never shows the certificate
 	adds           int  // deployment jobs submitted
 	inventoryReads int  // GET .../Inventory
 	storeReads     int  // GET CertificateStores/{id} (inventory schedule lookups)
@@ -61,7 +62,7 @@ func (f *fakeWaitCommand) server(t *testing.T) *httptest.Server {
 			_ = json.NewEncoder(w).Encode(resp)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/CertificateStores/Certificates/Add"):
 			f.adds++
-			if f.schedule {
+			if f.schedule && !f.neverConfirms {
 				f.present = true // the orchestrator ran the job and inventory
 			}
 			_, _ = w.Write([]byte(`[]`))

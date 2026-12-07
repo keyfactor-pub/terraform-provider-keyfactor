@@ -21,8 +21,8 @@ read-only by `make lab-ca`).
 
 ## Usage
 
-Build the provider into this checkout's own `.bin` directory (gitignored; it is not shared with other checkouts or
-sessions, unlike `~/go/bin`), then run:
+Build the provider into this worktree's own `terraform/.provider-bin` directory (gitignored; it is not shared with other
+checkouts or sessions, unlike `~/go/bin`), then run:
 
 ```sh
 make build
@@ -32,5 +32,5 @@ make clean
 
 `PROVIDER_BIN=<dir>` builds into, and runs against, another directory.
 
-`make lab-tls-check` writes a gitignored `.terraformrc` that points `dev_overrides` at `PROVIDER_BIN`, and exits non-zero
-if any scenario does not behave as expected.
+`make lab-tls-check` runs terraform with the generated `terraform/.terraformrc.dev`, whose `dev_overrides` point at
+`PROVIDER_BIN` (it stops when that binary is missing), and exits non-zero if any scenario does not behave as expected.

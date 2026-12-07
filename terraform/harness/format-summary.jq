@@ -17,6 +17,7 @@ def lines_cap($n): if length > $n then .[:$n] + ["    ... (\(length - $n) more l
 "plans: \(.plans.total) total, \(.plans.clean) clean, \(.plans.with_changes) with changes"
   + (if (.drift | length) > 0 then " (DRIFT: \(.drift | length) unexpected)" elif (.drift_allowed | length) > 0 then " (\(.drift_allowed | length) allowlisted)" else "" end)
   + " | provider: \(.provider.path // "n/a")\(if .provider.sha256 then " sha256:\(.provider.sha256)" else "" end)",
+( if (.status | IN("INVALID","FAIL")) and .exit_code == 0 then "status: \(.status_detail)" else empty end ),
 ( if .skipped then "skipped: \(.skipped)" else empty end ),
 ( if .auth_preflight then "auth preflight failed (\(.auth_preflight)); run `make lab-env-refresh` against a copy of the env file" else empty end ),
 ( if .status == "INTERRUPTED" then "interrupted: run was killed mid-flight; lab resources may remain, check with `make \(.demo)-cleanup`" else empty end ),

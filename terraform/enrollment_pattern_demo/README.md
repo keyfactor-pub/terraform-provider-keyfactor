@@ -93,7 +93,7 @@ make all SUFFIX=_STAGING
 ## Individual targets
 
 ```
-make build          Compile the provider (module mode) and install it to <checkout>/.bin
+make build          Compile the provider (module mode) and install it to this worktree's terraform/.provider-bin (not ~/go/bin)
 make init           terraform init
 make validate       terraform validate
 make plan           terraform plan

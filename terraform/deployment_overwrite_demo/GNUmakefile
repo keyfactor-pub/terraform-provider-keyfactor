@@ -20,8 +20,9 @@
 ## lab-destroy removes everything either check created. Resource names carry
 ## RUN_ID, so the checks never touch another demo's store or certificates.
 ##
-## Usage (the dev provider is built into <checkout>/.bin, see demo-common.mk; the
-## `terraformrc` target there writes the dev_overrides CLI config these checks need):
+## Usage (the dev provider is built into this worktree's terraform/.provider-bin, see demo-common.mk; the
+## generated terraform/.terraformrc.dev is the dev_overrides CLI config these checks run with, and the
+## `terraformrc` target there fails the check when the binary is missing):
 ##   make build
 ##   make lab-overwrite-check KEYFACTOR_ENV_FILE=~/.env_kfclab
 ##   make lab-destroy         KEYFACTOR_ENV_FILE=~/.env_kfclab

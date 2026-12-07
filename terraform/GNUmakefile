@@ -11,15 +11,17 @@
 ##   PROVIDER_MODE=registry (default) -- plain `terraform`, real init from
 ##     the public registry (keyfactor-pub/keyfactor). This is what
 ##     `harness`/`harness-registry` use.
-##   PROVIDER_MODE=dev -- TF_CLI_CONFIG_FILE=.terraformrc with dev_overrides
-##     pointing at PROVIDER_BIN (default <checkout>/.bin, a provider binary
-##     built from this checkout in module mode; see demo-common.mk). This is
-##     what `harness-dev` uses. `<demo>-lifecycle` runs `make build` first and
-##     each demo's `init` writes the .terraformrc itself (target `terraformrc`
-##     in demo-common.mk), so a fresh clone or worktree needs no hand-made file.
-##     Dev mode fails closed: a missing binary stops the demo, `init` fails when
-##     terraform installs keyfactor-pub/keyfactor from the registry, and the
-##     harness classifies a log containing that install as INVALID, not PASS.
+##   PROVIDER_MODE=dev -- TF_CLI_CONFIG_FILE=terraform/.terraformrc.dev
+##     (GENERATED at make-parse time) with dev_overrides pointing at THIS
+##     worktree's terraform/.provider-bin (never the shared ~/go/bin, so a run
+##     cannot silently test another worktree's build). The provider is built
+##     there in module mode (GOWORK=off GOFLAGS=-mod=readonly: the versions
+##     pinned in go.mod, no vendor/ and no go.work); see demo-common.mk. This is
+##     what `harness-dev` uses; each demo's `make build` runs first.
+##     Dev mode fails closed: a missing binary stops the demo (target
+##     `terraformrc`, which `init` and every `lifecycle` depend on), `init`
+##     fails when terraform installs keyfactor-pub/keyfactor from the registry,
+##     and the harness classifies a log containing that install as INVALID, not PASS.
 ##
 ## Usage:
 ##   make harness              # PROVIDER_MODE=registry, all demos
@@ -43,7 +45,7 @@
 ##   make harness-run               # same for every demo, plus a results table
 ##   make <demo>-cleanup            # destroy what this worktree's state still tracks
 ##   make harness-test              # offline tests of the parser/redactor/wrapper
-##   DRIFT_FAIL=1 make <demo>-run   # legacy status DRIFT (see harness/README.md) exits 3 instead of 0
+##   DRIFT_FAIL=1 make <demo>-run   # status DRIFT (plan changes) exits 3 instead of 0
 
 SHELL := /bin/bash
 PROVIDER_MODE ?= registry
@@ -198,13 +200,17 @@ $(foreach demo,$(DEMOS),$(eval $(call DEMO_TARGET,$(demo))))
 # visible without changing the status. A FAIL gets "; drift: N attrs" when
 # its log shows N > 0.
 #
-# run.sh's own status DRIFT (lifecycle exited 0 but a `terraform plan` step in
-# the log showed changes that the demo's drift-allowlist.txt does not cover;
-# it only fails the harness when DRIFT_FAIL=1) is the pre-drift-check.sh way
-# of finding drift by scraping plan text. It applies only to a log with no
-# `DRIFT: N attrs` verdict line: where drift-check.sh ran, its plan-JSON
-# verdict is authoritative and the plan text (which legitimately lists
-# write-only attributes) is not re-judged. See harness/README.md.
+# Status DRIFT (harness/run.sh's own, the default): lifecycle exited 0 but a
+# `terraform plan` step in the log showed changes that the demo's
+# drift-allowlist.txt does not cover; it only fails the harness when
+# DRIFT_FAIL=1. It is found by scraping plan text, so it also fires for the
+# write-only attributes that drift-check.sh already ignores. Setting
+# HARNESS_DRIFT_SCRAPE=verdict lets a log that has drift-check.sh verdict lines
+# be judged by those verdicts instead (see harness/README.md).
+#
+# A drift-check.sh STRICT failure is never a PASS: the strict check fails the
+# lifecycle (FAIL), and a log with a strict `DRIFT: N attrs` line (N > 0) whose
+# lifecycle exited 0 anyway is classified FAIL by harness/classify-log.sh.
 # ---------------------------------------------------------------------------
 # CLASSIFY_LOG: shell fragment (a recipe line may follow it with `;`) that classifies a demo log.
 # Sources harness/classify-log.sh, which reads $$mode, $$logfile, $$exit_code and sets $$status/$$detail.
@@ -287,6 +293,8 @@ harness-classify-selftest:
 	check dev      0 "PASS (drift: 3 attrs)"  "$$DEVOK""$$DR""$$D0"                    "$$DRD; known-drift: 2 attrs"; \
 	check registry 0 "PASS (drift: 5 attrs)"  "$$DR""$$DR2""$$D0"                      "$$DRD; known-drift: 2 attrs"; \
 	check dev      1 FAIL                     "$$DEVOK""$$DS"                          "exit 1; drift: 4 attrs"; \
+	check dev      0 FAIL                     "$$DEVOK""$$DS"                          "strict drift-check reported 4 attrs but the lifecycle exited 0; never a PASS"; \
+	check dev      0 FAIL                     "$$DEVOK""$$DS""SKIPPED: x\n"            "strict drift-check reported 4 attrs but the lifecycle exited 0; never a PASS"; \
 	check dev      1 FAIL                     "$$DEVOK""$$D0"                          "exit 1"; \
 	check dev      0 INVALID                  "$$INST""$$DR"                           ""; \
 	check dev      0 SKIP                     "$$DEVOK""SKIPPED: nothing to do\n""$$DR" "SKIPPED: nothing to do"; \

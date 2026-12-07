@@ -19,8 +19,11 @@
 #   HARNESS_RESULTS_JSONL one-line-per-run file (default terraform/harness-results.jsonl)
 #   HARNESS_RESULTS_TXT   append a "demo,STATUS,detail" CSV line here
 #   DRIFT_FAIL=1          exit 3 when the lifecycle passed but a plan showed
-#                         unexpected (non-allowlisted) changes (status DRIFT; only
-#                         for a log with no drift-check.sh verdict, see below)
+#                         unexpected (non-allowlisted) changes (status DRIFT)
+#   HARNESS_DRIFT_SCRAPE  plan-text (default): status DRIFT comes from scraping the
+#                         plan text in the log. verdict: a log that has drift-check.sh
+#                         `DRIFT: N attrs` verdict lines is judged by them instead
+#                         (they ignore write-only attributes the plan text lists)
 #   KEYFACTOR_ENV_FILE    env file whose secret-looking values are scrubbed
 #                         from anything printed (default ~/.env_kfclab)
 #
@@ -32,7 +35,8 @@
 #
 # Exit code: the lifecycle's own exit code; 130/143 when interrupted;
 # 3 for DRIFT under DRIFT_FAIL=1; 4 for INVALID (dev mode, but terraform
-# installed the registry provider) when the lifecycle itself exited 0.
+# installed the registry provider) and 5 for a strict drift-check.sh failure
+# (`DRIFT: N attrs ... mode=strict`, N > 0), both when the lifecycle itself exited 0.
 umask 077
 demo=${1:?usage: run.sh <demo>}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -114,7 +118,7 @@ if [ -z "$parsed" ]; then parsed='{"log_lines":0,"steps":[],"plans":{"total":0,"
 head=$(git -C "$WORKTREE" rev-parse --short HEAD 2>/dev/null || echo unknown)
 dirty=false
 git -C "$WORKTREE" diff --quiet HEAD 2>/dev/null || dirty=true
-provider_bin=${PROVIDER_BIN:-$WORKTREE/.bin}/terraform-provider-keyfactor
+provider_bin=${PROVIDER_BIN:-$TFDIR/.provider-bin}/terraform-provider-keyfactor
 prov_sha=""
 [ "$mode" = "dev" ] && [ -f "$provider_bin" ] && prov_sha=$(shasum -a 256 "$provider_bin" | cut -c1-12)
 
@@ -149,29 +153,43 @@ jq -n --argjson p "$parsed" \
 
 status=$(jq -r .status "$sumfile")
 
-# Classification shared with `make harness-classify-selftest` (classify-log.sh, sourced: reads mode,
-# logfile, exit_code; sets status, detail). It adds what the parser cannot know: INVALID (PROVIDER_MODE=dev
-# but terraform installed the registry provider), `PASS (drift: N attrs)` and known-drift counts from
-# drift-check.sh's `DRIFT: N attrs` verdict lines. Precedence:
-#   INTERRUPTED / AUTH_PREFLIGHT_FAIL  the parser's (the classifier only sees an exit code)
-#   INVALID                            the classifier's, whatever else the parser found
-#   DRIFT                              the parser's plan-text scrape, but only for a log WITHOUT a drift-check.sh
-#                                      verdict: where drift-check.sh ran, its plan-JSON verdict is authoritative
-#                                      (plan text legitimately lists write-only attributes)
-#   anything else                      the classifier's (PASS / PASS (drift: N attrs) / SKIP / FAIL)
+# Status. The parser's (the statuses above: INTERRUPTED / AUTH_PREFLIGHT_FAIL / FAIL / SKIP / DRIFT / PASS)
+# is the default. classify-log.sh, which `make harness-classify-selftest` also runs (sourced: reads mode,
+# logfile, exit_code; sets status, detail), adds what the parser cannot know and overrides it only here:
+#   INVALID           PROVIDER_MODE=dev but terraform installed the registry provider: the run did not test
+#                     this checkout, whatever the exit code or the parser found
+#   FAIL              a drift-check.sh STRICT check reported N > 0 attrs yet the lifecycle exited 0: a strict
+#                     drift failure is never a PASS (the strict check normally fails the lifecycle itself)
+# and supplies the detail column (known-drift counts) and, for a run the parser found clean,
+# `PASS (drift: N attrs)` when a report-mode drift-check.sh check listed N unlisted attributes.
+# The parser's DRIFT (a plan step with changes the demo's drift-allowlist.txt does not cover) stays the default
+# even where drift-check.sh printed verdict lines, although plan text also lists the write-only attributes
+# that drift-check.sh ignores. HARNESS_DRIFT_SCRAPE=verdict lets a log with verdict lines be judged by them.
 parser_status=$status
-parser_detail=""
-case $parser_status in
-    DRIFT) parser_detail="$(jq -r '.drift | length' "$sumfile") drifting plan step(s)" ;;
-    *)     parser_detail=$parser_status ;;
-esac
 logfile=$log
 exit_code=$rc
 # shellcheck disable=SC1091
 . "$HERE/classify-log.sh"
+classified_status=$status
+classified_detail=$detail
+has_verdicts=false
+grep -q '^DRIFT: [0-9][0-9]* attrs' "$log" && has_verdicts=true
+status=$parser_status
+detail=$classified_detail
 case $parser_status in
-    INTERRUPTED|AUTH_PREFLIGHT_FAIL) status=$parser_status; detail=$parser_detail ;;
-    DRIFT) if [ "$status" != "INVALID" ] && ! grep -q '^DRIFT: [0-9][0-9]* attrs' "$log"; then status=DRIFT; detail=$parser_detail; fi ;;
+    INTERRUPTED|AUTH_PREFLIGHT_FAIL)
+        detail=$parser_status ;;
+    *)
+        if [ "$classified_status" = "INVALID" ]; then
+            status=INVALID
+        elif [ "$classified_status" = "FAIL" ] && [ "$rc" -eq 0 ]; then
+            status=FAIL
+        elif [ "$parser_status" = "DRIFT" ] && ! { [ "${HARNESS_DRIFT_SCRAPE:-plan-text}" = "verdict" ] && $has_verdicts; }; then
+            status=DRIFT
+            detail="$(jq -r '.drift | length' "$sumfile") drifting plan step(s)${classified_detail:+; $classified_detail}"
+        elif [ "$parser_status" = "DRIFT" ] || { [ "$parser_status" = "PASS" ] && [ "${classified_status#PASS (drift}" != "$classified_status" ]; }; then
+            status=$classified_status
+        fi ;;
 esac
 tmpsum=$(mktemp "$sumfile.XXXXXX")
 jq --arg s "$status" --arg d "$detail" '. + {parser_status: .status, status: $s, status_detail: $d}' "$sumfile" > "$tmpsum" && mv "$tmpsum" "$sumfile"
@@ -196,6 +214,7 @@ else
 fi
 
 if [ "$status" = "DRIFT" ] && [ "${DRIFT_FAIL:-0}" = "1" ]; then exit 3; fi
-# INVALID fails the run like FAIL does, even though the lifecycle itself exited 0.
+# INVALID and a strict drift failure fail the run like FAIL does, even though the lifecycle itself exited 0.
 if [ "$status" = "INVALID" ] && [ "$rc" -eq 0 ]; then exit 4; fi
+if [ "$status" = "FAIL" ] && [ "$rc" -eq 0 ]; then exit 5; fi
 exit "$rc"

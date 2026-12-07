@@ -128,6 +128,12 @@
 - fix: `keyfactor_oauth_security_role_claim_association` `Read`/`Create`/`Delete` no longer crash the provider on a transport-level API failure (DNS, connection, or TLS errors). This now surfaces as a normal Terraform diagnostic
 - fix: `Create`/`Delete` no longer panic when the associated role's name, description, or permission set is null on the server
 
+## Name and Value Lookups
+
+### Fixes
+
+- fix: lookups by name or value that contain a backslash or a double quote are now escaped for Command's query language, so the name or value is looked up as itself. This covers security role names, OAuth claim values, certificate collection names, enrollment pattern names, an enrollment pattern data source's `template_short_name`, and the common-name search `keyfactor_certificate` runs to recover an orphaned enrollment. Command treats a backslash as an escape character, so such a value used to fail with `Invalid escaped character` (a role name or claim value like `DOMAIN\user`), or was rejected outright by the provider (a double quote, or a trailing backslash). Known remaining gap: `keyfactor_identity` resolves a declared role name through keyfactor-go-client's `GetSecurityRole`, which still builds its query without escaping, so a role name with a backslash or a quote there is not looked up correctly until that library is fixed.
+
 ## Certificate Authorities
 
 ### Fixes

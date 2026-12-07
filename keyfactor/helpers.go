@@ -589,13 +589,40 @@ func parseRetryAfter(resp *http.Response) time.Duration {
 	return 0
 }
 
-// escapePQLValue escapes a string for safe embedding inside a PQL quoted value.
-// Backslashes must be escaped first so the quote-escape backslashes are not
-// double-escaped.
+// escapePQLValue escapes a string for embedding inside a double-quoted Command query (PQL) string
+// literal: a backslash becomes two backslashes and a double quote becomes a backslash and a double
+// quote. Backslashes are escaped first so the backslashes added for quotes are not escaped again.
+//
+// This is the one rule for every string value the provider puts in a query (see pqlQuote). Command's PQL
+// treats a backslash as an escape character, so a literal backslash must be doubled and a quote must be
+// escaped. Probed against Command 25.5 (kfclab, 2026-12-06, read-only GETs with a QueryString):
+//
+//	Name -eq "Lab \"quoted\" x"     200: an escaped quote parses
+//	Name -eq "null\"                400 "One or more quote symbols are not properly closed": a trailing
+//	                                backslash escapes the closing quote
+//	Name -eq "A\nyCA" (also \a, \()  400 "Invalid escaped character": a backslash before anything
+//	                                other than a backslash or a quote is rejected
+//	IssuedCN -eq "tfprobe\user"     400 "Invalid escaped character u"
+//	ClaimValue -eq "DOMAIN\user"    400 "Invalid escaped character u"
+//	the same with `\\`              200: an escaped backslash parses
+//
+// So a value with a backslash that is sent unescaped fails with "Invalid escaped character", and a quote or
+// a trailing backslash breaks out of the literal. Limit of the evidence: no object on the lab has a
+// backslash in its name, so an escaped backslash was seen to parse but not to match a name that contains one.
+//
+// Known remaining gap: keyfactor-go-client's GetSecurityRole (used by keyfactor_identity role lookups, see
+// resolveDeclaredSecurityRoleByName) builds its `name -eq` query without escaping; it cannot be fixed here.
 func escapePQLValue(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `"`, `\"`)
 	return s
+}
+
+// pqlQuote returns v as a double-quoted PQL string literal, escaped by escapePQLValue. Every string value
+// the provider builds into a QueryString goes through it, so a name or value containing a backslash or a
+// double quote is looked up as itself and cannot change the meaning of the query.
+func pqlQuote(v string) string {
+	return `"` + escapePQLValue(v) + `"`
 }
 
 // check429 returns (true, retryDelay) when httpResp indicates HTTP 429.
@@ -2575,16 +2602,11 @@ func searchCertificatesForOrphanRecovery(
 	sdkClient *keyfactor.APIClient,
 	commonName string,
 ) ([]api.GetCertificateResponse, error) {
-	// Input validation first (no client needed), then client configuration.
-	if err := validatePQLStringLiteral("common name", commonName); err != nil {
-		return nil, fmt.Errorf("orphan-recovery search cannot safely construct a PQL query for this common name: %s; use `terraform import` to adopt the certificate manually if it exists", err.Error())
-	}
-
 	if sdkClient == nil || sdkClient.V1 == nil {
 		return nil, fmt.Errorf("keyfactor SDK client is not configured")
 	}
 
-	query := fmt.Sprintf(`IssuedCN -eq "%s"`, commonName)
+	query := fmt.Sprintf(`IssuedCN -eq %s`, pqlQuote(commonName))
 	var all []api.GetCertificateResponse
 	for page := int32(1); ; page++ {
 		tflog.Debug(ctx, fmt.Sprintf("Querying orphan-recovery candidates for CN '%s', page %d", commonName, page))
@@ -3502,10 +3524,6 @@ func getSecurityClaimByTypeAndValueAndScheme(
 		),
 	)
 
-	if err := validatePQLStringLiteral("claim value", claimValue); err != nil {
-		return nil, false, err
-	}
-
 	claimTypeEnum, err := kfv1.ParseCSSCMSCoreEnumsClaimType(claimType)
 	if err != nil {
 		return nil, false, err
@@ -3516,7 +3534,7 @@ func getSecurityClaimByTypeAndValueAndScheme(
 	api := apiClient.V1.SecurityClaimsApi
 	req := api.
 		NewGetSecurityClaimsRequest(ctx).
-		QueryString(fmt.Sprintf("((ClaimValue -eq \"%s\" and ClaimType -eq %d))", escapePQLValue(claimValue), *claimTypeEnum))
+		QueryString(fmt.Sprintf("((ClaimValue -eq %s and ClaimType -eq %d))", pqlQuote(claimValue), *claimTypeEnum))
 
 	response, _, err := api.GetSecurityClaimsExecute(req)
 
@@ -3560,20 +3578,6 @@ func securityClaimDataSourceReadError(err error, claimType, claimValue, authenti
 	}
 	return "Error reading OAuth security claim",
 		fmt.Sprintf("Error while trying to read OAuth security claim '%s' with claimType '%s' for scheme '%s' from Keyfactor. Read failed. %s", claimValue, claimType, authenticationScheme, err.Error())
-}
-
-// validatePQLStringLiteral rejects values that cannot be safely embedded in a double-quoted
-// Command query (PQL) string literal. Command's escaping rules are unverified, so this is
-// deliberately conservative: it rejects double quotes and a trailing backslash (which could
-// escape the closing quote).
-func validatePQLStringLiteral(field, v string) error {
-	if strings.Contains(v, `"`) {
-		return fmt.Errorf("%s %q contains a double quote, which cannot be safely used in a Command query", field, v)
-	}
-	if strings.HasSuffix(v, `\`) {
-		return fmt.Errorf("%s %q ends with a backslash, which cannot be safely used in a Command query", field, v)
-	}
-	return nil
 }
 
 // pickPreferExactCase is the matching rule shared by the claim and role selectors. candidate reports
@@ -3711,14 +3715,10 @@ func getSecurityRoleByName(
 ) (role *kfv2.SecuritySecurityRolesSecurityRoleQueryResponse, caseInsensitive bool, err error) {
 	tflog.Debug(ctx, fmt.Sprintf("Getting security role from remote source. Role Name: %s", roleName))
 
-	if err := validatePQLStringLiteral("security role name", roleName); err != nil {
-		return nil, false, err
-	}
-
 	api := apiClient.V2.SecurityRolesApi
 	req := api.
 		NewGetSecurityRolesRequest(ctx).
-		QueryString(fmt.Sprintf("((Name -eq \"%s\"))", escapePQLValue(roleName)))
+		QueryString(fmt.Sprintf("((Name -eq %s))", pqlQuote(roleName)))
 
 	response, _, err := req.Execute()
 
@@ -3753,7 +3753,7 @@ func getCertificateCollectionByName(
 	api := apiClient.V1.CertificateCollectionApi
 	req := api.
 		NewGetCertificateCollectionsRequest(ctx).
-		QueryString(fmt.Sprintf(`((Name -eq "%s"))`, escapePQLValue(collectionName)))
+		QueryString(fmt.Sprintf("((Name -eq %s))", pqlQuote(collectionName)))
 
 	response, _, err := req.Execute()
 	if err != nil {
@@ -3779,7 +3779,7 @@ func getEnrollmentPatternByName(
 	api := apiClient.V1.EnrollmentPatternApi
 	req := api.
 		NewGetEnrollmentPatternsRequest(ctx).
-		QueryString(fmt.Sprintf(`((Name -eq "%s"))`, escapePQLValue(patternName)))
+		QueryString(fmt.Sprintf("((Name -eq %s))", pqlQuote(patternName)))
 
 	response, _, err := req.Execute()
 	if err != nil {

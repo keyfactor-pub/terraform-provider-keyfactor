@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	kfv1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
+	"github.com/Keyfactor/keyfactor-go-client/v3/api"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -694,14 +695,35 @@ func (r dataSourceEnrollmentPattern) Read(
 	}
 
 	// Enrollment Fields
-	// The SDK's EnrollmentPatternsEnrollmentPatternFieldResponse only
-	// carries Name, DataType, and Options -- the remaining fields
-	// (Id, DefaultValue, Validation, Enrollment, Message, DependsOn,
-	// DependsOnValue, Hint) are not returned by the listing endpoint
-	// and are set to Null here.
+	// The SDK's EnrollmentPatternsEnrollmentPatternFieldResponse (the model
+	// of both the listing and the GET-by-id endpoints) only carries Name,
+	// DataType and Options, but the attributes documented as read-only
+	// outputs include the remaining fields (Id, DefaultValue, Validation,
+	// Enrollment, Message, DependsOn, DependsOnValue, Hint). The go-client's
+	// GET-by-id model carries all of them, so once the pattern has been
+	// selected its fields are read from there (one extra GET, only for a
+	// pattern that has enrollment fields) and every field is populated, as
+	// before the listing moved to the SDK.
 	result.EnrollmentFields = &[]EnrollmentPatternField{}
 	if len(targetPattern.EnrollmentFields) > 0 {
-		tflog.Debug(ctx, "Handling enrollment fields")
+		full, getErr := r.p.client.GetEnrollmentPattern(int(targetPattern.GetId()))
+		if getErr != nil {
+			response.Diagnostics.AddError(
+				"Error reading enrollment pattern fields from Keyfactor.",
+				fmt.Sprintf("Error reading enrollment pattern '%d' to get its enrollment fields: %s", targetPattern.GetId(), getErr.Error()),
+			)
+			return
+		}
+		if full != nil && len(full.EnrollmentFields) > 0 {
+			tflog.Debug(ctx, "Handling enrollment fields (full model, by ID)")
+			erFields := enrollmentFieldsFromClientResponse(full.EnrollmentFields)
+			result.EnrollmentFields = &erFields
+		}
+	}
+	if len(*result.EnrollmentFields) == 0 && len(targetPattern.EnrollmentFields) > 0 {
+		// The by-ID response listed none although the listing did: keep what the listing carries
+		// (name, data type, options) rather than dropping the fields.
+		tflog.Debug(ctx, "Handling enrollment fields (listing model)")
 		var erFields []EnrollmentPatternField
 		for _, field := range targetPattern.EnrollmentFields {
 			var optList types.List
@@ -772,6 +794,34 @@ func (r dataSourceEnrollmentPattern) Read(
 	if response.Diagnostics.HasError() {
 		return
 	}
+}
+
+// enrollmentFieldsFromClientResponse maps the enrollment fields of a go-client GET-by-id response (the model
+// that carries every field: Id, DefaultValue, Validation, Enrollment, Message, DependsOn, DependsOnValue and
+// Hint, not just Name/DataType/Options) to the data source's enrollment_fields. A zero Id/Enrollment/DataType
+// and an empty string are null, as the data source did before its listing moved to the SDK.
+func enrollmentFieldsFromClientResponse(fields []api.EnrollmentPatternFieldResponse) []EnrollmentPatternField {
+	out := make([]EnrollmentPatternField, 0, len(fields))
+	for _, field := range fields {
+		out = append(out, EnrollmentPatternField{
+			Id:           types.Int64{Value: int64(field.Id), Null: isNullId(field.Id)},
+			Name:         types.String{Value: field.Name, Null: isNullString(field.Name)},
+			DefaultValue: types.String{Value: field.DefaultValue, Null: isNullString(field.DefaultValue)},
+			Validation:   types.String{Value: field.Validation, Null: isNullString(field.Validation)},
+			Enrollment:   types.Int64{Value: int64(field.Enrollment), Null: isNullId(field.Enrollment)},
+			Message:      types.String{Value: field.Message, Null: isNullString(field.Message)},
+			Options: types.List{
+				ElemType: types.StringType,
+				Elems:    convertStringArrayToTerraform(field.Options),
+				Null:     len(field.Options) == 0,
+			},
+			DependsOn:      types.String{Value: field.DependsOn, Null: isNullString(field.DependsOn)},
+			DependsOnValue: types.String{Value: field.DependsOnValue, Null: isNullString(field.DependsOnValue)},
+			DataType:       types.Int64{Value: int64(field.DataType), Null: isNullId(field.DataType)},
+			Hint:           types.String{Value: field.Hint, Null: isNullString(field.Hint)},
+		})
+	}
+	return out
 }
 
 // sdkAlgorithmDataToTf converts a single SDK AlgorithmDataResponse entry

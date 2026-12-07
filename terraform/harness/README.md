@@ -32,7 +32,8 @@ exited 0).
 
 Status: `PASS | FAIL | SKIP | DRIFT | INTERRUPTED | AUTH_PREFLIGHT_FAIL`, plus `INVALID` and
 `PASS (drift: N attrs)` from `classify-log.sh`, the classifier `make harness-classify-selftest` also runs. The
-wrapper's own status is the default; `classify-log.sh` overrides it only for:
+wrapper's own status is the default; `classify-log.sh` overrides it for the cases below and, for a log that has
+`drift-check.sh` verdict lines, for the plan-text `DRIFT` (see Drift):
 
 * `INVALID`: `PROVIDER_MODE=dev` but the log shows terraform installing `keyfactor-pub/keyfactor` from the registry
   (the run did not test this checkout), whatever the exit code. Exit code 4 when the lifecycle itself exited 0.
@@ -54,16 +55,17 @@ validate/show/output. `terraform state rm` accepts none of them.
 
 ## Drift
 
-Two mechanisms. The plan-text scrape described below is the default.
+Two mechanisms, chosen per log by `HARNESS_DRIFT_SCRAPE` (default `verdict`):
 
-1. **Plan-text scrape (default).** Status `DRIFT` is reported as described below, whatever else the log holds.
-2. **`drift-check.sh` verdicts.** Every demo's `drift-check` is strict (plan JSON, write-only allowlist,
-   referenced known-drift lists) and its `post-import-check` is report-mode; both print
-   `DRIFT: N attrs not allowlisted (...)` verdict lines. They are always used for `INVALID`-style overrides
-   above (a strict failure is never a PASS). Plan text also lists the write-only attributes that
-   `drift-check.sh` ignores, so with the default every such demo shows `DRIFT` unless its
-   `drift-allowlist.txt` covers them. `HARNESS_DRIFT_SCRAPE=verdict` lets a log that has verdict lines be
-   judged by them (`PASS`, `PASS (drift: N attrs)` or, for strict N > 0, `FAIL`) instead of by its plan text.
+1. **`drift-check.sh` verdicts (the default for a log that has them).** Every demo's `drift-check` is strict
+   (plan JSON, write-only allowlist, referenced known-drift lists) and its `post-import-check` is report-mode;
+   both print `DRIFT: N attrs not allowlisted (...)` verdict lines. A log with such lines is judged by them:
+   `PASS`, `PASS (drift: N attrs)` (report-mode N > 0), or `FAIL` for a strict N > 0 (never a PASS). Plan text
+   also lists the write-only attributes that `drift-check.sh` ignores, so it is not re-judged.
+2. **Plan-text scrape.** A log with NO verdict line is judged by scraping its plan text (the rest of this
+   section): status `DRIFT`. `HARNESS_DRIFT_SCRAPE=plan-text` applies the scrape to every log, even where
+   verdict lines exist (then every demo whose plan text lists write-only attributes shows `DRIFT`, unless its
+   `drift-allowlist.txt` covers them).
 
 `drift-check` (and the plan after each update) used to be a plain `terraform plan`, so the lifecycle exits 0
 even when the plan shows changes. The parser reads every `terraform plan` step in the log (`Plan: N to

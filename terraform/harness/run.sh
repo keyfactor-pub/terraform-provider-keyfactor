@@ -20,10 +20,12 @@
 #   HARNESS_RESULTS_TXT   append a "demo,STATUS,detail" CSV line here
 #   DRIFT_FAIL=1          exit 3 when the lifecycle passed but a plan showed
 #                         unexpected (non-allowlisted) changes (status DRIFT)
-#   HARNESS_DRIFT_SCRAPE  plan-text (default): status DRIFT comes from scraping the
-#                         plan text in the log. verdict: a log that has drift-check.sh
-#                         `DRIFT: N attrs` verdict lines is judged by them instead
-#                         (they ignore write-only attributes the plan text lists)
+#   HARNESS_DRIFT_SCRAPE  verdict (default): a log that has drift-check.sh `DRIFT: N attrs`
+#                         verdict lines is judged by them (PASS, PASS (drift: N attrs),
+#                         FAIL for a strict N > 0); they ignore the write-only attributes
+#                         that plan text lists. A log with no verdict line is judged by
+#                         scraping its plan text (status DRIFT). plan-text: always scrape
+#                         the plan text, even where verdict lines exist
 #   KEYFACTOR_ENV_FILE    env file whose secret-looking values are scrubbed
 #                         from anything printed (default ~/.env_kfclab)
 #
@@ -162,9 +164,9 @@ status=$(jq -r .status "$sumfile")
 #                     drift failure is never a PASS (the strict check normally fails the lifecycle itself)
 # and supplies the detail column (known-drift counts) and, for a run the parser found clean,
 # `PASS (drift: N attrs)` when a report-mode drift-check.sh check listed N unlisted attributes.
-# The parser's DRIFT (a plan step with changes the demo's drift-allowlist.txt does not cover) stays the default
-# even where drift-check.sh printed verdict lines, although plan text also lists the write-only attributes
-# that drift-check.sh ignores. HARNESS_DRIFT_SCRAPE=verdict lets a log with verdict lines be judged by them.
+# The parser's DRIFT (a plan step with changes the demo's drift-allowlist.txt does not cover) applies to a log
+# with no drift-check.sh verdict line. Where drift-check.sh printed verdict lines they decide (plan text also
+# lists the write-only attributes drift-check.sh ignores), unless HARNESS_DRIFT_SCRAPE=plan-text.
 parser_status=$status
 logfile=$log
 exit_code=$rc
@@ -184,7 +186,7 @@ case $parser_status in
             status=INVALID
         elif [ "$classified_status" = "FAIL" ] && [ "$rc" -eq 0 ]; then
             status=FAIL
-        elif [ "$parser_status" = "DRIFT" ] && ! { [ "${HARNESS_DRIFT_SCRAPE:-plan-text}" = "verdict" ] && $has_verdicts; }; then
+        elif [ "$parser_status" = "DRIFT" ] && ! { [ "${HARNESS_DRIFT_SCRAPE:-verdict}" = "verdict" ] && $has_verdicts; }; then
             status=DRIFT
             detail="$(jq -r '.drift | length' "$sumfile") drifting plan step(s)${classified_detail:+; $classified_detail}"
         elif [ "$parser_status" = "DRIFT" ] || { [ "$parser_status" = "PASS" ] && [ "${classified_status#PASS (drift}" != "$classified_status" ]; }; then

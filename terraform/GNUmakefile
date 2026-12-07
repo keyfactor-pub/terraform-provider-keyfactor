@@ -200,13 +200,13 @@ $(foreach demo,$(DEMOS),$(eval $(call DEMO_TARGET,$(demo))))
 # visible without changing the status. A FAIL gets "; drift: N attrs" when
 # its log shows N > 0.
 #
-# Status DRIFT (harness/run.sh's own, the default): lifecycle exited 0 but a
-# `terraform plan` step in the log showed changes that the demo's
-# drift-allowlist.txt does not cover; it only fails the harness when
-# DRIFT_FAIL=1. It is found by scraping plan text, so it also fires for the
-# write-only attributes that drift-check.sh already ignores. Setting
-# HARNESS_DRIFT_SCRAPE=verdict lets a log that has drift-check.sh verdict lines
-# be judged by those verdicts instead (see harness/README.md).
+# Status DRIFT (harness/run.sh's own): lifecycle exited 0 but a `terraform plan`
+# step in the log showed changes that the demo's drift-allowlist.txt does not
+# cover; it only fails the harness when DRIFT_FAIL=1. It is found by scraping plan
+# text, so it applies to a log with NO drift-check.sh verdict line: where
+# drift-check.sh ran, its verdicts decide (plan text also lists the write-only
+# attributes drift-check.sh ignores). HARNESS_DRIFT_SCRAPE=plan-text scrapes plan
+# text even where verdict lines exist (see harness/README.md).
 #
 # A drift-check.sh STRICT failure is never a PASS: the strict check fails the
 # lifecycle (FAIL), and a log with a strict `DRIFT: N attrs` line (N > 0) whose

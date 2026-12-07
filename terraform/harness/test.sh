@@ -204,25 +204,40 @@ runabs "$T/invalid.log" 0 invalid_demo > "$T/out.invalid" 2>&1; rc=$?
 check "invalid: stdout says INVALID" grep -q '^HARNESS invalid_demo INVALID ' "$T/out.invalid"
 runabs "$T/invalid.log" 0 invalid_reg_demo HARNESS_MODE=registry > "$T/out.invalid.reg" 2>&1; rc=$?
 [ $rc -eq 0 ] && check "invalid: the same log in registry mode is a PASS" grep -q '^HARNESS invalid_reg_demo PASS ' "$T/out.invalid.reg" || bad "invalid: registry mode exit $rc, want 0"
-# the parser's DRIFT stays the default even next to drift-check.sh verdict lines (the plan text lists the
-# write-only attributes drift-check.sh ignores); HARNESS_DRIFT_SCRAPE=verdict lets the verdicts decide
+# a log with drift-check.sh verdict lines is judged by them (HARNESS_DRIFT_SCRAPE=verdict, the default): the
+# plan text lists the write-only attributes drift-check.sh ignores, so it is not re-judged as DRIFT
 { cat "$FIX/drift.log"; printf 'DRIFT: 0 attrs not allowlisted (check=drift-check mode=strict known=0 allowlisted=2 structural=0)\n'; } > "$T/verdict.log"
-runabs "$T/verdict.log" 0 verdict_demo > "$T/out.verdict" 2>&1; rc=$?
-[ $rc -eq 0 ] && ok "verdict: default keeps #227's plan-text DRIFT (exit 0)" || bad "verdict: exit $rc, want 0"
-check "verdict: status is DRIFT by default" grep -q '^HARNESS verdict_demo DRIFT ' "$T/out.verdict"
-runabs "$T/verdict.log" 0 verdict_demo DRIFT_FAIL=1 > "$T/out.verdict2" 2>&1; rc=$?
-[ $rc -eq 3 ] && ok "verdict: DRIFT_FAIL=1 still exits 3 by default" || bad "verdict: DRIFT_FAIL=1 exit $rc, want 3"
-runabs "$T/verdict.log" 0 verdict_demo HARNESS_DRIFT_SCRAPE=verdict DRIFT_FAIL=1 > "$T/out.verdict3" 2>&1; rc=$?
-[ $rc -eq 0 ] && ok "verdict: HARNESS_DRIFT_SCRAPE=verdict lets a clean drift-check.sh verdict win (exit 0)" || bad "verdict: HARNESS_DRIFT_SCRAPE=verdict exit $rc, want 0"
-check "verdict: ... and the status is PASS" grep -q '^HARNESS verdict_demo PASS ' "$T/out.verdict3"
+runabs "$T/verdict.log" 0 verdict_demo DRIFT_FAIL=1 > "$T/out.verdict" 2>&1; rc=$?
+[ $rc -eq 0 ] && ok "verdict: by default a clean drift-check.sh verdict wins over plan-text drift (DRIFT_FAIL=1 exits 0)" || bad "verdict: exit $rc, want 0"
+check "verdict: ... and the status is PASS" grep -q '^HARNESS verdict_demo PASS ' "$T/out.verdict"
+runabs "$T/verdict.log" 0 verdict_demo HARNESS_DRIFT_SCRAPE=verdict DRIFT_FAIL=1 > "$T/out.verdict1" 2>&1; rc=$?
+[ $rc -eq 0 ] && ok "verdict: HARNESS_DRIFT_SCRAPE=verdict is the same as the default" || bad "verdict: explicit verdict exit $rc, want 0"
+# ... and plan-text is selectable explicitly: the plan text is scraped even where verdict lines exist
+runabs "$T/verdict.log" 0 verdict_demo HARNESS_DRIFT_SCRAPE=plan-text > "$T/out.verdict2" 2>&1; rc=$?
+[ $rc -eq 0 ] && ok "plan-text: DRIFT does not fail the run by default (exit 0)" || bad "plan-text: exit $rc, want 0"
+check "plan-text: status is DRIFT" grep -q '^HARNESS verdict_demo DRIFT ' "$T/out.verdict2"
+runabs "$T/verdict.log" 0 verdict_demo HARNESS_DRIFT_SCRAPE=plan-text DRIFT_FAIL=1 > "$T/out.verdict3" 2>&1; rc=$?
+[ $rc -eq 3 ] && ok "plan-text: DRIFT_FAIL=1 exits 3" || bad "plan-text: DRIFT_FAIL=1 exit $rc, want 3"
+# a log with NO verdict line is judged by its plan text whatever the setting
+runabs "$FIX/drift.log" 0 noverdict_demo DRIFT_FAIL=1 > "$T/out.noverdict" 2>&1; rc=$?
+[ $rc -eq 3 ] && ok "no verdict line: the plan-text scrape applies (DRIFT_FAIL=1 exits 3)" || bad "no verdict line: exit $rc, want 3"
+check "no verdict line: status is DRIFT" grep -q '^HARNESS noverdict_demo DRIFT ' "$T/out.noverdict"
+# report-mode drift in the verdicts is carried into the status of a log whose plan text also shows changes
+{ cat "$FIX/drift.log"; printf 'DRIFT: 3 attrs not allowlisted (check=post-import mode=report known=2 allowlisted=1 structural=0)\n'; } > "$T/verdict.rep.log"
+runabs "$T/verdict.rep.log" 0 verdict_rep_demo > "$T/out.verdict.rep" 2>&1; rc=$?
+[ $rc -eq 0 ] && ok "verdict: report-mode drift does not fail the run" || bad "verdict: report-mode exit $rc, want 0"
+check "verdict: report-mode drift is PASS (drift: 3 attrs)" grep -q '^HARNESS verdict_rep_demo PASS (drift: 3 attrs) ' "$T/out.verdict.rep"
 # a strict drift-check.sh failure is never a PASS, even if the lifecycle exited 0
 { cat "$FIX/green.log"; printf 'DRIFT: 4 attrs not allowlisted (check=drift-check mode=strict known=1 allowlisted=0 structural=0)\n'; } > "$T/strictfail.log"
 runabs "$T/strictfail.log" 0 strict_demo > "$T/out.strict" 2>&1; rc=$?
 [ $rc -eq 5 ] && ok "strict: a strict drift verdict with N > 0 exits 5 although the lifecycle exited 0" || bad "strict: exit $rc, want 5"
 check "strict: status is FAIL, never PASS" grep -q '^HARNESS strict_demo FAIL ' "$T/out.strict"
 check "strict: the summary says why" grep -q '^status: strict drift-check reported 4 attrs' "$T/out.strict"
-runabs "$T/strictfail.log" 0 strict_demo HARNESS_DRIFT_SCRAPE=verdict > "$T/out.strict2" 2>&1; rc=$?
-[ $rc -eq 5 ] && check "strict: HARNESS_DRIFT_SCRAPE=verdict does not hide it" grep -q '^HARNESS strict_demo FAIL ' "$T/out.strict2" || bad "strict (verdict mode): exit $rc, want 5"
+runabs "$T/strictfail.log" 0 strict_demo HARNESS_DRIFT_SCRAPE=plan-text > "$T/out.strict2" 2>&1; rc=$?
+[ $rc -eq 5 ] && check "strict: HARNESS_DRIFT_SCRAPE=plan-text does not hide it" grep -q '^HARNESS strict_demo FAIL ' "$T/out.strict2" || bad "strict (plan-text mode): exit $rc, want 5"
+{ cat "$FIX/drift.log"; printf 'DRIFT: 4 attrs not allowlisted (check=drift-check mode=strict known=1 allowlisted=0 structural=0)\n'; } > "$T/strictfail.drift.log"
+runabs "$T/strictfail.drift.log" 0 strict_drift_demo > "$T/out.strict4" 2>&1; rc=$?
+[ $rc -eq 5 ] && check "strict: a strict failure next to plan-text drift is FAIL, not DRIFT" grep -q '^HARNESS strict_drift_demo FAIL ' "$T/out.strict4" || bad "strict + plan-text drift: exit $rc, want 5"
 # report-mode drift reported by drift-check.sh on a run the parser found clean is carried into the status
 { cat "$FIX/green.log"; printf 'DRIFT: 3 attrs not allowlisted (check=post-import mode=report known=2 allowlisted=1 structural=0)\n'; } > "$T/reportdrift.log"
 runabs "$T/reportdrift.log" 0 rdrift_demo > "$T/out.rdrift" 2>&1; rc=$?

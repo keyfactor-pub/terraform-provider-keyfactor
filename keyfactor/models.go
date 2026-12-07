@@ -102,6 +102,16 @@ type OAuthSecurityRoleClaimAssociation struct {
 	ClaimID types.Int64  `tfsdk:"claim_id"` // ID of the OAuth security claim to be associated with the OAuth security role.
 }
 
+// EnrollmentPatternRoleBinding is the Terraform state model for
+// keyfactor_enrollment_pattern_role_binding. ID is the composite key
+// "<enrollment_pattern_name>//<role_name>", a stable import handle that
+// practitioners hold without needing internal server IDs.
+type EnrollmentPatternRoleBinding struct {
+	ID                    types.String `tfsdk:"id"`
+	EnrollmentPatternName types.String `tfsdk:"enrollment_pattern_name"`
+	RoleName              types.String `tfsdk:"role_name"`
+}
+
 // CommandCertificate represents a certificate entity in Keyfactor.
 //
 // NOTE: This struct has two ID-related fields due to a Terraform testing framework requirement:
@@ -300,16 +310,18 @@ type CertificateAutoRenewConfig struct {
 
 // CommandCertificateDeployment represents a deployment of a certificate to a store.
 type CommandCertificateDeployment struct {
-	ID                types.String `tfsdk:"id"`                   // ID represents the unique identifier for the certificate deployment resource.
-	CertificateId     types.Int64  `tfsdk:"certificate_id"`       // CertificateId represents the unique identifier for the certificate being deployed.
-	CertificateAlias  types.String `tfsdk:"certificate_alias"`    // CertificateAlias specifies the alias for the certificate being deployed in the store.
-	StoreId           types.String `tfsdk:"certificate_store_id"` // ID of the store where the certificate is deployed.
-	KeyPassword       types.String `tfsdk:"key_password"`         // KeyPassword represents the password for the private key associated with the certificate being deployed.
-	JobParameters     types.Map    `tfsdk:"job_parameters"`       // JobParameters represents additional parameters for the certificate deployment job as a map of key-value pairs.
-	Overwrite         types.Bool   `tfsdk:"overwrite"`            // Overwrite specifies whether an existing certificate should be overwritten during deployment.
-	Redeploy          types.Bool   `tfsdk:"redeploy"`             // Redeploy: changing it to true replaces the deployment; it has no other effect (an already-deployed certificate is adopted regardless).
-	SkipRemoval       types.Bool   `tfsdk:"skip_removal"`         // SkipRemoval specifies whether the removal of the certificate from the store should be skipped during undeployment.
-	IncludePrivateKey types.Bool   `tfsdk:"include_private_key"`  // IncludePrivateKey specifies whether the private key is deployed with the certificate. Defaults to true.
+	ID                 types.String `tfsdk:"id"`                   // ID represents the unique identifier for the certificate deployment resource.
+	CertificateId      types.Int64  `tfsdk:"certificate_id"`       // CertificateId represents the unique identifier for the certificate being deployed.
+	CertificateAlias   types.String `tfsdk:"certificate_alias"`    // CertificateAlias specifies the alias for the certificate being deployed in the store.
+	StoreId            types.String `tfsdk:"certificate_store_id"` // ID of the store where the certificate is deployed.
+	KeyPassword        types.String `tfsdk:"key_password"`         // KeyPassword represents the password for the private key associated with the certificate being deployed.
+	JobParameters      types.Map    `tfsdk:"job_parameters"`       // JobParameters represents additional parameters for the certificate deployment job as a map of key-value pairs.
+	Overwrite          types.Bool   `tfsdk:"overwrite"`            // Overwrite specifies whether an existing certificate should be overwritten during deployment.
+	Redeploy           types.Bool   `tfsdk:"redeploy"`             // Redeploy: changing it to true replaces the deployment; it has no other effect (an already-deployed certificate is adopted regardless).
+	SkipRemoval        types.Bool   `tfsdk:"skip_removal"`         // SkipRemoval specifies whether the removal of the certificate from the store should be skipped during undeployment.
+	IncludePrivateKey  types.Bool   `tfsdk:"include_private_key"`  // IncludePrivateKey specifies whether the private key is deployed with the certificate. Defaults to true.
+	MaxInventoryWait   types.Int64  `tfsdk:"max_inventory_wait"`   // MaxInventoryWait controls how long (in seconds) to wait for inventory confirmation. Null = indefinite; 0 = skip verification; >0 = timeout in seconds.
+	InventoryConfirmed types.Bool   `tfsdk:"inventory_confirmed"`  // InventoryConfirmed is true once the store inventory (or the certificate's locations) has shown the certificate in the store at least once for this deployment. Until then Read never reports the deployment as removed from the store.
 }
 
 // CSRCertificate represents a certificate provisioned via a CSR in Keyfactor.
@@ -426,6 +438,7 @@ type CertificateTemplateRoleBinding struct {
 
 type CertificateEnrollmentPattern struct {
 	Identifier             types.String                       `tfsdk:"identifier"`
+	TemplateShortName      types.String                       `tfsdk:"template_short_name"`
 	ID                     types.Int64                        `tfsdk:"id"`
 	Name                   types.String                       `tfsdk:"name"`
 	Description            types.String                       `tfsdk:"description"`

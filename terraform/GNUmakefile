@@ -11,15 +11,17 @@
 ##   PROVIDER_MODE=registry (default) -- plain `terraform`, real init from
 ##     the public registry (keyfactor-pub/keyfactor). This is what
 ##     `harness`/`harness-registry` use.
-##   PROVIDER_MODE=dev -- TF_CLI_CONFIG_FILE=.terraformrc with dev_overrides
-##     pointing at PROVIDER_BIN (default <checkout>/.bin, a provider binary
-##     built from this checkout in module mode; see demo-common.mk). This is
-##     what `harness-dev` uses. `<demo>-lifecycle` runs `make build` first and
-##     each demo's `init` writes the .terraformrc itself (target `terraformrc`
-##     in demo-common.mk), so a fresh clone or worktree needs no hand-made file.
-##     Dev mode fails closed: a missing binary stops the demo, `init` fails when
-##     terraform installs keyfactor-pub/keyfactor from the registry, and the
-##     harness classifies a log containing that install as INVALID, not PASS.
+##   PROVIDER_MODE=dev -- TF_CLI_CONFIG_FILE=terraform/.terraformrc.dev
+##     (GENERATED at make-parse time) with dev_overrides pointing at THIS
+##     worktree's terraform/.provider-bin (never the shared ~/go/bin, so a run
+##     cannot silently test another worktree's build). The provider is built
+##     there in module mode (GOWORK=off GOFLAGS=-mod=readonly: the versions
+##     pinned in go.mod, no vendor/ and no go.work); see demo-common.mk. This is
+##     what `harness-dev` uses; each demo's `make build` runs first.
+##     Dev mode fails closed: a missing binary stops the demo (target
+##     `terraformrc`, which `init` and every `lifecycle` depend on), `init`
+##     fails when terraform installs keyfactor-pub/keyfactor from the registry,
+##     and the harness classifies a log containing that install as INVALID, not PASS.
 ##
 ## Usage:
 ##   make harness              # PROVIDER_MODE=registry, all demos
@@ -36,11 +38,40 @@
 ## is STRICT (fails on any planned change that is not a write-only attribute or documented known
 ## drift), and demos with a reconcile step run a report-only `post-import-check` between import-all
 ## and reconcile. Documented known drift lives in terraform/known-drift/ and <demo>/known-drift.txt;
-## the harness CSV shows report-mode drift as `PASS (drift: N attrs)` (see CLASSIFY_LOG below).
+## the harness CSV shows report-mode drift as `PASS (drift: N attrs)` (see harness/classify-log.sh).
+##
+## Quiet / agent-friendly (harness/README.md has the details):
+##   make <demo>-run                # full log -> .harness-logs/, ~8-line summary on stdout
+##   make harness-run               # same for every demo, plus a results table
+##   make <demo>-cleanup            # destroy what this worktree's state still tracks
+##   make harness-test              # offline tests of the parser/redactor/wrapper
+##   DRIFT_FAIL=1 make <demo>-run   # status DRIFT (plan changes) exits 3 instead of 0
 
 SHELL := /bin/bash
 PROVIDER_MODE ?= registry
 RESULTS_FILE  := $(CURDIR)/harness-results.txt
+HARNESS_DIR   := $(CURDIR)/harness
+# Kept out of recipe text on purpose: a recipe line that literally contains
+# $(MAKE) is executed even under `make -n`; going through a variable keeps
+# `make -n <demo>-run` / `-cleanup` truly dry.
+HARNESS_MAKE  := $(MAKE)
+SUFFIX        ?= _TF
+# DRIFT_FAIL=1 turns status DRIFT (lifecycle green, but a `terraform plan`
+# step showed changes not covered by the demo's drift-allowlist.txt) into a
+# non-zero exit (3) for <demo>-run / harness. Default 0: DRIFT is reported
+# loudly in the summary and the results table but does not fail the run.
+DRIFT_FAIL    ?= 0
+# 1 = `make harness` streams every demo's full output (as it always did);
+# `make harness-run` sets 0 (log to file, compact summary per demo).
+HARNESS_VERBOSE ?= 1
+
+# Demos whose terraform state tracks SHARED lab objects (imported, not
+# created) and which therefore must never be auto-destroyed on failure.
+# Their own lab-destroy is already a SKIPPED no-op (prevent_destroy). Every
+# other demo creates its resources with the demo's SUFFIX in its own local
+# state, so destroying that state cleans up only what the demo made.
+NO_CLEANUP_REASON_certificate_authority_demo := imports the shared lab CA (prevent_destroy); never destroyed by design
+NO_CLEANUP_REASON_certificate_template_demo  := imports shared lab certificate templates; never destroyed by design
 
 # ---------------------------------------------------------------------------
 # All demos in the harness, in a stable, deliberate run order: cheap/fast
@@ -90,24 +121,55 @@ DEMOS := \
 	release_validation_demo
 
 # ---------------------------------------------------------------------------
-# Per-demo lifecycle targets: `make <demo>-lifecycle` builds the provider (in
-# dev mode) and runs that demo's own `make lifecycle`.
+# Per-demo targets (generated for every demo in DEMOS):
+#   <demo>-lifecycle  build (dev) + init + the demo's own `make lifecycle`, holding a
+#                     cross-worktree per-demo lock (harness/with-lock.sh). If the
+#                     lifecycle FAILS, <demo>-cleanup runs automatically and the
+#                     ORIGINAL exit code is preserved.
+#   <demo>-cleanup    destroy whatever this worktree's local state still tracks for
+#                     the demo (harness/cleanup.sh). Safe to run by hand.
+#   <demo>-run        quiet wrapper: full log -> .harness-logs/, compact summary
+#                     on stdout, summary JSON + harness-results.jsonl (harness/run.sh)
 # ---------------------------------------------------------------------------
 define DEMO_TARGET
-.PHONY: $(1)-lifecycle
+.PHONY: $(1)-lifecycle $(1)-lifecycle-body $(1)-cleanup $(1)-run
 $(1)-lifecycle:
+	@$(HARNESS_DIR)/with-lock.sh $(1) $(MAKE) $(1)-lifecycle-body PROVIDER_MODE=$(PROVIDER_MODE)
+
+$(1)-lifecycle-body:
 	@echo "=============================================================="
 	@echo "==> $(1) (PROVIDER_MODE=$(PROVIDER_MODE))"
 	@echo "=============================================================="
+	@$(MAKE) -C $(1) lab-env-check
 	@if [ "$(PROVIDER_MODE)" = "dev" ]; then $(MAKE) -C $(1) build; fi
 	$(MAKE) -C $(1) init PROVIDER_MODE=$(PROVIDER_MODE)
-	$(MAKE) -C $(1) lifecycle PROVIDER_MODE=$(PROVIDER_MODE)
+	@$(MAKE) -C $(1) lifecycle PROVIDER_MODE=$(PROVIDER_MODE); rc=$$$$?; \
+	 if [ $$$$rc -ne 0 ]; then \
+	   echo "==> $(1): lifecycle FAILED (exit $$$$rc); cleaning up whatever this worktree state still tracks"; \
+	   $(MAKE) $(1)-cleanup PROVIDER_MODE=$(PROVIDER_MODE); crc=$$$$?; \
+	   echo "==> $(1): cleanup exit $$$$crc; propagating the lifecycle exit code $$$$rc"; \
+	 fi; \
+	 chmod -f 600 $(1)/tf_state.json $(1)/terraform.tfstate* 2>/dev/null; \
+	 exit $$$$rc
+
+$(1)-cleanup:
+	@HARNESS_NO_CLEANUP_REASON='$(NO_CLEANUP_REASON_$(1))' $(HARNESS_DIR)/cleanup.sh $(1) '$(HARNESS_MAKE)' $(PROVIDER_MODE)
+
+$(1)-run:
+	@HARNESS_MODE=$(PROVIDER_MODE) HARNESS_SUFFIX='$(SUFFIX)' HARNESS_MAKE='$(HARNESS_MAKE)' DRIFT_FAIL=$(DRIFT_FAIL) $(HARNESS_DIR)/run.sh $(1)
 endef
 $(foreach demo,$(DEMOS),$(eval $(call DEMO_TARGET,$(demo))))
 
 # ---------------------------------------------------------------------------
 # Aggregate harness: run every demo's lifecycle, continue past failures,
-# record PASS/FAIL/SKIP/INVALID per demo, print + write a summary table.
+# record PASS/FAIL/SKIP/INVALID/... per demo, print + write a summary table.
+#
+# Each demo goes through harness/run.sh, which tees the demo's output into
+# .harness-logs/<demo>-<ts>.log AS IT RUNS (so a killed run keeps its output),
+# traps INT/TERM and still records a result line (status INTERRUPTED), and
+# appends to harness-results.txt (this CSV, same format as before, with the
+# new statuses INTERRUPTED / AUTH_PREFLIGHT_FAIL / DRIFT) and to
+# harness-results.jsonl (one JSON object per run).
 #
 # A demo counts as SKIP when its own lifecycle target printed a line
 # starting with "SKIPPED:" (the convention used by security_identity_demo,
@@ -121,15 +183,15 @@ $(foreach demo,$(DEMOS),$(eval $(call DEMO_TARGET,$(demo))))
 # provider, not this checkout's build, so a PASS (or a FAIL) says nothing about
 # the code under test. INVALID fails the harness like FAIL does.
 #
-# The classification lives in CLASSIFY_LOG so `harness` and the
-# `harness-classify-selftest` target run the same code. It reads the shell
-# variables mode (dev|registry), logfile and exit_code and sets status and
-# detail (no commas: it goes into a CSV).
+# The classification lives in harness/classify-log.sh (CLASSIFY_LOG sources it)
+# so `harness` (through harness/run.sh) and the `harness-classify-selftest`
+# target run the same code. It reads the shell variables mode (dev|registry),
+# logfile and exit_code and sets status and detail (no commas: it goes into a CSV).
 #
 # Drift. drift-check.sh (demo-common.mk's drift checks) prints one line per
 # check at the start of a line:
 #   DRIFT: <N> attrs not allowlisted (check=... mode=... known=<K> ...)
-# CLASSIFY_LOG sums N and K over the demo's log. Strict checks fail the demo
+# classify-log.sh sums N and K over the demo's log. Strict checks fail the demo
 # when N > 0, so a PASS with N > 0 can only come from report-mode checks
 # (post-import-check) and is shown as `PASS (drift: N attrs)`: the demo
 # passed, but the post-import plan listed N attributes that are neither
@@ -137,50 +199,44 @@ $(foreach demo,$(DEMOS),$(eval $(call DEMO_TARGET,$(demo))))
 # hits (KNOWN-DRIFT lines) and goes in the detail column, so a known gap is
 # visible without changing the status. A FAIL gets "; drift: N attrs" when
 # its log shows N > 0.
+#
+# Status DRIFT (harness/run.sh's own): lifecycle exited 0 but a `terraform plan`
+# step in the log showed changes that the demo's drift-allowlist.txt does not
+# cover; it only fails the harness when DRIFT_FAIL=1. It is found by scraping plan
+# text, so it applies to a log with NO drift-check.sh verdict line: where
+# drift-check.sh ran, its verdicts decide (plan text also lists the write-only
+# attributes drift-check.sh ignores). HARNESS_DRIFT_SCRAPE=plan-text scrapes plan
+# text even where verdict lines exist (see harness/README.md).
+#
+# A drift-check.sh STRICT failure is never a PASS: the strict check fails the
+# lifecycle (FAIL), and a log with a strict `DRIFT: N attrs` line (N > 0) whose
+# lifecycle exited 0 anyway is classified FAIL by harness/classify-log.sh.
 # ---------------------------------------------------------------------------
-define CLASSIFY_LOG
-drift_n=$$(awk '/^DRIFT: [0-9]+ attrs/ { s += $$2 } END { print s + 0 }' "$$logfile"); \
-known_n=$$(awk '/^DRIFT: [0-9]+ attrs/ && match($$0, /known=[0-9]+/) { s += substr($$0, RSTART + 6, RLENGTH - 6) } END { print s + 0 }' "$$logfile"); \
-if [ "$$mode" = "dev" ] && grep -qF "Installing keyfactor-pub/keyfactor" "$$logfile"; then \
-  status=INVALID; detail="dev mode but terraform installed keyfactor-pub/keyfactor from the registry; not the dev build"; \
-elif [ $$exit_code -eq 0 ] && grep -q "^SKIPPED:" "$$logfile"; then \
-  status=SKIP; detail=$$(grep "^SKIPPED:" "$$logfile" | head -1 | sed 's/,/;/g'); \
-elif [ $$exit_code -eq 0 ]; then \
-  status=PASS; detail=""; \
-  if [ $$drift_n -gt 0 ]; then status="PASS (drift: $$drift_n attrs)"; detail="report-mode drift not allowlisted; see the DRIFT-ATTR lines in the demo log"; fi; \
-  if [ $$known_n -gt 0 ]; then detail="$${detail:+$$detail; }known-drift: $$known_n attrs"; fi; \
-else \
-  status=FAIL; detail="exit $$exit_code"; \
-  if [ $$drift_n -gt 0 ]; then detail="$$detail; drift: $$drift_n attrs"; fi; \
-fi
-endef
+# CLASSIFY_LOG: shell fragment (a recipe line may follow it with `;`) that classifies a demo log.
+# Sources harness/classify-log.sh, which reads $$mode, $$logfile, $$exit_code and sets $$status/$$detail.
+CLASSIFY_LOG = . $(HARNESS_DIR)/classify-log.sh
 
 harness:
 	@echo "demo,status,detail" > $(RESULTS_FILE)
 	@overall_fail=0; mode=$(PROVIDER_MODE); \
 	for demo in $(DEMOS); do \
-	  echo "=============================================================="; \
-	  echo "==> $$demo (PROVIDER_MODE=$(PROVIDER_MODE))"; \
-	  echo "=============================================================="; \
-	  logfile=$$(mktemp); \
-	  $(MAKE) $$demo-lifecycle PROVIDER_MODE=$(PROVIDER_MODE) > "$$logfile" 2>&1; \
-	  exit_code=$$?; \
-	  cat "$$logfile"; \
-	  $(CLASSIFY_LOG); \
-	  echo "$$demo,$$status,$$detail" >> $(RESULTS_FILE); \
-	  case "$$status" in \
-	    PASS|SKIP) echo ">>> $$demo: $$status";; \
-	    PASS\ \(*) echo ">>> $$demo: $$status ($$detail)";; \
-	    FAIL) echo ">>> $$demo: FAIL ($$detail)"; overall_fail=1;; \
-	    *) echo ">>> $$demo: $$status ($$detail)"; overall_fail=1;; \
-	  esac; \
-	  rm -f "$$logfile"; \
+	  if [ "$(HARNESS_VERBOSE)" = "1" ]; then \
+	    echo "=============================================================="; \
+	    echo "==> $$demo (PROVIDER_MODE=$(PROVIDER_MODE))"; \
+	    echo "=============================================================="; \
+	  fi; \
+	  HARNESS_VERBOSE=$(HARNESS_VERBOSE) HARNESS_RESULTS_TXT=$(RESULTS_FILE) \
+	    HARNESS_MODE=$(PROVIDER_MODE) HARNESS_SUFFIX='$(SUFFIX)' HARNESS_MAKE='$(HARNESS_MAKE)' \
+	    DRIFT_FAIL=$(DRIFT_FAIL) $(HARNESS_DIR)/run.sh $$demo || overall_fail=1; \
 	done; \
 	echo; \
 	echo "=============================================================="; \
 	echo "Harness summary (also written to $(RESULTS_FILE)):"; \
 	echo "=============================================================="; \
 	column -s, -t $(RESULTS_FILE); \
+	if grep -q ',DRIFT,' $(RESULTS_FILE); then \
+	  echo "NOTE: DRIFT = lifecycle passed but a plan step showed unexpected changes (DRIFT_FAIL=$(DRIFT_FAIL))."; \
+	fi; \
 	exit $$overall_fail
 
 ## harness-registry: Explicit alias for `harness` with PROVIDER_MODE=registry
@@ -190,6 +246,24 @@ harness-registry:
 ## harness-dev: Run the harness against a locally-built dev provider binary
 harness-dev:
 	$(MAKE) harness PROVIDER_MODE=dev
+
+## harness-run: Same as `harness` but quiet: per demo only the compact summary
+## reaches stdout (full logs in .harness-logs/), then the results table.
+harness-run:
+	$(MAKE) harness HARNESS_VERBOSE=0
+
+## harness-test: Offline tests (no lab, no network) of the log parser, secret
+## redactor, run wrapper, lock and cleanup logic against recorded fixtures.
+harness-test:
+	@$(HARNESS_DIR)/test.sh
+
+## harness-tighten-perms: chmod 600/700 every state/plan/secret-bearing artifact
+## under terraform/ (tfstate*, tf_state.json, *.tfplan, .harness-logs). New runs
+## already create them owner-only (umask 077); this fixes leftovers.
+harness-tighten-perms:
+	@find . \( -name 'terraform.tfstate*' -o -name 'tf_state.json' -o -name '*.tfplan' -o -name 'tfplan*' -o -name '.env' -o -name 'sa-context.json' -o -name '*.pfx' -o -name 'harness-results*' \) -type f -exec chmod 600 {} + ; \
+	 if [ -d .harness-logs ]; then chmod 700 .harness-logs; find .harness-logs -type f -exec chmod 600 {} + ; fi; \
+	 echo "tightened state/plan/secret artifacts under $(CURDIR)"
 
 ## harness-classify-selftest: Run the harness classifier over synthetic logs (no lab, no terraform); exits non-zero on a wrong classification
 harness-classify-selftest:
@@ -219,6 +293,8 @@ harness-classify-selftest:
 	check dev      0 "PASS (drift: 3 attrs)"  "$$DEVOK""$$DR""$$D0"                    "$$DRD; known-drift: 2 attrs"; \
 	check registry 0 "PASS (drift: 5 attrs)"  "$$DR""$$DR2""$$D0"                      "$$DRD; known-drift: 2 attrs"; \
 	check dev      1 FAIL                     "$$DEVOK""$$DS"                          "exit 1; drift: 4 attrs"; \
+	check dev      0 FAIL                     "$$DEVOK""$$DS"                          "strict drift-check reported 4 attrs but the lifecycle exited 0; never a PASS"; \
+	check dev      0 FAIL                     "$$DEVOK""$$DS""SKIPPED: x\n"            "strict drift-check reported 4 attrs but the lifecycle exited 0; never a PASS"; \
 	check dev      1 FAIL                     "$$DEVOK""$$D0"                          "exit 1"; \
 	check dev      0 INVALID                  "$$INST""$$DR"                           ""; \
 	check dev      0 SKIP                     "$$DEVOK""SKIPPED: nothing to do\n""$$DR" "SKIPPED: nothing to do"; \
@@ -234,4 +310,4 @@ drift-check-selftest:
 import-pairs-selftest:
 	@$(CURDIR)/import-pairs-selftest.sh
 
-.PHONY: harness harness-registry harness-dev harness-classify-selftest drift-check-selftest import-pairs-selftest
+.PHONY: harness harness-registry harness-dev harness-run harness-test harness-tighten-perms harness-classify-selftest drift-check-selftest import-pairs-selftest

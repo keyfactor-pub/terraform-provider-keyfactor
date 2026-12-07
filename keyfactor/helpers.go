@@ -496,6 +496,304 @@ func addOAuthSecurityClaimToRole(
 	return result
 }
 
+// ---------------------------------------------------------------------------
+// OAuth security role <-> claim association: concurrent-write reconciliation
+// ---------------------------------------------------------------------------
+//
+// Keyfactor Command's V2 Security Roles API has no optimistic-concurrency
+// primitive: neither SecuritySecurityRolesSecurityRoleUpdateRequest nor
+// SecuritySecurityRolesSecurityRoleResponse carries an ETag, If-Match header
+// support, or a revision/version field (confirmed by inspection of the
+// vendored SDK models). Every write is GET current role -> mutate the
+// in-memory Claims slice by exactly one entry -> PUT the entire role. Two
+// callers racing on the SAME role with DIFFERENT claims can both GET before
+// either PUTs; the second PUT to land wins outright and silently drops
+// whatever the first call wrote. Command returns 200 OK for both PUTs --
+// there is no conflict response to detect and retry on.
+//
+// reconcileMaxAttempts bounds the number of GET-modify-PUT-verify cycles
+// Create/Delete will attempt before giving up and surfacing an error to the
+// practitioner (better than looping forever, and consistent with the
+// customer's own out-of-band retry workaround for this exact problem).
+// Shared by keyfactor_oauth_security_role_claim_association and
+// keyfactor_enrollment_pattern_role_binding — both resources face the same
+// Command API concurrency profile.
+const reconcileMaxAttempts = 8
+
+// reconcileBaseDelay is the base for the jittered exponential backoff between
+// reconcile attempts.
+const reconcileBaseDelay = 150 * time.Millisecond
+
+// reconcileBackoff returns a jittered, exponentially increasing delay for
+// retry attempt N (1-indexed), capped at 15 seconds.
+//
+// Backoff sequence (no jitter, worst case):
+//
+//	attempt 1: 150ms, 2: 300ms, 3: 600ms, 4: 1.2s, 5: 2.4s,
+//	6: 4.8s, 7: 9.6s, 8+: 15s (cap)
+//
+// Total max sleep across 8 attempts ≈ 34s.
+func reconcileBackoff(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	d := reconcileBaseDelay * time.Duration(int64(1)<<uint(attempt-1))
+	maxDelay := 15 * time.Second
+	if d > maxDelay {
+		d = maxDelay
+	}
+	// Half fixed, half jitter, to avoid two racing callers retrying in lockstep.
+	jitter := randomDurationUpTo(d / 2)
+	return d/2 + jitter
+}
+
+// randomDurationUpTo returns a uniformly distributed duration in [0, max]. The jitter is not secret,
+// but the provider package forbids math/rand outright (TestUnitNoMathRandInProviderCode), so it is
+// drawn from crypto/rand too. A failure to read the system random number generator yields no jitter
+// rather than an error: the caller still backs off by the fixed half.
+func randomDurationUpTo(max time.Duration) time.Duration {
+	if max <= 0 {
+		return 0
+	}
+	v, err := cryptoRand.Int(cryptoRand.Reader, big.NewInt(int64(max)+1))
+	if err != nil {
+		return 0
+	}
+	return time.Duration(v.Int64())
+}
+
+// parseRetryAfter parses the Retry-After response header per RFC 9110 §10.2.3.
+// It handles both the delay-seconds form ("Retry-After: 30") and the HTTP-date
+// form ("Retry-After: Thu, 17 Sep 2026 12:00:00 GMT"). Returns 0 if the header
+// is absent, empty, or unparseable — callers should fall back to their own
+// backoff strategy when 0 is returned.
+func parseRetryAfter(resp *http.Response) time.Duration {
+	if resp == nil {
+		return 0
+	}
+	raw := resp.Header.Get("Retry-After")
+	if raw == "" {
+		return 0
+	}
+	// Try delay-seconds first (most common for REST APIs).
+	if secs, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil && secs > 0 {
+		return time.Duration(secs * float64(time.Second))
+	}
+	// Try HTTP-date form.
+	if t, err := http.ParseTime(raw); err == nil {
+		d := time.Until(t)
+		if d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+// escapePQLValue escapes a string for embedding inside a double-quoted Command query (PQL) string
+// literal: a backslash becomes two backslashes and a double quote becomes a backslash and a double
+// quote. Backslashes are escaped first so the backslashes added for quotes are not escaped again.
+//
+// This is the one rule for every string value the provider puts in a query (see pqlQuote). Command's PQL
+// treats a backslash as an escape character, so a literal backslash must be doubled and a quote must be
+// escaped. Probed against Command 25.5 (kfclab, 2026-12-06, read-only GETs with a QueryString):
+//
+//	Name -eq "Lab \"quoted\" x"     200: an escaped quote parses
+//	Name -eq "null\"                400 "One or more quote symbols are not properly closed": a trailing
+//	                                backslash escapes the closing quote
+//	Name -eq "A\nyCA" (also \a, \()  400 "Invalid escaped character": a backslash before anything
+//	                                other than a backslash or a quote is rejected
+//	IssuedCN -eq "tfprobe\user"     400 "Invalid escaped character u"
+//	ClaimValue -eq "DOMAIN\user"    400 "Invalid escaped character u"
+//	the same with `\\`              200: an escaped backslash parses
+//
+// So a value with a backslash that is sent unescaped fails with "Invalid escaped character", and a quote or
+// a trailing backslash breaks out of the literal. Limit of the evidence: no object on the lab has a
+// backslash in its name, so an escaped backslash was seen to parse but not to match a name that contains one.
+//
+// Known remaining gap: keyfactor-go-client's GetSecurityRole (used by keyfactor_identity role lookups, see
+// resolveDeclaredSecurityRoleByName) builds its `name -eq` query without escaping; it cannot be fixed here.
+func escapePQLValue(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	return s
+}
+
+// pqlQuote returns v as a double-quoted PQL string literal, escaped by escapePQLValue. Every string value
+// the provider builds into a QueryString goes through it, so a name or value containing a backslash or a
+// double quote is looked up as itself and cannot change the meaning of the query.
+func pqlQuote(v string) string {
+	return `"` + escapePQLValue(v) + `"`
+}
+
+// check429 returns (true, retryDelay) when httpResp indicates HTTP 429.
+// label is used only for call-site documentation; callers construct the error
+// message themselves so the label does not appear in the error text here.
+func check429(httpResp *http.Response, _ string) (bool, time.Duration) {
+	if httpResp != nil && httpResp.StatusCode == http.StatusTooManyRequests {
+		return true, parseRetryAfter(httpResp)
+	}
+	return false, 0
+}
+
+// reconcileOutcome is the signal returned by a reconcileWithRetry step function.
+type reconcileOutcome int
+
+const (
+	// reconcileDone signals that the operation converged (success or idempotent
+	// no-op). reconcileWithRetry returns (true, nil).
+	reconcileDone reconcileOutcome = iota
+	// reconcileFatal signals that a non-retryable error occurred; the step
+	// must have already added diagnostics. reconcileWithRetry returns (false, nil).
+	reconcileFatal
+	// reconcileRetry signals that a concurrent-write race was detected. The
+	// error value is logged at Warn level and the loop retries after backoff.
+	reconcileRetry
+)
+
+// Sentinel errors returned (wrapped) by reconcileWithRetry so callers can tell
+// WHY the loop gave up and report an accurate diagnostic instead of calling
+// every failure "concurrent write contention". Context cancellation / deadline
+// is returned as ctx.Err() (context.Canceled / context.DeadlineExceeded).
+var (
+	// errReconcileRateLimitDeadline: the server kept returning 429 until the
+	// overall MaxClientTimeoutSeconds budget ran out.
+	errReconcileRateLimitDeadline = errors.New("rate-limit retry deadline exceeded")
+	// errReconcileRaceExhausted: reconcileMaxAttempts GET-modify-PUT-verify
+	// cycles each lost the race against a concurrent writer.
+	errReconcileRaceExhausted = errors.New("concurrent-write retry attempts exhausted")
+)
+
+// reconcileWithRetry runs step with jittered exponential backoff between
+// reconcileRetry results. It centralises the retry skeleton that is common
+// across keyfactor_oauth_security_role_claim_association and
+// keyfactor_enrollment_pattern_role_binding, removing the boilerplate from
+// each call site while leaving resource-specific GET/mutate/PUT/verify logic
+// in the step closure.
+//
+//   - On reconcileDone  → returns (true, nil) immediately.
+//   - On reconcileFatal → returns (false, nil); caller must handle its own diagnostics.
+//   - On reconcileRetry → logs err at Warn, sleeps, then retries.
+//
+// Two distinct retry limits apply:
+//   - Race-condition retries (serverDelay == 0): capped at reconcileMaxAttempts (8).
+//   - 429 rate-limit retries (serverDelay > 0): capped by a deadline of
+//     MaxClientTimeoutSeconds from the start of the call. Per-sleep delay is
+//     clamped to 60 s regardless of the server's Retry-After value.
+//
+// When it gives up (false, non-nil error) the error identifies the cause:
+// errors.Is(err, errReconcileRaceExhausted), errors.Is(err,
+// errReconcileRateLimitDeadline), or ctx.Err() on cancellation. The last step
+// error is wrapped inside the first two. Use reconcileFailureDiagnostic to turn
+// it into a practitioner-facing diagnostic.
+func reconcileWithRetry(
+	ctx context.Context,
+	step func(attempt int) (reconcileOutcome, error, time.Duration),
+) (bool, error) {
+	return reconcileWithRetryOpts(ctx, step, reconcileBackoff, time.Duration(MaxClientTimeoutSeconds)*time.Second)
+}
+
+// reconcileWithRetryOpts is reconcileWithRetry with the backoff function and
+// the overall 429 deadline injectable (production passes reconcileBackoff and
+// MaxClientTimeoutSeconds; tests pass fakes).
+func reconcileWithRetryOpts(
+	ctx context.Context,
+	step func(attempt int) (reconcileOutcome, error, time.Duration),
+	backoff func(attempt int) time.Duration,
+	rateLimitBudget time.Duration,
+) (bool, error) {
+	deadline := time.Now().Add(rateLimitBudget)
+	var lastErr error
+	raceAttempts := 0
+	for attempt := 1; ; attempt++ {
+		outcome, err, serverDelay := step(attempt)
+		switch outcome {
+		case reconcileDone:
+			return true, nil
+		case reconcileFatal:
+			return false, nil
+		case reconcileRetry:
+			lastErr = err
+			if err != nil {
+				tflog.Warn(ctx, "retrying after transient error: "+err.Error())
+			}
+			if serverDelay > 0 {
+				// 429 path: clamp per-sleep to 60 s, but keep retrying until
+				// the overall deadline derived from MaxClientTimeoutSeconds.
+				maxRetryDelay := 60 * time.Second
+				if serverDelay > maxRetryDelay {
+					tflog.Warn(ctx, fmt.Sprintf("server requested retry delay %s exceeds 60s ceiling; clamping", serverDelay))
+					serverDelay = maxRetryDelay
+				}
+				tflog.Info(ctx, fmt.Sprintf("server requested retry delay: %s", serverDelay))
+				// Clamp sleep to remaining deadline time.
+				remaining := time.Until(deadline)
+				if remaining <= 0 {
+					return false, fmt.Errorf("%w (%s): %w", errReconcileRateLimitDeadline, rateLimitBudget, lastErr)
+				}
+				if serverDelay > remaining {
+					serverDelay = remaining
+				}
+				select {
+				case <-time.After(serverDelay):
+				case <-ctx.Done():
+					return false, ctx.Err()
+				}
+				if time.Now().After(deadline) {
+					return false, fmt.Errorf("%w (%s): %w", errReconcileRateLimitDeadline, rateLimitBudget, lastErr)
+				}
+			} else {
+				// Race-condition path: cap at reconcileMaxAttempts. The backoff
+				// grows with the number of race retries, not the total attempt
+				// count, so interleaved 429 retries do not inflate it.
+				raceAttempts++
+				if raceAttempts >= reconcileMaxAttempts {
+					return false, fmt.Errorf("%w (%d attempts): %w", errReconcileRaceExhausted, reconcileMaxAttempts, lastErr)
+				}
+				select {
+				case <-time.After(backoff(raceAttempts)):
+				case <-ctx.Done():
+					return false, ctx.Err()
+				}
+			}
+		}
+	}
+}
+
+// reconcileFailureDiagnostic builds the (summary, detail) pair for a
+// reconcileWithRetry failure, choosing the wording from the cause so that a
+// cancelled context or an exhausted 429 budget is not misreported as
+// "concurrent write contention".
+//
+// action is the gerund phrase for the summary ("creating enrollment pattern
+// role binding"); target is the verb phrase for the detail ("add role X to
+// enrollment pattern Y"); what is the noun for the contended object
+// ("pattern's roles", "role's claims").
+func reconcileFailureDiagnostic(action, target, what string, err error) (summary, detail string) {
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return fmt.Sprintf("Error %s (operation cancelled or timed out).", action),
+			fmt.Sprintf("Could not %s: %s. The operation was interrupted before it completed; re-run terraform apply.", target, err)
+	case errors.Is(err, errReconcileRateLimitDeadline):
+		return fmt.Sprintf("Error %s (rate limited).", action),
+			fmt.Sprintf("Could not %s: %s. Command kept returning 429 Too Many Requests; retry once the rate limit subsides.", target, err)
+	case errors.Is(err, errReconcileRaceExhausted):
+		return fmt.Sprintf("Error %s (concurrent write contention).", action),
+			fmt.Sprintf("Could not %s: %s. Another writer is repeatedly modifying this %s at the same time; retry once contention subsides.", target, err, what)
+	default:
+		return fmt.Sprintf("Error %s.", action), fmt.Sprintf("Could not %s: %v.", target, err)
+	}
+}
+
+// oauthRoleHasClaim reports whether claimId is present in role's Claims.
+func oauthRoleHasClaim(role *kfv2.SecuritySecurityRolesSecurityRoleResponse, claimId int32) bool {
+	for _, claim := range role.Claims {
+		if claim.Id != nil && *claim.Id == claimId {
+			return true
+		}
+	}
+	return false
+}
+
 // DNSSANStoTerraform converts a slice of DNS SANs (Subject Alternative Names) into a Terraform-compatible
 // `types.List`. The function can either allow duplicates or ensure unique entries based on the
 // `allowDuplicates` parameter.
@@ -1119,21 +1417,6 @@ func flattenTemplateRegexes(regexes []api.TemplateRegex) types.List {
 	for _, regex := range regexes {
 		result.Elems = append(result.Elems, types.String{Value: regex.RegEx})
 	}
-	return result
-}
-
-func flattenAllowedRequesters(requesters []string) types.List {
-	result := types.List{
-		ElemType: types.StringType,
-		Elems:    []attr.Value{},
-	}
-
-	if len(requesters) > 0 {
-		for _, requester := range requesters {
-			result.Elems = append(result.Elems, types.String{Value: requester})
-		}
-	}
-
 	return result
 }
 
@@ -2319,16 +2602,11 @@ func searchCertificatesForOrphanRecovery(
 	sdkClient *keyfactor.APIClient,
 	commonName string,
 ) ([]api.GetCertificateResponse, error) {
-	// Input validation first (no client needed), then client configuration.
-	if err := validatePQLStringLiteral("common name", commonName); err != nil {
-		return nil, fmt.Errorf("orphan-recovery search cannot safely construct a PQL query for this common name: %s; use `terraform import` to adopt the certificate manually if it exists", err.Error())
-	}
-
 	if sdkClient == nil || sdkClient.V1 == nil {
 		return nil, fmt.Errorf("keyfactor SDK client is not configured")
 	}
 
-	query := fmt.Sprintf(`IssuedCN -eq "%s"`, commonName)
+	query := fmt.Sprintf(`IssuedCN -eq %s`, pqlQuote(commonName))
 	var all []api.GetCertificateResponse
 	for page := int32(1); ; page++ {
 		tflog.Debug(ctx, fmt.Sprintf("Querying orphan-recovery candidates for CN '%s', page %d", commonName, page))
@@ -3246,10 +3524,6 @@ func getSecurityClaimByTypeAndValueAndScheme(
 		),
 	)
 
-	if err := validatePQLStringLiteral("claim value", claimValue); err != nil {
-		return nil, false, err
-	}
-
 	claimTypeEnum, err := kfv1.ParseCSSCMSCoreEnumsClaimType(claimType)
 	if err != nil {
 		return nil, false, err
@@ -3260,7 +3534,7 @@ func getSecurityClaimByTypeAndValueAndScheme(
 	api := apiClient.V1.SecurityClaimsApi
 	req := api.
 		NewGetSecurityClaimsRequest(ctx).
-		QueryString(fmt.Sprintf("((ClaimValue -eq \"%s\" and ClaimType -eq %d))", claimValue, *claimTypeEnum))
+		QueryString(fmt.Sprintf("((ClaimValue -eq %s and ClaimType -eq %d))", pqlQuote(claimValue), *claimTypeEnum))
 
 	response, _, err := api.GetSecurityClaimsExecute(req)
 
@@ -3304,20 +3578,6 @@ func securityClaimDataSourceReadError(err error, claimType, claimValue, authenti
 	}
 	return "Error reading OAuth security claim",
 		fmt.Sprintf("Error while trying to read OAuth security claim '%s' with claimType '%s' for scheme '%s' from Keyfactor. Read failed. %s", claimValue, claimType, authenticationScheme, err.Error())
-}
-
-// validatePQLStringLiteral rejects values that cannot be safely embedded in a double-quoted
-// Command query (PQL) string literal. Command's escaping rules are unverified, so this is
-// deliberately conservative: it rejects double quotes and a trailing backslash (which could
-// escape the closing quote).
-func validatePQLStringLiteral(field, v string) error {
-	if strings.Contains(v, `"`) {
-		return fmt.Errorf("%s %q contains a double quote, which cannot be safely used in a Command query", field, v)
-	}
-	if strings.HasSuffix(v, `\`) {
-		return fmt.Errorf("%s %q ends with a backslash, which cannot be safely used in a Command query", field, v)
-	}
-	return nil
 }
 
 // pickPreferExactCase is the matching rule shared by the claim and role selectors. candidate reports
@@ -3455,14 +3715,10 @@ func getSecurityRoleByName(
 ) (role *kfv2.SecuritySecurityRolesSecurityRoleQueryResponse, caseInsensitive bool, err error) {
 	tflog.Debug(ctx, fmt.Sprintf("Getting security role from remote source. Role Name: %s", roleName))
 
-	if err := validatePQLStringLiteral("security role name", roleName); err != nil {
-		return nil, false, err
-	}
-
 	api := apiClient.V2.SecurityRolesApi
 	req := api.
 		NewGetSecurityRolesRequest(ctx).
-		QueryString(fmt.Sprintf("((Name -eq \"%s\"))", roleName))
+		QueryString(fmt.Sprintf("((Name -eq %s))", pqlQuote(roleName)))
 
 	response, _, err := req.Execute()
 
@@ -3481,6 +3737,135 @@ func getSecurityRoleByName(
 		return nil, false, fmt.Errorf("No security role found with name %s", roleName)
 	}
 	return role, caseInsensitive, nil
+}
+
+// getCertificateCollectionByName queries certificate collections by name and
+// returns the collection whose name matches exactly (see selectByExactName),
+// or a not-found / ambiguity error.
+// Uses the same QueryString filter pattern as getSecurityRoleByName.
+func getCertificateCollectionByName(
+	ctx context.Context,
+	apiClient *keyfactor.APIClient,
+	collectionName string,
+) (*kfv1.CSSCMSDataModelModelsCertificateQuery, error) {
+	tflog.Debug(ctx, fmt.Sprintf("Getting certificate collection from remote source. Collection Name: %s", collectionName))
+
+	api := apiClient.V1.CertificateCollectionApi
+	req := api.
+		NewGetCertificateCollectionsRequest(ctx).
+		QueryString(fmt.Sprintf("((Name -eq %s))", pqlQuote(collectionName)))
+
+	response, _, err := req.Execute()
+	if err != nil {
+		return nil, err
+	}
+
+	// Do not trust the server-side filter to be exact: select by name locally.
+	return selectByExactName("certificate collection", collectionName, response,
+		func(c kfv1.CSSCMSDataModelModelsCertificateQuery) string { return c.GetName() })
+}
+
+// getEnrollmentPatternByName queries enrollment patterns by name and returns
+// the pattern whose name matches exactly (see selectByExactName), or a
+// not-found / ambiguity error.
+// Uses the same QueryString filter pattern as getSecurityRoleByName.
+func getEnrollmentPatternByName(
+	ctx context.Context,
+	apiClient *keyfactor.APIClient,
+	patternName string,
+) (*kfv1.EnrollmentPatternsEnrollmentPatternResponse, error) {
+	tflog.Debug(ctx, fmt.Sprintf("Getting enrollment pattern from remote source. Pattern Name: %s", patternName))
+
+	api := apiClient.V1.EnrollmentPatternApi
+	req := api.
+		NewGetEnrollmentPatternsRequest(ctx).
+		QueryString(fmt.Sprintf("((Name -eq %s))", pqlQuote(patternName)))
+
+	response, _, err := req.Execute()
+	if err != nil {
+		return nil, err
+	}
+
+	// Do not trust the server-side filter to be exact: select by name locally.
+	return selectByExactName("enrollment pattern", patternName, response,
+		func(p kfv1.EnrollmentPatternsEnrollmentPatternResponse) string { return p.GetName() })
+}
+
+// selectByExactName picks the single item whose name equals want from the
+// result of a server-side "Name -eq" query. It exists because the callers feed
+// the result into access-control writes (role-list rewrites), so returning
+// response[0] of an unverified list is not acceptable.
+//
+// Matching is by exact (case-sensitive) name, mirroring
+// enrollmentPatternResolveIdentifier. If no item matches exactly, a single
+// case-insensitive match is accepted as a fallback, because Command's PQL "-eq"
+// is not guaranteed to be case-sensitive and a practitioner's config casing
+// should keep resolving to the object the server matched. Zero matches yields
+// an error that satisfies isNotFoundError ("... not found"); more than one
+// match at the winning tier yields an ambiguity error that does NOT, so
+// Read/Delete never mistake an ambiguous lookup for a deleted object.
+func selectByExactName[T any](kind, want string, items []T, nameOf func(T) string) (*T, error) {
+	var exact, folded []int
+	for i, it := range items {
+		n := nameOf(it)
+		switch {
+		case n == want:
+			exact = append(exact, i)
+		case strings.EqualFold(n, want):
+			folded = append(folded, i)
+		}
+	}
+	matches := exact
+	if len(matches) == 0 {
+		matches = folded
+	}
+	switch len(matches) {
+	case 0:
+		return nil, fmt.Errorf("%s %q not found (server returned %d candidate(s), none with that name)", kind, want, len(items))
+	case 1:
+		return &items[matches[0]], nil
+	default:
+		return nil, fmt.Errorf("ambiguous lookup: %d %ss are named %q; refusing to pick one", len(matches), kind, want)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Enrollment pattern role binding helpers
+// ---------------------------------------------------------------------------
+
+// enrollmentPatternHasRole reports whether roleName is present in the
+// pattern's AssociatedRoles. Used by the GET-modify-PUT-verify reconcile
+// loop in keyfactor_enrollment_pattern_role_binding's Create/Delete.
+func enrollmentPatternHasRole(resp *kfv1.EnrollmentPatternsEnrollmentPatternResponse, roleName string) bool {
+	for _, role := range resp.AssociatedRoles {
+		// Case-insensitive comparison: Command may normalize role name casing
+		// (e.g. store "Admin" when the practitioner wrote "admin"), so an
+		// exact-string match would fail to detect the role as present.
+		if name := role.Name.Get(); name != nil && strings.EqualFold(*name, roleName) {
+			return true
+		}
+	}
+	return false
+}
+
+// extractEnrollmentPatternRoleNames returns the role names from the pattern's
+// AssociatedRoles as a plain []string. When AssociatedRoles is nil (server
+// omitted the field), returns nil; when non-nil but empty, returns a non-nil
+// empty slice. The nil-vs-empty distinction matters: buildEnrollmentPattern-
+// UpdateRequest only calls SetAssociatedRoles when preservedRoleNames is
+// non-nil, so a nil here means "omit from PUT body" while an empty non-nil
+// means "explicitly clear to []".
+func extractEnrollmentPatternRoleNames(resp *kfv1.EnrollmentPatternsEnrollmentPatternResponse) []string {
+	if resp.AssociatedRoles == nil {
+		return nil
+	}
+	result := make([]string, 0, len(resp.AssociatedRoles))
+	for _, role := range resp.AssociatedRoles {
+		if name := role.Name.Get(); name != nil {
+			result = append(result, *name)
+		}
+	}
+	return result
 }
 
 // Queries security permissions by name and returns the first matching permission set.
@@ -3696,6 +4081,27 @@ func convertStringArrayToTerraform(options []string) []attr.Value {
 		output = append(output, types.String{Value: option})
 	}
 	return output
+}
+
+// enumPtrToTfInt64 converts any int32-backed enum pointer (e.g.
+// *CSSCMSCoreEnumsMetadataTypeEnrollment, *CSSCMSCoreEnumsTemplateEnrollment-
+// FieldType, *CSSCMSCoreEnumsTemplateCertificateOwnerRole) to types.Int64,
+// mapping nil (server field omitted) to Null so a subsequent write does not
+// silently send the zero value of the enum.
+func enumPtrToTfInt64[T ~int32](v *T) types.Int64 {
+	if v == nil {
+		return types.Int64{Null: true}
+	}
+	return types.Int64{Value: int64(*v)}
+}
+
+// stringSliceToTfList converts a slice of strings to a types.List with
+// StringType elements.
+func stringSliceToTfList(vals []string) types.List {
+	return types.List{
+		ElemType: types.StringType,
+		Elems:    convertStringArrayToTerraform(vals),
+	}
 }
 
 // convertIntArrayToTerraform converts a slice of integers (int, int32, int64) to a slice of Terraform attr.Value objects.

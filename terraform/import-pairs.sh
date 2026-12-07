@@ -20,7 +20,7 @@
 #   --import-arg ARG   extra argument for `terraform import`, e.g. -var=suffix=_TF (repeatable)
 #   -- TF...           the terraform command words: `$(TF)` of demo-common.mk, i.e. an optional
 #                      NAME=value environment prefix followed by terraform. They are run through
-#                      `env`, so `TF_CLI_CONFIG_FILE=.terraformrc terraform` works as is.
+#                      `env`, so `TF_CLI_CONFIG_FILE=<rc> terraform` works as is.
 #
 # Environment: PAIRS_FILE overrides the pairs file name (default _import_pairs.txt).
 #

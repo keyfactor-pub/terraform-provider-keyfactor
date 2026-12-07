@@ -14,8 +14,9 @@
 ## The lab's Command API and Authentik both present certificates from the lab root
 ## CA, so the lab CA is trusted for both connections through either attribute.
 ##
-## Usage (the dev provider is built into <checkout>/.bin, see demo-common.mk; the
-## `terraformrc` target there writes the dev_overrides CLI config this demo needs):
+## Usage (the dev provider is built into this worktree's terraform/.provider-bin, see demo-common.mk; the
+## generated terraform/.terraformrc.dev is the dev_overrides CLI config this demo runs with, and the
+## `terraformrc` target there fails the check when the binary is missing):
 ##   make build
 ##   make lab-tls-check KEYFACTOR_ENV_FILE=~/.env_kfclab
 ## PROVIDER_BIN=<dir> builds into, and runs against, another directory.

@@ -26,20 +26,25 @@
 ## drift-check recipe is one line calling the drift_check_strict macro defined
 ## below; only its plan arguments and known-drift lists are per demo.)
 
+# Dev-mode provider binary dir is PER-WORKTREE (terraform/.provider-bin, gitignored),
+# not the shared $(HOME)/go/bin: every worktree used to `go install` into the same
+# dir and point its .terraformrc there, so a run could silently exercise another
+# worktree's build. The dev_overrides CLI config (TF_DEV_RC) is GENERATED from it
+# below, so no hand-copied .terraformrc files are needed.
+#
+# PROVIDER_BIN can be overridden (make PROVIDER_BIN=/some/dir ...) to build and run against
+# another directory (a demo that needs a second provider build, e.g. the csr expiry check); a
+# relative value is made absolute because both GOBIN and dev_overrides need an absolute path,
+# and such a directory gets its OWN CLI config (<dir>/.terraformrc.dev), so building or running
+# against it never rewrites the config the default directory's runs use.
 PROVIDER_ROOT  := $(abspath ../..)
 SUFFIX         ?= _TF
-
-# PROVIDER_BIN is the directory `make build` installs terraform-provider-keyfactor
-# into and the one PROVIDER_MODE=dev's dev_overrides point at. It is PER CHECKOUT
-# (<repo>/.bin, gitignored) on purpose: the old shared default, ~/go/bin, was used by
-# every checkout, worktree and session at once, so a parallel run could swap the
-# binary under a lifecycle that was already running. Override it
-# (make PROVIDER_BIN=/some/dir ...) to build and run against another directory; a
-# relative value is made absolute here because both GOBIN and dev_overrides need an
-# absolute path.
-PROVIDER_BIN   ?= $(PROVIDER_ROOT)/.bin
+DEFAULT_PROVIDER_BIN := $(PROVIDER_ROOT)/terraform/.provider-bin
+PROVIDER_BIN   ?= $(DEFAULT_PROVIDER_BIN)
 override PROVIDER_BIN := $(abspath $(PROVIDER_BIN))
 PROVIDER_BINARY = $(PROVIDER_BIN)/terraform-provider-keyfactor
+TF_DEV_RC      := $(if $(filter $(DEFAULT_PROVIDER_BIN),$(PROVIDER_BIN)),$(PROVIDER_ROOT)/terraform/.terraformrc.dev,$(PROVIDER_BIN)/.terraformrc.dev)
+HARNESS_DIR    := $(PROVIDER_ROOT)/terraform/harness
 
 # How `make build` compiles the provider. The default is module mode against the
 # versions pinned in go.mod: GOWORK=off ignores any go.work above the checkout and
@@ -52,11 +57,16 @@ PROVIDER_BUILD_ENV ?= GOWORK=off GOFLAGS=-mod=readonly
 PROVIDER_MODE ?= registry
 
 ifeq ($(PROVIDER_MODE),dev)
-TF            := TF_CLI_CONFIG_FILE=.terraformrc terraform
+# (re)generate the dev_overrides config at parse time so even a bare `make plan
+# PROVIDER_MODE=dev` or a demo that overrides init works; prints nothing.
+HARNESS_DEV_RC_GEN := $(shell $(HARNESS_DIR)/gen-terraformrc.sh "$(PROVIDER_BIN)" "$(TF_DEV_RC)")
+TF            := TF_CLI_CONFIG_FILE=$(TF_DEV_RC) terraform
 else
 TF            := TF_CLI_CONFIG_FILE=$(PROVIDER_ROOT)/terraform/.terraformrc.registry terraform
 endif
-UNSET_BASIC   := unset KEYFACTOR_USERNAME KEYFACTOR_PASSWORD KEYFACTOR_DOMAIN;
+# umask 077: terraform state, tf_state.json (`show -json`, plaintext sensitive values),
+# plan files etc. are created owner-only (they were 0644 before).
+UNSET_BASIC   := unset KEYFACTOR_USERNAME KEYFACTOR_PASSWORD KEYFACTOR_DOMAIN; umask 077;
 
 # ---------------------------------------------------------------------------
 # Lab environment helpers
@@ -79,8 +89,59 @@ LAB_ENV_EXTRA_EXPORTS ?=
 # at include time, matching a `make KEYFACTOR_ENV_FILE=... lifecycle`
 # command-line override.
 LAB_ENV = set -a && source $(KEYFACTOR_ENV_FILE) && set +a && \
-          unset KEYFACTOR_USERNAME KEYFACTOR_PASSWORD KEYFACTOR_DOMAIN && \
+          unset KEYFACTOR_USERNAME KEYFACTOR_PASSWORD KEYFACTOR_DOMAIN && umask 077 && \
           export KEYFACTOR_CLIENT_TIMEOUT=$(LAB_TIMEOUT)$(if $(LAB_ENV_EXTRA_EXPORTS), $(LAB_ENV_EXTRA_EXPORTS)) &&
+
+# ---------------------------------------------------------------------------
+# Lab OAuth credential helpers
+#
+# The kfclab Authentik client secret can be rotated; a stale secret makes every
+# demo fail late and confusingly. Two targets (neither prints a secret or token):
+#
+#   make lab-env-check    Fail fast (client_credentials token fetch, same curl -K
+#                         technique as kf-curl-auth.mk) if the OAuth client in
+#                         $(KEYFACTOR_ENV_FILE) is rejected. The per-demo
+#                         `<demo>-lifecycle` targets in terraform/GNUmakefile run
+#                         it first.
+#   make lab-env-refresh  Pull the live Command OIDC client id/secret from the lab
+#                         (`kfclab creds`, read-only) and rewrite ONLY the
+#                         KEYFACTOR_AUTH_CLIENT_ID / KEYFACTOR_AUTH_CLIENT_SECRET
+#                         lines of $(KEYFACTOR_ENV_FILE); every other line is kept
+#                         and the file is replaced atomically with mode 600.
+#
+# Override KFCLAB / KFCLAB_SPEC for a non-default CLI path or lab spec.
+# ---------------------------------------------------------------------------
+KFCLAB      ?= $(HOME)/.local/bin/kfclab
+KFCLAB_SPEC ?= $(HOME)/GolandProjects/kfclab/examples/full/kfclab.yaml
+
+## lab-env-check: Fail fast if the OAuth client in KEYFACTOR_ENV_FILE is rejected
+lab-env-check:
+	@set -a; source $(KEYFACTOR_ENV_FILE); set +a; \
+	 CURL_TLS=""; if [ "$$KEYFACTOR_SKIP_VERIFY" = "true" ]; then CURL_TLS="-k"; fi; \
+	 if [ -n "$$KEYFACTOR_CA_CERT" ]; then CURL_TLS="$$CURL_TLS --cacert $$KEYFACTOR_CA_CERT"; fi; \
+	 KFCFG=$$(mktemp); RESP=$$(mktemp); chmod 600 "$$KFCFG" "$$RESP"; trap 'rm -f "$$KFCFG" "$$RESP"' EXIT; \
+	 printf 'data = "grant_type=client_credentials&client_id=%s&client_secret=%s"\n' "$$KEYFACTOR_AUTH_CLIENT_ID" "$$KEYFACTOR_AUTH_CLIENT_SECRET" > "$$KFCFG"; \
+	 CODE=$$(curl -s $$CURL_TLS -o "$$RESP" -w '%{http_code}' -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" -K "$$KFCFG"); \
+	 if [ "$$CODE" = "200" ]; then echo "lab-env-check: OAuth client in $(KEYFACTOR_ENV_FILE) accepted"; \
+	 elif [ "$$CODE" = "400" ] && [ "$$(jq -r '.error // empty' "$$RESP" 2>/dev/null)" = "invalid_grant" ]; then \
+	   echo "lab-env-check: stale OAuth secret (HTTP 400 invalid_grant) in $(KEYFACTOR_ENV_FILE); run \`make lab-env-refresh\`" >&2; exit 1; \
+	 else echo "lab-env-check: token fetch failed (HTTP $$CODE) for $(KEYFACTOR_ENV_FILE)" >&2; exit 1; fi
+
+## lab-env-refresh: Rewrite only the OAuth client id/secret lines of KEYFACTOR_ENV_FILE from the live lab
+lab-env-refresh:
+	@set -e; umask 077; \
+	 ENVFILE="$(KEYFACTOR_ENV_FILE)"; \
+	 NEWVALS=$$(mktemp); OUT=$$(mktemp "$$(dirname "$$ENVFILE")/.env-refresh.XXXXXX"); \
+	 trap 'rm -f "$$NEWVALS" "$$OUT"' EXIT; \
+	 $(KFCLAB) creds -f $(KFCLAB_SPEC) --format json | jq -r '.apps[] | select(.app=="Command") | .credentials[] | (select(.label=="OIDC Client ID") | "KEYFACTOR_AUTH_CLIENT_ID=\(.value|@sh)"), (select(.label=="OIDC Client Secret") | "KEYFACTOR_AUTH_CLIENT_SECRET=\(.value|@sh)")' > "$$NEWVALS"; \
+	 if [ "$$(wc -l < "$$NEWVALS")" -ne 2 ]; then echo "lab-env-refresh: could not find the Command OIDC client id/secret in 'kfclab creds' output" >&2; exit 1; fi; \
+	 [ -f "$$ENVFILE" ] || : > "$$ENVFILE"; \
+	 awk 'NR==FNR { k=$$0; sub(/=.*/, "", k); new[k]=$$0; next } \
+	      { l=$$0; k=l; sub(/^export[ \t]+/, "", k); sub(/=.*/, "", k); \
+	        if (k in new) { p=(l ~ /^export[ \t]/) ? "export " : ""; print p new[k]; seen[k]=1 } else print l } \
+	      END { for (k in new) if (!(k in seen)) print new[k] }' "$$NEWVALS" "$$ENVFILE" > "$$OUT"; \
+	 chmod 600 "$$OUT"; mv "$$OUT" "$$ENVFILE"; \
+	 echo "lab-env-refresh: updated KEYFACTOR_AUTH_CLIENT_ID and KEYFACTOR_AUTH_CLIENT_SECRET in $$ENVFILE"
 
 # ---------------------------------------------------------------------------
 # Shared out-of-band API auth preamble (full-review round 2 advisory B)
@@ -97,25 +158,28 @@ include ../kf-curl-auth.mk
 # Provider build
 # ---------------------------------------------------------------------------
 
-## build: Compile the provider from this checkout (module mode, go.mod's pinned versions) and install it into PROVIDER_BIN
+## build: Compile the provider from this checkout (module mode, go.mod's pinned versions) and install it into THIS
+## worktree's PROVIDER_BIN (terraform/.provider-bin, never ~/go/bin); prints the exact binary path + sha256 the dev-mode run will use
 build:
 	@echo "==> Building provider (module mode: $(PROVIDER_BUILD_ENV))..."
 	cd $(PROVIDER_ROOT) && $(PROVIDER_BUILD_ENV) GOBIN=$(PROVIDER_BIN) go install .
-	@echo "==> Provider installed to $(PROVIDER_BINARY)"
+	@echo "==> Provider binary: $(PROVIDER_BINARY) (sha256 $$(shasum -a 256 $(PROVIDER_BINARY) | cut -c1-12))"
 
 # ---------------------------------------------------------------------------
 # Dev provider CLI config (PROVIDER_MODE=dev)
 #
-# In dev mode every `terraform` call runs with TF_CLI_CONFIG_FILE=.terraformrc (see TF
-# above), i.e. a gitignored file in the demo directory that nothing used to generate.
-# In a fresh clone or worktree it did not exist, so terraform only warned "Unable to
-# open CLI configuration file", fell back to the registry, installed the published
-# keyfactor-pub/keyfactor and the lifecycle then reported PASS for a provider this
-# checkout never built. `terraformrc` writes it, and fails closed (see below) when the
-# binary it would point at is missing. `init` and every `lifecycle` depend on it.
+# In dev mode every `terraform` call runs with TF_CLI_CONFIG_FILE=$(TF_DEV_RC), a gitignored
+# dev_overrides config that harness/gen-terraformrc.sh writes at make-parse time (see TF above),
+# so it always exists. What it cannot guarantee is a provider binary behind it: with none,
+# terraform would not run this checkout's build, and `terraform init` used to fall back to the
+# registry's published keyfactor-pub/keyfactor, so the lifecycle reported PASS for a provider this
+# checkout never built. `terraformrc` fails closed: it stops the demo when PROVIDER_BINARY is
+# missing or the CLI config does not point at PROVIDER_BIN. `init` and `validate` depend on it
+# and every demo's `lifecycle` lists it, and tf_init_guard (below) additionally fails an init
+# that installed the registry provider.
 # ---------------------------------------------------------------------------
 
-## terraformrc: PROVIDER_MODE=dev only -- fail unless PROVIDER_BIN holds the provider binary, then write the dev_overrides CLI config (gitignored .terraformrc)
+## terraformrc: PROVIDER_MODE=dev only -- fail unless PROVIDER_BIN holds the provider binary and the generated dev_overrides CLI config (TF_DEV_RC) points at it
 terraformrc:
 ifeq ($(PROVIDER_MODE),dev)
 	@test -x "$(PROVIDER_BINARY)" || { \
@@ -123,8 +187,11 @@ ifeq ($(PROVIDER_MODE),dev)
 	  echo "      Run 'make build' (terraform/GNUmakefile's <demo>-lifecycle targets do that first), or"; \
 	  echo "      set PROVIDER_BIN to a directory that holds terraform-provider-keyfactor."; \
 	  exit 1; }
-	@printf 'provider_installation {\n  dev_overrides {\n    "keyfactor-pub/keyfactor" = "%s"\n  }\n  direct {}\n}\n' "$(PROVIDER_BIN)" > .terraformrc
-	@echo "==> dev provider: $(PROVIDER_BINARY) (dev_overrides in $(CURDIR)/.terraformrc)"
+	@$(HARNESS_DIR)/gen-terraformrc.sh "$(PROVIDER_BIN)" "$(TF_DEV_RC)"
+	@grep -qF '"keyfactor-pub/keyfactor" = "$(PROVIDER_BIN)"' "$(TF_DEV_RC)" || { \
+	  echo "FAIL: PROVIDER_MODE=dev but the dev_overrides CLI config $(TF_DEV_RC) does not point at $(PROVIDER_BIN)."; \
+	  exit 1; }
+	@echo "==> dev provider: $(PROVIDER_BINARY) (dev_overrides in $(TF_DEV_RC))"
 else
 	@:
 endif
@@ -149,7 +216,7 @@ define tf_init_guard
 @if [ "$(PROVIDER_MODE)" = dev ]; then \
   if grep -qF 'Installing keyfactor-pub/keyfactor' $(TF_INIT_LOG); then \
     echo "FAIL: PROVIDER_MODE=dev but terraform init installed keyfactor-pub/keyfactor from the registry, so this run would not test the dev build."; \
-    echo "      The dev_overrides CLI config ($(CURDIR)/.terraformrc) was not used; check that it exists and that terraform read it."; \
+    echo "      The dev_overrides CLI config ($(TF_DEV_RC)) was not used; check that it exists and that terraform read it."; \
     exit 1; \
   fi; \
   if ! grep -qF 'Provider development overrides are in effect' $(TF_INIT_LOG); then \
@@ -213,7 +280,7 @@ post_import_check = @$(call drift_check_sh,$(if $(filter 1,$(POST_IMPORT_STRICT)
 post-import-check:
 	$(post_import_check)
 
-## init: Initialize the Terraform working directory (dev mode: writes .terraformrc first and fails if the registry provider was installed)
+## init: Initialize the Terraform working directory (dev mode: fails first if the provider binary is missing, and fails if the registry provider was installed)
 init: terraformrc
 	set -o pipefail; $(UNSET_BASIC) $(TF) init -no-color 2>&1 | tee $(TF_INIT_LOG)
 	$(tf_init_guard)
@@ -222,4 +289,12 @@ init: terraformrc
 validate: terraformrc
 	$(UNSET_BASIC) $(TF) validate
 
-.PHONY: build terraformrc init validate post-import-check
+## state-count: Print the number of resources in this demo's local Terraform state
+## (used by the failure-cleanup logic in terraform/GNUmakefile; 0 when there is no state
+## file, "unknown" if terraform could not read it)
+state-count:
+	@$(UNSET_BASIC) out=$$($(TF) state list 2>&1); rc=$$?; \
+	 if [ $$rc -eq 0 ]; then printf '%s\n' "$$out" | grep -c . || true; \
+	 elif printf '%s' "$$out" | grep -q "No state file"; then echo 0; else echo unknown; fi
+
+.PHONY: build terraformrc init validate post-import-check state-count lab-env-check lab-env-refresh

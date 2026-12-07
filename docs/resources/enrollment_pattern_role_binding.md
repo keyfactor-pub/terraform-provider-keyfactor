@@ -3,7 +3,7 @@ page_title: "Resource keyfactor_enrollment_pattern_role_binding - terraform-prov
 subcategory: ""
 description: |-
   Binds a single security role to an enrollment pattern using the "/EnrollmentPatterns" API.
-  Use one keyfactor_enrollment_pattern_role_binding resource per (enrollment pattern, role) pair. This resource uses a GET-modify-PUT-verify retry loop to safely manage role membership alongside concurrent bindings on the same pattern.
+  Use one keyfactor_enrollment_pattern_role_binding resource per (enrollment pattern, role) pair. This resource uses a GET-modify-PUT-verify retry loop to manage role membership alongside other bindings on the same pattern (see the concurrency note: the loop narrows the lost-update window, it does not remove it).
   ~> Important: Enrollment Patterns and this resource are only available in Keyfactor Command v25.0+
   ~> Concurrency note: Command's enrollment pattern PUT endpoint replaces the full role list atomically at the server; there is no per-role sub-endpoint. This resource uses a GET-modify-PUT-verify retry loop (up to 8 attempts with jittered backoff) to reduce — but not eliminate — the lost-update window when two bindings for the same pattern are applied concurrently. For best results, avoid running more than one terraform apply concurrently against the same enrollment pattern.
 ---
@@ -12,7 +12,7 @@ description: |-
 
 Binds a single security role to an enrollment pattern using the "/EnrollmentPatterns" API.
 
-Use one `keyfactor_enrollment_pattern_role_binding` resource per (enrollment pattern, role) pair. This resource uses a GET-modify-PUT-verify retry loop to safely manage role membership alongside concurrent bindings on the same pattern.
+Use one `keyfactor_enrollment_pattern_role_binding` resource per (enrollment pattern, role) pair. This resource uses a GET-modify-PUT-verify retry loop to manage role membership alongside other bindings on the same pattern (see the concurrency note: the loop narrows the lost-update window, it does not remove it).
 
 ~> **Important:** Enrollment Patterns and this resource are only available in Keyfactor Command v25.0+
 
@@ -112,7 +112,7 @@ show the binding needs to be recreated — it will not error.
 
 ### Read-Only
 
-- `id` (String) Composite key "<enrollment_pattern_name>//<role_name>", stable across imports.
+- `id` (String) Composite key `<enrollment_pattern_name>//<role_name>` (the enrollment pattern name, two slashes, the role name), stable across imports.
 
 ## Import
 

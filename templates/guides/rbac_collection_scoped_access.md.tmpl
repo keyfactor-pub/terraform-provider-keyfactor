@@ -73,8 +73,14 @@ resource "keyfactor_oauth_security_claim" "app_a_claim" {
 
 [`keyfactor_oauth_security_role_claim_association`](../resources/oauth_security_role_claim_association.md)
 is a separate join resource -- one per `(role_id, claim_id)` pair -- rather than a list
-attribute on either side, specifically so that binding one more claim to a shared role
-never touches another team's binding to the same role.
+attribute on either side, specifically so that binding one more claim to a shared role is
+managed on its own and does not replace another team's binding to the same role. Each
+create and delete re-reads the role, changes only its own claim, and verifies the result,
+retrying with backoff if a concurrent change overwrote it. That narrows, but does not
+eliminate, the window in which two simultaneous applies can overwrite each other's change
+(Command updates a role's claims with one call that replaces them all and has no
+concurrency check), so avoid running more than one `terraform apply` at the same time
+against the same role.
 
 ```terraform
 resource "keyfactor_oauth_security_role_claim_association" "app_a_binding" {
@@ -118,8 +124,11 @@ resource "keyfactor_enrollment_pattern" "app_a_pattern" {
 is a separate join resource -- one per `(enrollment_pattern_name, role_name)` pair --
 mirroring exactly the shape of `keyfactor_oauth_security_role_claim_association` in step 4.
 Because each binding is its own resource, multiple workspaces can independently add or
-remove roles on the *same* shared enrollment pattern without clobbering each other: the
-provider's GET-modify-PUT-verify retry loop makes concurrent creates and deletes safe.
+remove roles on the *same* shared enrollment pattern without managing each other's roles.
+The provider's GET-modify-PUT-verify retry loop narrows, but does not eliminate, the
+lost-update window when two bindings for the same pattern are applied at the same time
+(Command's pattern update replaces the whole role list with no concurrency check), so
+avoid running more than one `terraform apply` concurrently against the same pattern.
 
 ```terraform
 resource "keyfactor_enrollment_pattern_role_binding" "app_a_binding" {
@@ -167,8 +176,9 @@ resource "keyfactor_enrollment_pattern" "single_owner" {
 ### When to use `keyfactor_enrollment_pattern_role_binding` (non-authoritative)
 
 Use `keyfactor_enrollment_pattern_role_binding` when **multiple independent Terraform configs
-or workspaces** each manage their own role on a shared pattern. Each binding resource is
-safe to apply and destroy without knowing or touching the roles other configs have added.
+or workspaces** each manage their own role on a shared pattern. Each binding resource can
+be applied and destroyed without knowing or managing the roles other configs have added
+(one apply at a time against the same pattern; see the concurrency note in step 6).
 
 ```terraform
 # Workspace A (owns app_a_role binding only)
@@ -213,7 +223,7 @@ ownership in a single config.
 
 ## Summary
 
-```
+```text
 keyfactor_certificate_collection
         |
         v  (collection ID scopes the role's permissions)

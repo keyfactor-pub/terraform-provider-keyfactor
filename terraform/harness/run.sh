@@ -26,8 +26,17 @@
 #                         that plan text lists. A log with no verdict line is judged by
 #                         scraping its plan text (status DRIFT). plan-text: always scrape
 #                         the plan text, even where verdict lines exist
-#   KEYFACTOR_ENV_FILE    env file whose secret-looking values are scrubbed
-#                         from anything printed (default ~/.env_kfclab)
+#   KEYFACTOR_ENV_FILE    REQUIRED, no default: the lab env file. It names the lab (it must declare
+#                         KFCLAB_KUBECONFIG, KFCLAB_KUBE_CONTEXT, KFCLAB_SPEC; see ../lab-env.example),
+#                         and its secret-looking values are scrubbed from anything printed.
+#   LABPF_COMMAND_VERSION the Command version to record (make harness reads it once and passes it on);
+#                         without it each run asks the API once. LABPF_RESOLVER / LABPF_KUBECTL are
+#                         lab-preflight.sh's test seams.
+#
+# Before anything starts, lab-preflight.sh checks the env file names ONE consistent lab (Command and the
+# kube API server resolve to the same host); a failure is exit 6 with nothing run and no log written.
+# The resolved identity (label, Command host/version, kube server/context) goes into the summary.json
+# (`lab`), the results line and the first lines of the printed summary.
 #
 # Quiet flags exported to terraform (each verified against `terraform <cmd>
 # -help` on 1.17): TF_IN_AUTOMATION=1; -no-color and -input=false everywhere
@@ -38,7 +47,8 @@
 # Exit code: the lifecycle's own exit code; 130/143 when interrupted;
 # 3 for DRIFT under DRIFT_FAIL=1; 4 for INVALID (dev mode, but terraform
 # installed the registry provider) and 5 for a strict drift-check.sh failure
-# (`DRIFT: N attrs ... mode=strict`, N > 0), both when the lifecycle itself exited 0.
+# (`DRIFT: N attrs ... mode=strict`, N > 0), both when the lifecycle itself exited 0; 6 when the lab
+# preflight failed (no env file named, identity keys missing, Command and kube on different hosts).
 umask 077
 demo=${1:?usage: run.sh <demo>}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -48,7 +58,25 @@ MAKE_BIN=${HARNESS_MAKE:-make}
 mode=${HARNESS_MODE:-registry}
 suffix=${HARNESS_SUFFIX:-_TF}
 verbose=${HARNESS_VERBOSE:-0}
-envfile=${KEYFACTOR_ENV_FILE:-$HOME/.env_kfclab}
+envfile=${KEYFACTOR_ENV_FILE:-}
+case $envfile in "~/"*) envfile=$HOME/${envfile#"~/"} ;; esac
+
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/kf-harness-run.XXXXXX")
+vals=$tmpdir/redact-values
+fifo=$tmpdir/out.fifo
+labjson=$tmpdir/lab.json
+trap 'rm -rf "$tmpdir"' EXIT
+
+# Which lab is this? Fail closed BEFORE a log is created or anything is started: there is no default env
+# file, and it must declare one consistent lab (lab-preflight.sh).
+if ! pf_msg=$("$HERE/lab-preflight.sh" --env-file "$envfile" --with-version --quiet --json "$labjson" 2>&1); then
+  printf '%s\n' "$pf_msg" >&2
+  echo "HARNESS $demo LAB_PREFLIGHT_FAIL: not run; nothing was started and no log was written." >&2
+  if [ -n "${HARNESS_RESULTS_TXT:-}" ]; then
+    echo "$demo,LAB_PREFLIGHT_FAIL,$(printf '%s' "$pf_msg" | head -1 | sed 's/^lab-preflight: FAIL: //' | tr ',' ';' | cut -c1-160)" >> "$HARNESS_RESULTS_TXT"
+  fi
+  exit 6
+fi
 
 logdir=${HARNESS_LOG_DIR:-$TFDIR/.harness-logs}
 results_jsonl=${HARNESS_RESULTS_JSONL:-$TFDIR/harness-results.jsonl}
@@ -58,11 +86,6 @@ ts=$(date -u +%Y%m%dT%H%M%SZ)
 log=$logdir/$demo-$ts.log
 sumfile=$logdir/$demo-$ts.summary.json
 : > "$log"
-
-tmpdir=$(mktemp -d)
-vals=$tmpdir/redact-values
-fifo=$tmpdir/out.fifo
-trap 'rm -rf "$tmpdir"' EXIT
 
 # Literal secret values from the env file (never printed) for the redactor.
 # shellcheck disable=SC1090
@@ -124,7 +147,7 @@ provider_bin=${PROVIDER_BIN:-$TFDIR/.provider-bin}/terraform-provider-keyfactor
 prov_sha=""
 [ "$mode" = "dev" ] && [ -f "$provider_bin" ] && prov_sha=$(shasum -a 256 "$provider_bin" | cut -c1-12)
 
-jq -n --argjson p "$parsed" \
+jq -n --argjson p "$parsed" --slurpfile lab "$labjson" \
   --arg demo "$demo" --arg mode "$mode" --arg suffix "$suffix" \
   --arg worktree "$WORKTREE" --arg head "$head" --argjson dirty "$dirty" \
   --arg started "$started" --argjson dur "$dur" --argjson rc "$rc" \
@@ -136,6 +159,7 @@ jq -n --argjson p "$parsed" \
                   elif .sha256 == null and $provsha != "" then . + {sha256: $provsha} else . end)
   | . + {
       schema: "kf-harness-summary/v1",
+      lab: $lab[0],
       demo: $demo, mode: $mode, suffix: $suffix, worktree: $worktree,
       head: $head, dirty: $dirty,
       started_utc: $started, duration_s: $dur,
@@ -199,6 +223,8 @@ rm -f "$tmpsum"
 
 # One compact line per run for trend/triage tooling (gitignored).
 jq -c '{schema, demo, status, exit_code, started_utc, duration_s, mode, suffix, head, dirty,
+        lab: .lab.label, lab_command_host: .lab.command_host, lab_command_version: .lab.command_version,
+        lab_kube_server: .lab.kube_server, lab_kube_context: .lab.kube_context,
         provider_sha256: .provider.sha256, failed_step, failed_phase: .failed.phase,
         errors: [.errors[] | select(.cleanup | not) | .summary], plans,
         drift: (.drift | length), drift_allowed: (.drift_allowed | length),

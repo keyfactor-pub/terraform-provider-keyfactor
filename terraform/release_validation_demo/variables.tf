@@ -6,8 +6,7 @@ variable "suffix" {
 
 variable "agent_identifier" {
   type        = string
-  default     = "kfclab-uo-secondary-uo"
-  description = "GUID or client machine name of an approved, K8S-capable orchestrator agent. Defaults to the kfclab lab's secondary UO."
+  description = "GUID or client machine name of an approved, K8S-capable orchestrator agent. No default: agents differ from lab to lab, so the Makefile resolves it through the Command API (AGENT_NAME, KFCLAB_AGENT_NAME in the lab env file, or the one approved K8S-capable agent) and exports its GUID as TF_VAR_agent_identifier."
 }
 
 variable "certificate_authority" {

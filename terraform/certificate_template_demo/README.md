@@ -27,12 +27,12 @@ this demo on labs with the gap.
 
 | Variable | Default | Description |
 |---|---|---|
-| `template_short_name` | `AnyCA_lab-role` | Template to import (kfclab default, id 6). |
+| `template_short_name` | `AnyCA_lab-role` | Template to import. The Makefile looks it up by this name (`TEMPLATE_SHORT_NAME`) and imports the ID it finds; no baked-in ID. |
 | `friendly_name_override` | `null` | friendly_name to set. Unset (`null`) leaves `friendly_name` **unmanaged**: it is not planned or changed, so a plain `terraform apply` never renames the shared template. An explicit `""` is a real value and sets it empty. `lab-update` sets a new name, then restores the original. |
 
 ## Shared template: `lab-update` changes it and puts it back
 
-The default template (id 6) is shared lab state, so `make lab-update`:
+The template (`AnyCA_lab-role` by default) is shared lab state, so `make lab-update`:
 
 1. imports the template if it is not in state;
 2. reads the template's current `FriendlyName` from the Command API and writes it to
@@ -53,6 +53,6 @@ empty) fails loudly with the API's current value; it is never reported as a succ
 ```sh
 make build
 make init
-make lab-import-existing TEMPLATE_ID=6
+make lab-import-existing KEYFACTOR_ENV_FILE=~/.env_<lab>   # no default lab; the template ID is looked up by name
 make lab-update
 ```

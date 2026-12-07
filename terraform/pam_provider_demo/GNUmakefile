@@ -75,14 +75,14 @@ lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
 
 ## lifecycle: Full lifecycle: apply → import-all → post-import-check → reconcile → drift-check → destroy
-##   REQUIRES TF_VAR_vault_token, from KEYFACTOR_ENV_FILE or the environment.
+##   REQUIRES TF_VAR_vault_token and TF_VAR_vault_host, from KEYFACTOR_ENV_FILE or the environment.
 ##   The check runs AFTER $(LAB_ENV) sources KEYFACTOR_ENV_FILE, like every step it
 ##   protects: a guard that looked only at the invoking shell skipped even when the
 ##   env file set the token. If the env file cannot be sourced the && chain stops
 ##   and the target fails, instead of reporting SKIPPED.
 lifecycle: terraformrc
-	@$(LAB_ENV) if [ -z "$$TF_VAR_vault_token" ]; then \
-	  echo "SKIPPED: pam_provider_demo requires TF_VAR_vault_token (set in KEYFACTOR_ENV_FILE or the environment) for the lab's Vault/OpenBao instance (no default -- see variables.tf)."; \
+	@$(LAB_ENV) if [ -z "$$TF_VAR_vault_token" ] || [ -z "$$TF_VAR_vault_host" ]; then \
+	  echo "SKIPPED: pam_provider_demo requires TF_VAR_vault_token and TF_VAR_vault_host (set in KEYFACTOR_ENV_FILE or the environment) for the lab's Vault/OpenBao instance (no defaults -- the Vault belongs to one lab; see variables.tf)."; \
 	else \
 	  $(MAKE) lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy; \
 	fi

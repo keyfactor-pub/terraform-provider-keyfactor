@@ -9,13 +9,21 @@
 # lock, dev .terraformrc generation, cleanup.sh logic, and a few makefile
 # invariants (umask, per-worktree provider dir, module-mode build, fail-closed dev mode).
 #
+# Lab targeting (no lab, no network, no credentials): lab-preflight.sh (no default lab, required keys,
+# same-lab check with an injected resolver and kubectl, plus the real kubectl against fixture
+# kubeconfigs), lab-resolve.sh (CA / template / agent found by name against an injected API),
+# run.sh and `make harness` refusing to start on a missing or mixed lab, the lab recorded in the
+# summary, lab-env-refresh using the env file's spec, and invariants that no makefile / .tf / script
+# bakes in a lab kubeconfig, host, agent or object ID.
+#
 # Fixtures (fixtures/): green.log and red.log are real recorded demo runs
 # (sanitized: paths/hosts rewritten, polling lines dropped); drift.log and
-# secrets.log are SYNTHETIC (hand-edited / hand-written, marked on line 1).
+# secrets.log are SYNTHETIC (hand-edited / hand-written, marked on line 1), and so
+# are kubeconfig-kind.yaml / kubeconfig-remote.yaml (no credentials, nothing reachable).
 HERE=$(cd "$(dirname "$0")" && pwd)
 TFDIR=$(dirname "$HERE")
 FIX=$HERE/fixtures
-T=$(mktemp -d)
+T=$(mktemp -d "${TMPDIR:-/tmp}/kf-harness-test.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 pass=0
 fail=0
@@ -44,6 +52,45 @@ if [ -n "${FAKE_SLEEP:-}" ]; then echo "starting"; sleep "$FAKE_SLEEP"; fi
 exit "${FAKE_RC:-0}"
 EOF
 chmod +x "$T/fakemake"
+
+# ---- lab identity seams (lab-preflight.sh / lab-resolve.sh) ------------------------------------------
+# A fake kubectl answering the two read-only queries lab-preflight.sh makes, from FAKEKUBE_CONTEXTS /
+# FAKEKUBE_SERVER (a kind lab by default); a fake resolver (name -> address table); a fake Command API.
+# They replace a provider, never a check. The real kubectl is exercised against the fixture kubeconfigs in
+# the "lab-preflight.sh (real kubectl)" section.
+cat > "$T/fakekubectl" <<'EOF'
+#!/bin/bash
+case " $* " in
+  *" get-contexts "*) printf '%s\n' ${FAKEKUBE_CONTEXTS:-kind-kfc-lab} ;;
+  *" view "*) printf '%s' "${FAKEKUBE_SERVER:-https://127.0.0.1:6443}" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$T/fakekubectl"
+mkresolver() { # mkresolver <file> <host=ip>...   (a host with no entry resolves to nothing)
+  local f=$1; shift
+  { echo '#!/bin/bash'; echo 'case $1 in'; local kv; for kv in "$@"; do echo "  ${kv%%=*}) printf '%s\\n' ${kv#*=} ;;"; done; echo '  *) ;;'; echo 'esac'; } > "$f"
+  chmod +x "$f"
+}
+mkresolver "$T/fakeresolver" command.remote.test=10.0.0.25 lab-api.example.test=10.0.0.25 other.test=10.0.0.99 multi.test="10.0.0.1 10.0.0.25" mapped.test=::ffff:10.0.0.25
+cat > "$T/fakefetch" <<'EOF'
+#!/bin/bash
+case $1 in
+  /CertificateAuthority) echo '[{"Id":1,"LogicalName":"Other CA","HostName":"https://gw-a.example.test/x","CAType":0},{"Id":2,"LogicalName":"OpenBao PKI","HostName":"https://gw.example.test/AnyGatewayREST/ejbca","CAType":1}]' ;;
+  /Templates) echo '[{"Id":3,"CommonName":"WebServer","TemplateName":"WebServer"},{"Id":6,"CommonName":"AnyCA_lab-role","TemplateName":"AnyCA_lab-role"},{"Id":7,"CommonName":"dup","TemplateName":"Dup"},{"Id":8,"CommonName":"Dup","TemplateName":"dup2"}]' ;;
+  /Agents) echo "${FAKEFETCH_AGENTS:-[]}" ;;
+  *) exit 7 ;;
+esac
+EOF
+chmod +x "$T/fakefetch"
+AGENTS_ONE='[{"AgentId":"a-1","ClientMachine":"uo-primary","Status":2,"Capabilities":["CertStores.K8SJKS.Inventory"]},{"AgentId":"a-3","ClientMachine":"win","Status":2,"Capabilities":["CertStores.JKS.Inventory"]},{"AgentId":"a-4","ClientMachine":"pending","Status":1,"Capabilities":["CertStores.K8SJKS.Inventory"]}]'
+AGENTS_TWO='[{"AgentId":"a-1","ClientMachine":"uo-primary","Status":2,"Capabilities":["CertStores.K8SJKS.Inventory"]},{"AgentId":"a-2","ClientMachine":"uo-secondary","Status":2,"Capabilities":["CertStores.K8SSecret.Inventory"]}]'
+# a lab env file: mkenv <file> <host> <kubeconfig fixture> <context> [extra line]
+mkenv() {
+  printf 'KEYFACTOR_AUTH_CLIENT_SECRET=FAKE-LITERAL-9f8e7d6c-XYZ\nKEYFACTOR_HOSTNAME=%s\nKFCLAB_KUBECONFIG=%s\nKFCLAB_KUBE_CONTEXT=%s\nKFCLAB_SPEC=%s\n%s\n' "$2" "$FIX/$3" "$4" "$FIX/$3" "${5:-}" > "$1"
+  chmod 600 "$1"
+}
+export LABPF_KUBECTL="$T/fakekubectl" LABPF_COMMAND_VERSION=26.0.0-test
 
 echo "== parse-log.pl"
 "$HERE/parse-log.pl" "$FIX/green.log" > "$T/green.json"
@@ -128,10 +175,128 @@ check "redact.pl keeps '(sensitive value)'" grep -q 'enrollment_password = (sens
 check "redact.pl collapses the PEM block" grep -q 'REDACTED PRIVATE KEY BLOCK' "$T/secrets.redacted"
 check "redact.pl leaves ordinary lines alone" grep -q 'make\[3\]: \*\*\* \[apply\] Error 1' "$T/secrets.redacted"
 
+echo "== lab-preflight.sh (fake kubectl + fake resolver; no default lab, same-lab check, fail closed)"
+PF=$HERE/lab-preflight.sh
+pf() { # pf <env file or ""> [args...] -> output in $T/pf.out, exit code in $pfrc
+  local ef=$1; shift
+  env -u KEYFACTOR_ENV_FILE KEYFACTOR_ENV_FILE="$ef" "$PF" "$@" > "$T/pf.out" 2>&1; pfrc=$?
+}
+pfx() { local want=$1 d=$2 pat=$3; if [ "$pfrc" -eq "$want" ] && grep -q -- "$pat" "$T/pf.out"; then ok "$d"; else bad "$d" "exit $pfrc (want $want); wanted /$pat/ in: $(head -c 300 "$T/pf.out")"; fi; }
+env -u KEYFACTOR_ENV_FILE "$PF" > "$T/pf.out" 2>&1; pfrc=$?
+pfx 2 "preflight: no KEYFACTOR_ENV_FILE and no --env-file refuses to run (there is no default lab)" 'no lab selected'
+check "preflight: ... and says there is deliberately no default" grep -q 'deliberately no default' "$T/pf.out"
+pf ""; pfx 2 "preflight: an EMPTY KEYFACTOR_ENV_FILE refuses too" 'no lab selected'
+pf "$T/nonexistent.env"; pfx 2 "preflight: a missing env file is refused" 'does not exist or is not readable'
+mkenv "$T/env.kind" command.127.0.0.1.nip.io kubeconfig-kind.yaml kind-kfc-lab
+pf "$T/env.kind" --json "$T/id.kind.json"; pfx 0 "preflight: kind lab (nip.io name and 127.0.0.1 API server) passes" 'command=command.127.0.0.1.nip.io (127.0.0.1)'
+jqok "preflight: identity JSON names the lab, both hosts, the context, and no secret" "$T/id.kind.json" \
+  '.schema == "kf-lab-identity/v1" and .label == "kind-kfc-lab" and .command_host == "command.127.0.0.1.nip.io" and .kube_server == "https://127.0.0.1:6443" and .kube_context == "kind-kfc-lab" and .same_host == true and .common_ip == "127.0.0.1" and .command_version == "26.0.0-test"'
+nogrep "preflight: identity JSON holds no secret" "FAKE-LITERAL" "$T/id.kind.json"
+[ "$(stat -f %Lp "$T/id.kind.json" 2>/dev/null || stat -c %a "$T/id.kind.json")" = "600" ] && ok "preflight: identity JSON is mode 600" || bad "preflight: identity JSON mode"
+mkenv "$T/env.named" command.127.0.0.1.nip.io kubeconfig-kind.yaml kind-kfc-lab 'KFCLAB_LAB_NAME=my-kind'
+pf "$T/env.named" --json "$T/id.named.json"; jqok "preflight: KFCLAB_LAB_NAME overrides the label" "$T/id.named.json" '.label == "my-kind"'
+pf "$T/env.kind" --quiet; { [ "$pfrc" -eq 0 ] && [ ! -s "$T/pf.out" ]; } && ok "preflight: --quiet prints nothing on success" || bad "preflight: --quiet printed: $(cat "$T/pf.out")"
+# the incident: Command on this machine (kind), kube context of the remote lab
+mkenv "$T/env.mixed" command.127.0.0.1.nip.io kubeconfig-remote.yaml default
+FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 pf "$T/env.mixed"
+pfx 3 "preflight: Command on 127.0.0.1 + kube on 10.0.0.25 stops the run (exit 3)" 'DIFFERENT LABS'
+check "preflight: ... naming both addresses" bash -c "grep -q '127.0.0.1' '$T/pf.out' && grep -q '10.0.0.25' '$T/pf.out'"
+mkenv "$T/env.mixed2" command.10.0.0.25.nip.io kubeconfig-kind.yaml kind-kfc-lab
+pf "$T/env.mixed2"; pfx 3 "preflight: the other way round (Command on 10.0.0.25, kube on 127.0.0.1) stops too" 'DIFFERENT LABS'
+# remote lab, Command and kube given as host names resolved through the injected resolver
+mkenv "$T/env.remote" command.remote.test kubeconfig-remote.yaml default
+FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 LABPF_RESOLVER="$T/fakeresolver" pf "$T/env.remote" --json "$T/id.remote.json"
+pfx 0 "preflight: remote lab (Command name -> 10.0.0.25, kube 10.0.0.25) passes" 'same host 10.0.0.25'
+mkenv "$T/env.remote2" command.remote.test kubeconfig-remote.yaml named
+FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://lab-api.example.test:6443 LABPF_RESOLVER="$T/fakeresolver" pf "$T/env.remote2"
+pfx 0 "preflight: both sides given as names that resolve to the same address pass" 'same host 10.0.0.25'
+mkenv "$T/env.other" other.test kubeconfig-remote.yaml default
+FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 LABPF_RESOLVER="$T/fakeresolver" pf "$T/env.other"
+pfx 3 "preflight: names resolving to different addresses are different labs" 'DIFFERENT LABS'
+mkenv "$T/env.multi" multi.test kubeconfig-remote.yaml default
+FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 LABPF_RESOLVER="$T/fakeresolver" pf "$T/env.multi"
+pfx 0 "preflight: a Command name with several addresses passes when one is the kube address" 'same host 10.0.0.25'
+mkenv "$T/env.mapped" mapped.test kubeconfig-remote.yaml default
+FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 LABPF_RESOLVER="$T/fakeresolver" pf "$T/env.mapped"
+pfx 0 "preflight: an IPv4-mapped IPv6 address equals its IPv4 address" 'same host 10.0.0.25'
+mkenv "$T/env.nx" nxdomain.test kubeconfig-remote.yaml default
+FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 LABPF_RESOLVER="$T/fakeresolver" pf "$T/env.nx"
+pfx 4 "preflight: a Command host that does not resolve fails closed (exit 4)" 'does not resolve'
+FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://nxdomain.test:6443 LABPF_RESOLVER="$T/fakeresolver" pf "$T/env.remote"
+pfx 4 "preflight: a kube API server that does not resolve fails closed (exit 4)" 'does not resolve'
+FAKEKUBE_CONTEXTS="other-ctx" pf "$T/env.kind"; pfx 2 "preflight: a kube context that is not in the kubeconfig is refused (and the contexts there are listed)" 'is not in .*Contexts there: other-ctx'
+LABPF_KUBECTL="$T/no-such-kubectl" pf "$T/env.kind"; pfx 4 "preflight: no kubectl fails closed (exit 4)" 'kubectl is required'
+# keys: all four must be IN the file; exported shell values do not count
+printf 'KEYFACTOR_HOSTNAME=command.127.0.0.1.nip.io\n' > "$T/env.bare"
+KFCLAB_KUBECONFIG="$FIX/kubeconfig-kind.yaml" KFCLAB_KUBE_CONTEXT=kind-kfc-lab KFCLAB_SPEC="$FIX/kubeconfig-kind.yaml" pf "$T/env.bare"
+pfx 2 "preflight: keys exported in the shell do not satisfy the check" 'does not declare: KFCLAB_KUBECONFIG KFCLAB_KUBE_CONTEXT KFCLAB_SPEC'
+printf 'KFCLAB_KUBECONFIG=%s\nKFCLAB_KUBE_CONTEXT=kind-kfc-lab\nKFCLAB_SPEC=%s\n' "$FIX/kubeconfig-kind.yaml" "$FIX/kubeconfig-kind.yaml" > "$T/env.nohost"
+pf "$T/env.nohost"; pfx 2 "preflight: KEYFACTOR_HOSTNAME is required too" 'does not declare: KEYFACTOR_HOSTNAME'
+printf 'KEYFACTOR_HOSTNAME=command.127.0.0.1.nip.io\nKFCLAB_KUBECONFIG="~/.kube/config"\nKFCLAB_KUBE_CONTEXT=kind-kfc-lab\nKFCLAB_SPEC=%s\n' "$FIX/kubeconfig-kind.yaml" > "$T/env.tilde"
+pf "$T/env.tilde"; pfx 2 "preflight: a quoted literal ~ path is rejected, not guessed" "literal '~'"
+printf 'KEYFACTOR_HOSTNAME=command.127.0.0.1.nip.io\nKFCLAB_KUBECONFIG=%s/nope.yaml\nKFCLAB_KUBE_CONTEXT=kind-kfc-lab\nKFCLAB_SPEC=%s\n' "$T" "$FIX/kubeconfig-kind.yaml" > "$T/env.nokc"
+pf "$T/env.nokc"; pfx 2 "preflight: a kubeconfig that does not exist is refused" 'KFCLAB_KUBECONFIG=.*does not exist'
+printf 'KEYFACTOR_HOSTNAME=command.127.0.0.1.nip.io\nKFCLAB_KUBECONFIG=%s\nKFCLAB_KUBE_CONTEXT=kind-kfc-lab\nKFCLAB_SPEC=%s/nope.yaml\n' "$FIX/kubeconfig-kind.yaml" "$T" > "$T/env.nospec"
+pf "$T/env.nospec"; pfx 2 "preflight: a spec that does not exist is refused" 'KFCLAB_SPEC=.*does not exist'
+# the built-in resolver (no LABPF_RESOLVER): literal addresses, localhost and nip.io / sslip.io names need no DNS
+mkenv "$T/env.lit" 127.0.0.1:8443 kubeconfig-kind.yaml kind-kfc-lab
+pf "$T/env.lit"; pfx 0 "preflight: Command given as host:port with a literal address passes" 'command=127.0.0.1 '
+mkenv "$T/env.localhost" localhost kubeconfig-kind.yaml kind-kfc-lab
+pf "$T/env.localhost"; pfx 0 "preflight: localhost is 127.0.0.1" 'same host 127.0.0.1'
+mkenv "$T/env.sslip" command-127-0-0-1.sslip.io kubeconfig-kind.yaml kind-kfc-lab
+pf "$T/env.sslip"; pfx 0 "preflight: a dashed sslip.io name carries its address" 'same host 127.0.0.1'
+mkenv "$T/env.nip10" gw.10.0.0.25.nip.io kubeconfig-kind.yaml kind-kfc-lab
+pf "$T/env.nip10"; pfx 3 "preflight: gw.10.0.0.25.nip.io against a loopback API server is two labs" 'DIFFERENT LABS'
+# version: only fetched on request, and never needed to pass
+KFV=$(env -u LABPF_COMMAND_VERSION -u KEYFACTOR_ENV_FILE KEYFACTOR_ENV_FILE="$T/env.kind" "$PF" --json "$T/id.nov.json" 2>&1); jqok "preflight: without --with-version the version is null (no API call)" "$T/id.nov.json" '.command_version == null'
+KFV=$(env -u LABPF_COMMAND_VERSION -u KEYFACTOR_ENV_FILE KEYFACTOR_ENV_FILE="$T/env.kind" "$PF" --with-version --json "$T/id.nover.json" 2>&1); rc=$?
+{ [ $rc -eq 0 ] && jq -e '.command_version == null' "$T/id.nover.json" >/dev/null 2>&1; } && ok "preflight: --with-version against an unreachable API is not fatal (version stays null)" || bad "preflight: --with-version failed hard: rc=$rc $KFV"
+
+echo "== lab-preflight.sh (real kubectl against the fixture kubeconfigs)"
+if command -v kubectl >/dev/null 2>&1; then
+  pfr() { local ef=$1; shift; env -u KEYFACTOR_ENV_FILE -u LABPF_KUBECTL KEYFACTOR_ENV_FILE="$ef" "$PF" "$@" > "$T/pf.out" 2>&1; pfrc=$?; }
+  pfr "$T/env.kind"; pfx 0 "real kubectl: the kind fixture (127.0.0.1 API server) passes" 'kube=https://127.0.0.1:6443 context=kind-kfc-lab'
+  pfr "$T/env.mixed"; pfx 3 "real kubectl: kind Command + the remote fixture's 10.0.0.25 API server is different labs" 'DIFFERENT LABS'
+  mkenv "$T/env.remote.real" 10.0.0.25 kubeconfig-remote.yaml default
+  pfr "$T/env.remote.real"; pfx 0 "real kubectl: the remote fixture (Command 10.0.0.25, API server 10.0.0.25) passes" 'same host 10.0.0.25'
+  mkenv "$T/env.remote.nocontext" 10.0.0.25 kubeconfig-remote.yaml nonesuch
+  pfr "$T/env.remote.nocontext"; pfx 2 "real kubectl: an unknown context is refused and the real contexts are listed" 'Contexts there: default named'
+else
+  echo "SKIP - kubectl is not installed: the real-kubeconfig parsing cases were not run"
+fi
+
+echo "== lab-resolve.sh (fake Command API: a lab object is found by NAME, verified, and never guessed)"
+RS=$HERE/../lab-resolve.sh
+rs() { env LABRES_FETCH="$T/fakefetch" "$RS" "$@" 2> "$T/rs.err" > "$T/rs.out"; rsrc=$?; }
+rsx() { local want=$1 d=$2 pat=$3; if [ "$rsrc" -eq "$want" ] && cat "$T/rs.out" "$T/rs.err" | grep -q -- "$pat"; then ok "$d"; else bad "$d" "exit $rsrc (want $want); wanted /$pat/ in: $(head -c 300 "$T/rs.out" "$T/rs.err")"; fi; }
+rs ca "OpenBao PKI" --field Id; rsx 0 "resolve: the CA is found by logical name (Id 2, not a baked-in default)" '^2$'
+rs ca "OpenBao PKI" --export CA_ID=Id TF_VAR_host_name=HostName TF_VAR_ca_type=CAType
+rsx 0 "resolve: --export prints shell-quoted export lines for the CA's id, host name and type" "export CA_ID=2"
+check "resolve: ... including host name and type" bash -c "grep -q 'export TF_VAR_host_name=https://gw.example.test/AnyGatewayREST/ejbca' '$T/rs.out' && grep -q 'export TF_VAR_ca_type=1' '$T/rs.out'"
+rs ca "Missing CA" --field Id; rsx 1 "resolve: a CA that does not exist fails and lists the CAs that do" 'no certificate authority.*Available: Other CA, OpenBao PKI'
+rs ca "openbao pki" --field Id; rsx 1 "resolve: the CA logical name match is exact (case counts)" 'no certificate authority'
+rs template AnyCA_lab-role --field Id; rsx 0 "resolve: the template is found by short name" '^6$'
+rs template WebServer --field Id; rsx 0 "resolve: ... or by common name" '^3$'
+rs template nonesuch --field Id; rsx 1 "resolve: a template that does not exist fails and lists the templates that do" 'no certificate template.*Available:.*WebServer'
+rs template Dup --field Id; rsx 1 "resolve: a name that matches two templates is ambiguous, never picked" '2 objects match'
+rs ca "OpenBao PKI" --field Nope; rsx 1 "resolve: asking for a field the object lacks fails" "no field 'Nope'"
+FAKEFETCH_AGENTS=$AGENTS_ONE rs agent; rsx 0 "resolve: with one approved K8S-capable agent it is chosen without a name" 'uo-primary'
+FAKEFETCH_AGENTS=$AGENTS_ONE rs agent --field AgentId; rsx 0 "resolve: ... and --field gives its GUID" '^a-1$'
+FAKEFETCH_AGENTS=$AGENTS_TWO rs agent --field AgentId; rsx 1 "resolve: two candidates and no name is an error that lists both" 'uo-primary, uo-secondary'
+FAKEFETCH_AGENTS=$AGENTS_TWO rs agent UO-SECONDARY --field AgentId; rsx 0 "resolve: a name picks the agent (case-insensitive)" '^a-2$'
+FAKEFETCH_AGENTS=$AGENTS_ONE rs agent pending --field AgentId; rsx 1 "resolve: an agent that is not approved is refused" 'not approved'
+FAKEFETCH_AGENTS=$AGENTS_ONE rs agent win --field AgentId; rsx 1 "resolve: an agent with no K8S capability is refused" 'no K8S capability'
+FAKEFETCH_AGENTS=$AGENTS_ONE rs agent ghost --field AgentId; rsx 1 "resolve: an unknown agent name fails and lists the agents" 'no orchestrator agent named.*Available'
+FAKEFETCH_AGENTS='[]' rs agent; rsx 1 "resolve: no agent at all fails" 'no approved K8S-capable orchestrator agent'
+env LABRES_FETCH="$T/fakefetch" "$RS" bogus x > "$T/rs.out" 2> "$T/rs.err"; rsrc=$?; rsx 2 "resolve: an unknown kind is a usage error" 'unknown kind'
+env -u LABRES_FETCH -u KEYFACTOR_HOSTNAME -u KEYFACTOR_AUTH_TOKEN_URL -u KEYFACTOR_AUTH_CLIENT_ID -u KEYFACTOR_AUTH_CLIENT_SECRET "$RS" ca x > "$T/rs.out" 2> "$T/rs.err"; rsrc=$?
+rsx 2 "resolve: without lab credentials in the environment it refuses (no ambient lab)" 'no lab credentials'
+printf '#!/bin/bash\nexit 22\n' > "$T/failfetch"; chmod +x "$T/failfetch"
+env LABRES_FETCH="$T/failfetch" "$RS" ca x > "$T/rs.out" 2> "$T/rs.err"; rsrc=$?; [ $rsrc -ne 0 ] && ok "resolve: a failing API request fails the lookup" || bad "resolve: API failure exited 0"
+
 echo "== run.sh end to end (fake make)"
 export HARNESS_LOG_DIR=$T/logs HARNESS_RESULTS_JSONL=$T/results.jsonl
-printf 'KEYFACTOR_AUTH_CLIENT_SECRET=FAKE-LITERAL-9f8e7d6c-XYZ\n' > "$T/envfile"
-chmod 600 "$T/envfile"
+mkenv "$T/envfile" command.127.0.0.1.nip.io kubeconfig-kind.yaml kind-kfc-lab 'KFCLAB_LAB_NAME=testlab'
 run() { # run <fixture> <rc> <demo> [extra env...]
   local fx=$1 rc=$2 demo=$3
   shift 3
@@ -174,6 +339,43 @@ wait $rpid; rc=$?
 check "interrupt: INTERRUPTED result line recorded in results.txt" grep -q '^intr_demo,INTERRUPTED' "$T/results.txt"
 check "interrupt: output captured before the kill is in the log" grep -q '^starting' "$(ls "$T"/logs/intr_demo-*.log | head -1)"
 jqok "interrupt: summary status INTERRUPTED" "$(ls "$T"/logs/intr_demo-*.summary.json | head -1)" '.status == "INTERRUPTED" and .interrupted == true'
+
+echo "== run.sh: the resolved lab is recorded; a wrong or missing lab stops the run before anything starts"
+LJ=$(ls "$T"/logs/green_demo-*.summary.json | head -1)
+jqok "lab identity: summary.json records the lab (label, Command host + version, kube server + context)" "$LJ" \
+  '.lab.label == "testlab" and .lab.command_host == "command.127.0.0.1.nip.io" and .lab.command_version == "26.0.0-test" and .lab.kube_server == "https://127.0.0.1:6443" and .lab.kube_context == "kind-kfc-lab" and .lab.same_host == true'
+check "lab identity: the printed summary shows the lab on its second line" bash -c "sed -n 2p '$T/out.green' | grep -q '^lab: testlab command=command.127.0.0.1.nip.io version=26.0.0-test kube=https://127.0.0.1:6443 context=kind-kfc-lab\$'"
+jqok "lab identity: every results line carries the lab" "$T/results.jsonl" '.lab == "testlab" and .lab_command_host == "command.127.0.0.1.nip.io" and .lab_kube_context == "kind-kfc-lab"'
+MARK=$T/fakemake.ran
+printf '#!/bin/bash\ntouch "%s"\nexit 0\n' "$MARK" > "$T/markmake"; chmod +x "$T/markmake"
+nl_before=$(ls "$T/logs" | wc -l | tr -d ' ')
+rm -f "$MARK" "$T/results.nolab"
+env -u KEYFACTOR_ENV_FILE HARNESS_MAKE="$T/markmake" HARNESS_MODE=dev HARNESS_RESULTS_TXT="$T/results.nolab" "$HERE/run.sh" nolab_demo > "$T/out.nolab" 2>&1; rc=$?
+[ $rc -eq 6 ] && ok "no env file: run.sh exits 6 (lab preflight failed)" || bad "no env file: exit $rc, want 6"
+check "no env file: it says there is no default lab" grep -q 'no lab selected' "$T/out.nolab"
+[ ! -e "$MARK" ] && ok "no env file: make was never started" || bad "no env file: make ran"
+[ "$(ls "$T/logs" | wc -l | tr -d ' ')" = "$nl_before" ] && ok "no env file: no log or summary was written" || bad "no env file: files were written to the log dir"
+check "no env file: LAB_PREFLIGHT_FAIL is recorded in the results table" grep -q '^nolab_demo,LAB_PREFLIGHT_FAIL,' "$T/results.nolab"
+mkenv "$T/envfile.mixed" command.127.0.0.1.nip.io kubeconfig-remote.yaml default
+rm -f "$MARK"
+env FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 HARNESS_MAKE="$T/markmake" HARNESS_MODE=dev KEYFACTOR_ENV_FILE="$T/envfile.mixed" "$HERE/run.sh" mixed_demo > "$T/out.mixed" 2>&1; rc=$?
+[ $rc -eq 6 ] && ok "Command and kube on different hosts: run.sh exits 6" || bad "mixed: exit $rc, want 6"
+check "Command and kube on different hosts: DIFFERENT LABS is reported" grep -q 'DIFFERENT LABS' "$T/out.mixed"
+[ ! -e "$MARK" ] && ok "Command and kube on different hosts: make (and so terraform) was never started" || bad "mixed: make ran"
+env FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 HARNESS_MAKE="$T/markmake" HARNESS_MODE=dev KEYFACTOR_ENV_FILE="~/$(basename "$T")/envfile.mixed" HOME=$(dirname "$T") "$HERE/run.sh" tilde_demo > "$T/out.tilde" 2>&1; rc=$?
+[ $rc -eq 6 ] && grep -q 'DIFFERENT LABS' "$T/out.tilde" && ok "KEYFACTOR_ENV_FILE=~/... is expanded (the file is found, and judged)" || bad "tilde env file: exit $rc"
+
+echo "== make harness: one up-front lab check, nothing runs without it"
+rm -f "$MARK" "$T/harness-results.nolab"
+out=$(env -u KEYFACTOR_ENV_FILE make -C "$TFDIR" harness DEMOS="stream_demo" PROVIDER_MODE=dev RESULTS_FILE="$T/harness-results.nolab" HARNESS_MAKE="$T/markmake" 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -q 'no lab selected' && ok "harness without KEYFACTOR_ENV_FILE refuses to run" || bad "harness without env file: rc=$rc"
+{ [ ! -e "$MARK" ] && [ ! -e "$T/harness-results.nolab" ]; } && ok "harness without KEYFACTOR_ENV_FILE: no demo started and no results file written" || bad "harness without env file ran something"
+out=$(env FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 make -C "$TFDIR" harness DEMOS="stream_demo" PROVIDER_MODE=dev RESULTS_FILE="$T/harness-results.nolab" HARNESS_MAKE="$T/markmake" KEYFACTOR_ENV_FILE="$T/envfile.mixed" 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -q 'DIFFERENT LABS' && echo "$out" | grep -q 'NOT RUN' && ok "harness on a mixed lab (Command 127.0.0.1, kube 10.0.0.25): NOT RUN, DIFFERENT LABS" || bad "harness mixed lab: rc=$rc"
+{ [ ! -e "$MARK" ] && [ ! -e "$T/harness-results.nolab" ]; } && ok "harness on a mixed lab: no demo started and no results file written" || bad "harness on a mixed lab ran something"
+out=$(make -C "$TFDIR" harness DEMOS="stream_demo" PROVIDER_MODE=dev RESULTS_FILE="$T/harness-results.lab" HARNESS_MAKE="$T/fakemake" KEYFACTOR_ENV_FILE="$T/envfile" FAKE_FIXTURE="$FIX/green.log" 2>&1); rc=$?
+echo "$out" | grep -q '^LAB testlab: command=command.127.0.0.1.nip.io (127.0.0.1) version=26.0.0-test; kube=https://127.0.0.1:6443 context=kind-kfc-lab' && ok "harness: the resolved lab is printed first" || bad "harness: no lab banner"
+echo "$out" | grep -q '^Lab: testlab: command=command.127.0.0.1.nip.io version=26.0.0-test, kube=https://127.0.0.1:6443 context=kind-kfc-lab' && ok "harness: ... and again above the results table" || bad "harness: no lab line above the table"
 
 echo "== lock"
 export KF_HARNESS_LOCK_DIR=$T/locks
@@ -291,7 +493,7 @@ make -C "$TFDIR" harness DEMOS="stream_demo" PROVIDER_MODE=dev DRIFT_FAIL=1 RESU
 
 echo "== makefile invariants"
 DEMOMK=$TFDIR/certificate_collection_demo
-mkdump=$(make -C "$DEMOMK" -pn PROVIDER_MODE=dev 2>/dev/null)
+mkdump=$(make -C "$DEMOMK" -pn PROVIDER_MODE=dev KEYFACTOR_ENV_FILE="$T/envfile" 2>/dev/null)
 echo "$mkdump" | grep -q '^UNSET_BASIC.*umask 077' && ok "demo-common.mk: UNSET_BASIC sets umask 077" || bad "demo-common.mk: umask missing from UNSET_BASIC"
 echo "$mkdump" | grep -q '^LAB_ENV.*umask 077' && ok "demo-common.mk: LAB_ENV sets umask 077" || bad "demo-common.mk: umask missing from LAB_ENV"
 echo "$mkdump" | grep -E '^(TF|PROVIDER_BIN) ' | grep -q 'go/bin' && bad "dev mode still references go/bin" || ok "dev mode does not reference ~/go/bin"
@@ -315,9 +517,77 @@ printf '#!/bin/sh\necho "Initializing provider plugins..."\necho "Warning: Provi
 out=$(PATH="$T/fakebin:$PATH" make -C "$DEMOMK" init PROVIDER_MODE=dev PROVIDER_BIN="$T/nobin" 2>&1); rc=$?
 [ $rc -eq 0 ] && ok "dev init passes when the dev overrides are in effect" || bad "init guard (dev overrides): rc=$rc $out"
 rm -f "$DEMOMK/.tf-init.log"
-reg=$(make -C "$DEMOMK" -pn PROVIDER_MODE=registry 2>/dev/null | grep '^TF ')
+reg=$(make -C "$DEMOMK" -pn PROVIDER_MODE=registry KEYFACTOR_ENV_FILE="$T/envfile" 2>/dev/null | grep '^TF ')
 echo "$reg" | grep -q 'terraformrc.registry' && ok "registry mode still uses .terraformrc.registry" || bad "registry mode changed: $reg"
 make -C "$TFDIR" -n certificate_collection_demo-run 2>/dev/null | grep -q 'harness/run.sh certificate_collection_demo' && ok "make -n <demo>-run is a dry print" || bad "<demo>-run recipe"
+
+echo "== lab targeting: no default lab, no lab-specific default left in the demos"
+ROOT=$(dirname "$TFDIR")
+# a target that talks to a lab stops, with the explanation, when KEYFACTOR_ENV_FILE is not given
+for tgt in lab-env-check lab-env-refresh lab-preflight lab-plan; do
+  out=$(env -u KEYFACTOR_ENV_FILE make -C "$DEMOMK" -n "$tgt" 2>&1); rc=$?
+  [ $rc -ne 0 ] && echo "$out" | grep -q 'KEYFACTOR_ENV_FILE is not set. There is deliberately no default lab' && ok "demo target $tgt without KEYFACTOR_ENV_FILE stops ($tgt)" || bad "demo target $tgt without an env file: rc=$rc $(echo "$out" | head -2)"
+done
+out=$(env KEYFACTOR_ENV_FILE= make -C "$DEMOMK" -n lab-plan 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -q 'no default lab' && ok "an EMPTY KEYFACTOR_ENV_FILE is not a lab either" || bad "empty KEYFACTOR_ENV_FILE accepted: rc=$rc"
+out=$(env -u KEYFACTOR_ENV_FILE make -C "$DEMOMK" -n build PROVIDER_MODE=dev 2>&1); rc=$?
+[ $rc -eq 0 ] && ok "targets that do not touch a lab (build) still work without KEYFACTOR_ENV_FILE" || bad "build needs an env file: rc=$rc"
+make -C "$DEMOMK" -n lab-env-check KEYFACTOR_ENV_FILE=/x/lab.env > /dev/null 2>&1 && ok "with KEYFACTOR_ENV_FILE given, lab targets expand" || bad "lab-env-check does not expand with an env file"
+for tgt in testint testint-check testunit-record api-list-cas probe-token-check probe-k8s-secrets probe-env-refresh; do
+  out=$(env -u KEYFACTOR_ENV_FILE make -C "$ROOT" -n "$tgt" 2>&1); rc=$?
+  [ $rc -ne 0 ] && echo "$out" | grep -q 'no default lab' && ok "root target $tgt without KEYFACTOR_ENV_FILE stops" || bad "root target $tgt without an env file: rc=$rc"
+done
+make -C "$ROOT" -n testunit > /dev/null 2>&1 && ok "root: testunit (no lab) is unaffected" || bad "root: testunit broke"
+out=$(env -u KEYFACTOR_ENV_FILE make -C "$ROOT" -n testint 2>&1); echo "$out" | grep -q 'env_kfclab\b' && bad "root: the guard message names the old default" || ok "root: no implicit ~/.env_kfclab default"
+# the lab's identity comes from the env file, never from a path baked into a makefile / terraform / script
+hits=$(cd "$ROOT" && grep -rIn -e 'kfc-lab\.yaml' -e 'env_kfclab\b' -e 'KFCLAB_SPEC *?=' -e 'PROBE_SPEC' -e 'PROBE_KUBECONFIG' -e 'KUBECONFIG_LAB' -e 'examples/full/kfclab' GNUmakefile terraform --include=GNUmakefile --include='*.mk' --include='*.tf' --include='*.sh' 2>/dev/null | grep -v 'terraform/harness/test.sh' | grep -v '^[^:]*:[0-9]*: *#' | grep -v 'terraform/harness/lab-preflight.sh')
+[ -z "$hits" ] && ok "no makefile / .tf / script hard-codes a lab kubeconfig, spec or ~/.env_kfclab default" || bad "lab-specific default still in code" "$hits"
+hits=$(cd "$ROOT" && grep -rIn -e '10\.0\.0\.25' -e 'lab\.local' -e 'kfclab-uo-' terraform --include=GNUmakefile --include='*.mk' --include='*.tf' 2>/dev/null | grep -v '^[^:]*:[0-9]*: *#')
+[ -z "$hits" ] && ok "no demo .tf / makefile names the remote lab's address, hosts or agents" || bad "lab-specific host or agent default still in a demo" "$hits"
+hits=$(cd "$ROOT" && grep -rIn -E '^(CA_ID|TEMPLATE_ID)[[:space:]]*\?=[[:space:]]*[0-9]+' terraform --include=GNUmakefile)
+[ -z "$hits" ] && ok "no demo bakes in a CA or template ID" || bad "a demo still defaults an object ID" "$hits"
+# kube: the k8s demo takes both kubeconfig and context from the env file and runs the same-lab check first
+k8s=$(make -C "$TFDIR/k8s_orchestrator_demo" -n lab-plan KEYFACTOR_ENV_FILE=/x/lab.env 2>&1)
+echo "$k8s" | grep -q 'lab-preflight.sh --env-file "/x/lab.env" --quiet' && ok "k8s_orchestrator_demo: lab recipes run the same-lab preflight first" || bad "k8s demo does not preflight"
+echo "$k8s" | grep -q 'TF_VAR_k8s_credentials_file="\$KFCLAB_KUBECONFIG"' && echo "$k8s" | grep -q 'TF_VAR_k8s_context="\$KFCLAB_KUBE_CONTEXT"' && ok "k8s_orchestrator_demo: the kubernetes provider gets kubeconfig and context from the env file" || bad "k8s demo does not export the kube identity"
+echo "$(make -C "$TFDIR/k8s_orchestrator_demo" -n lab-ipk-secret-keys KEYFACTOR_ENV_FILE=/x/lab.env 2>&1)" | grep -q 'kubectl --kubeconfig "\$KFCLAB_KUBECONFIG" --context "\$KFCLAB_KUBE_CONTEXT"' && ok "k8s_orchestrator_demo: kubectl is pinned to the env file's kubeconfig and context" || bad "k8s kubectl not pinned"
+grep -q 'config_context *= *var.k8s_context' "$TFDIR/k8s_orchestrator_demo/main.tf" && ok "k8s_orchestrator_demo: the kubernetes provider sets config_context" || bad "no config_context"
+sed -n '/variable "k8s_credentials_file"/,/^}/p' "$TFDIR/k8s_orchestrator_demo/variables.tf" | grep -Eq '^[[:space:]]*default[[:space:]]*=' && bad "k8s_credentials_file has a default again" || ok "k8s_orchestrator_demo: k8s_credentials_file has no default"
+# lab-env-refresh: the kfclab spec comes from the env file (no default spec), the file is never created, only the two OIDC lines change
+cat > "$T/fakekfclab" <<'EOF'
+#!/bin/bash
+# records the spec it was asked about, answers like `kfclab creds -f SPEC --format json`
+printf '%s\n' "$*" > "$FAKEKFCLAB_ARGS"
+echo '{"apps":[{"app":"Command","credentials":[{"label":"OIDC Client ID","value":"new-id"},{"label":"OIDC Client Secret","value":"new-secret-FAKE"}]}]}'
+EOF
+chmod +x "$T/fakekfclab"
+mkenv "$T/env.refresh" command.127.0.0.1.nip.io kubeconfig-kind.yaml kind-kfc-lab 'KEYFACTOR_AUTH_CLIENT_ID=old-id
+KEYFACTOR_AUTH_CLIENT_SECRET=old-secret'
+FAKEKFCLAB_ARGS="$T/kfclab.args" make -C "$DEMOMK" lab-env-refresh KFCLAB="$T/fakekfclab" KEYFACTOR_ENV_FILE="$T/env.refresh" > "$T/refresh.out" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q "KEYFACTOR_AUTH_CLIENT_ID='new-id'" "$T/env.refresh" && grep -q "KEYFACTOR_AUTH_CLIENT_SECRET='new-secret-FAKE'" "$T/env.refresh" && ok "lab-env-refresh: rewrites the OIDC client id and secret lines" || bad "lab-env-refresh: rc=$rc $(head -3 "$T/refresh.out")"
+grep -q '^KEYFACTOR_HOSTNAME=command.127.0.0.1.nip.io$' "$T/env.refresh" && grep -q '^KFCLAB_KUBE_CONTEXT=kind-kfc-lab$' "$T/env.refresh" && ok "lab-env-refresh: every other line (host, lab identity) is kept" || bad "lab-env-refresh dropped lines"
+grep -q "^creds -f $FIX/kubeconfig-kind.yaml --format json\$" "$T/kfclab.args" && ok "lab-env-refresh: it asked kfclab about the spec the ENV FILE names (KFCLAB_SPEC)" || bad "lab-env-refresh used another spec: $(cat "$T/kfclab.args" 2>/dev/null)"
+[ "$(stat -f %Lp "$T/env.refresh" 2>/dev/null || stat -c %a "$T/env.refresh")" = "600" ] && ok "lab-env-refresh: the env file stays mode 600" || bad "lab-env-refresh: mode"
+grep -q 'FAKE' "$T/refresh.out" && bad "lab-env-refresh printed a credential" || ok "lab-env-refresh: prints no credential"
+printf 'KEYFACTOR_HOSTNAME=command.127.0.0.1.nip.io\nKEYFACTOR_AUTH_CLIENT_ID=old-id\n' > "$T/env.refresh.nospec"; cp "$T/env.refresh.nospec" "$T/env.refresh.nospec.before"; rm -f "$T/kfclab.args"
+FAKEKFCLAB_ARGS="$T/kfclab.args" make -C "$DEMOMK" lab-env-refresh KFCLAB="$T/fakekfclab" KEYFACTOR_ENV_FILE="$T/env.refresh.nospec" > "$T/refresh2.out" 2>&1; rc=$?
+{ [ $rc -ne 0 ] && [ ! -e "$T/kfclab.args" ] && cmp -s "$T/env.refresh.nospec" "$T/env.refresh.nospec.before"; } && ok "lab-env-refresh: an env file without KFCLAB_SPEC (no spec of its own to fall back on) fails before kfclab runs, file untouched" || bad "lab-env-refresh without a spec: rc=$rc"
+FAKEKFCLAB_ARGS="$T/kfclab.args" make -C "$DEMOMK" lab-env-refresh KFCLAB="$T/fakekfclab" KEYFACTOR_ENV_FILE="$T/env.refresh.absent" > "$T/refresh3.out" 2>&1; rc=$?
+{ [ $rc -ne 0 ] && [ ! -e "$T/env.refresh.absent" ]; } && ok "lab-env-refresh: a missing env file is not created" || bad "lab-env-refresh created/accepted a missing file: rc=$rc"
+# lookups by name instead of IDs
+out=$(LABRES_FETCH="$T/fakefetch" make -C "$TFDIR/certificate_authority_demo" -n lab-import-existing KEYFACTOR_ENV_FILE="$T/envfile" 2>&1)
+echo "$out" | grep -q 'lab-resolve.sh ca "OpenBao PKI" --export CA_ID=Id TF_VAR_logical_name=LogicalName TF_VAR_host_name=HostName TF_VAR_ca_type=CAType' && ok "certificate_authority_demo: the CA is looked up by logical name" || bad "CA demo does not resolve by name: $out"
+out=$(LABRES_FETCH="$T/fakefetch" make -C "$TFDIR/certificate_template_demo" -n lab-import-existing KEYFACTOR_ENV_FILE="$T/envfile" 2>&1)
+echo "$out" | grep -q 'import-existing TEMPLATE_ID=6$' && ok "certificate_template_demo: TEMPLATE_ID is resolved from the short name (6 in this fake lab)" || bad "template demo does not resolve by name: $out"
+out=$(LABRES_FETCH="$T/fakefetch" make -C "$TFDIR/certificate_template_demo" -n lab-import-existing TEMPLATE_SHORT_NAME=nonesuch KEYFACTOR_ENV_FILE="$T/envfile" 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -q 'could not resolve the certificate template' && ok "certificate_template_demo: a template that does not exist stops the target" || bad "template demo accepted a missing template: rc=$rc"
+out=$(LABRES_FETCH="$T/fakefetch" make -C "$TFDIR/certificate_template_demo" -n lab-import-existing TEMPLATE_ID=99 KEYFACTOR_ENV_FILE="$T/envfile" 2>&1)
+echo "$out" | grep -q 'import-existing TEMPLATE_ID=99$' && ok "certificate_template_demo: an explicit TEMPLATE_ID skips the lookup" || bad "explicit TEMPLATE_ID ignored"
+out=$(LABRES_FETCH="$T/fakefetch" FAKEFETCH_AGENTS="$AGENTS_ONE" make -C "$TFDIR/release_validation_demo" -n lab-plan KEYFACTOR_ENV_FILE="$T/envfile" 2>&1)
+echo "$out" | grep -q 'lab-resolve.sh agent "\$KFCLAB_AGENT_NAME" --export TF_VAR_agent_identifier=AgentId' && ok "release_validation_demo: the agent is resolved (KFCLAB_AGENT_NAME from the env file, else by capability)" || bad "release demo does not resolve its agent: $out"
+out=$(LABRES_FETCH="$T/fakefetch" FAKEFETCH_AGENTS="$AGENTS_TWO" make -C "$TFDIR/release_validation_demo" -n lab-plan AGENT_NAME=uo-primary KEYFACTOR_ENV_FILE="$T/envfile" 2>&1)
+echo "$out" | grep -q 'lab-resolve.sh agent "uo-primary"' && ok "release_validation_demo: AGENT_NAME on the command line wins" || bad "AGENT_NAME ignored"
+sed -n '/variable "agent_identifier"/,/^}/p' "$TFDIR/release_validation_demo/variables.tf" | grep -Eq '^[[:space:]]*default[[:space:]]*=' && bad "agent_identifier has a default again" || ok "release_validation_demo: agent_identifier has no default"
 
 echo
 echo "passed: $pass  failed: $fail"

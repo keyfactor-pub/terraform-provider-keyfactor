@@ -24,8 +24,8 @@
 ## generated terraform/.terraformrc.dev is the dev_overrides CLI config these checks run with, and the
 ## `terraformrc` target there fails the check when the binary is missing):
 ##   make build
-##   make lab-overwrite-check KEYFACTOR_ENV_FILE=~/.env_kfclab
-##   make lab-destroy         KEYFACTOR_ENV_FILE=~/.env_kfclab
+##   make lab-overwrite-check KEYFACTOR_ENV_FILE=~/.env_<lab>
+##   make lab-destroy         KEYFACTOR_ENV_FILE=~/.env_<lab>
 ## PROVIDER_BIN=<dir> builds into, and runs against, another directory.
 
 LAB_CA        ?= OpenBao PKI

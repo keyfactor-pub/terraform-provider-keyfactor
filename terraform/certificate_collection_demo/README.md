@@ -60,8 +60,8 @@ make build
 # 2. Initialize Terraform
 make init
 
-# 3a. Full lifecycle using lab credentials from ~/.env_kfclab (recommended)
-make lifecycle
+# 3a. Full lifecycle using a lab env file (recommended; there is no default lab)
+make lifecycle KEYFACTOR_ENV_FILE=~/.env_<lab>
 
 # 3b. Or run individual steps against your own environment
 make apply
@@ -92,7 +92,7 @@ make clean          Remove generated files (tf_state.json, _import_pairs.txt, et
 
 ### Lab convenience targets
 
-These targets source `KEYFACTOR_ENV_FILE` (default: `~/.env_kfclab`) automatically.
+These targets source `KEYFACTOR_ENV_FILE` (required: there is no default lab; see [`../lab-env.example`](../lab-env.example)) automatically.
 
 ```
 make lifecycle          Full test: apply → update → import-all → post-import-check → reconcile → drift-check → destroy

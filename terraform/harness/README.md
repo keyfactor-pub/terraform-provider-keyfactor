@@ -27,17 +27,29 @@ use the lab's cluster) checks, and stops the run when any of it fails:
 3. `KEYFACTOR_HOSTNAME` and the context's API server resolve to a **common host address**. Command on `127.0.0.1`
    with kube on `10.0.0.25` is two labs; kind is `127.0.0.1` for both and the remote lab `10.0.0.25` for both.
    (Names like `command.127.0.0.1.nip.io` are read as the address they encode, without DNS.)
+4. (`--check-health`, which `make lab-preflight`, `make harness`, `run.sh` and every demo's `lab-env-check` pass) the
+   lab **answers**: one unauthenticated `GET /Status/HealthCheck` (5s to connect, 10s in all). The checks above are
+   static, so they pass for a lab that is powered off. No answer at all (refused, timed out, DNS or TLS failure) is
+   `lab unreachable`; a 5xx (command-api NotReady behind the ingress, the database down) is `lab not healthy`;
+   anything else (Command 26.2.2 answers 204 without credentials; a lab that wants a token answers 401) means Command
+   is answering. Credentials are `make lab-env-check`'s business.
 
-Exit codes: 2 not configured, 3 different labs, 4 cannot check (kubectl missing, a host does not resolve);
-`run.sh` turns any of them into exit 6 / status `LAB_PREFLIGHT_FAIL` with nothing started and no log written.
-The identity it found (label, Command host and version, kube server and context) is printed at the start and end
-of `make harness`, shown on the second line of every `<demo>-run` summary, and recorded in each
-`summary.json` (`lab`) and results line (`lab`, `lab_command_host`, `lab_command_version`, ...).
-Test seams (`LABPF_RESOLVER`, `LABPF_KUBECTL`, `LABPF_COMMAND_VERSION`) replace a provider, not a check.
+Exit codes: 2 not configured, 3 different labs, 4 cannot check (kubectl missing, a host does not resolve), 5 the lab
+does not answer; `run.sh` turns any of them into exit 6 / status `LAB_PREFLIGHT_FAIL` with nothing started and no log
+written. The identity it found (label, Command host and version, kube server and context) is printed at the start and
+end of `make harness`, shown on the second line of every `<demo>-run` summary, and recorded in each
+`summary.json` (`lab`) and results line (`lab`, `lab_command_host`, `lab_command_version`, ...). The Command version
+is read once (by `make harness`, or by `run.sh` for a lone `<demo>-run`) and exported as `LABPF_COMMAND_VERSION`, so
+the demo's own `lab-env-check` prints it too instead of `version=unknown`.
+Test seams (`LABPF_RESOLVER`, `LABPF_KUBECTL`, `LABPF_COMMAND_VERSION`, `LABPF_VERSION_FETCH`, `LABPF_HEALTHCHECK`)
+replace a provider, not a check.
 
 Lab objects are found by name, not by ID (`../lab-resolve.sh`): the CA in certificate_authority_demo, the template
-in certificate_template_demo and the orchestrator agent in release_validation_demo. The lookup requires exactly one
-match and stops with the list of what does exist.
+in certificate_template_demo and the orchestrator agent in release_validation_demo; enrollment_pattern_demo
+checks its default certificate owner role the same way (`lab-resolve.sh role`, read-only: it exists, is enabled and
+valid). The lookup requires exactly one match and stops with the list of what does exist. No role field says whether
+the role may own certificates (InstanceAdmin may not on Command 26), so that is left to Command: the demo defaults to
+Administrator, and see its README for `lab-update`.
 
 ## Commands (run from `terraform/`)
 
@@ -49,6 +61,7 @@ make harness KEYFACTOR_ENV_FILE=~/.env_<lab>         # legacy verbose harness (s
 make <demo>-lifecycle                        # unchanged entry point (now: lock + auto-cleanup on failure)
 make <demo>-cleanup                          # destroy what this worktree's state still tracks
 make harness-test                            # offline tests (no lab, no terraform; no KEYFACTOR_ENV_FILE needed)
+make harness-batches                         # which demos may run at the same time, in batches of 3 (no lab needed)
 make harness-tighten-perms                   # chmod 600 leftover state/plan/secret files
 DRIFT_FAIL=1 make <demo>-run                 # status DRIFT exits 3 (default: reported, exit 0)
 ```
@@ -58,6 +71,68 @@ DRIFT_FAIL=1 make <demo>-run                 # status DRIFT exits 3 (default: re
 `<demo>-run` exit code = the lifecycle's exit code (130/143 if interrupted, 3 for
 DRIFT with `DRIFT_FAIL=1`, 4 for INVALID and 5 for a strict drift-check.sh failure, both when the lifecycle itself
 exited 0), 6 when the lab preflight failed (see Which lab).
+
+## Keeping the machine awake
+
+A laptop that sleeps mid-run freezes it for minutes at a time, and the lab's connections reset when it wakes (one
+run saw 48 sleeps; three demos failed on connection resets, and a batch took 4h26m instead of 27 minutes). So
+`make harness`, `run.sh` (`<demo>-run`) and every `<demo>-lifecycle` hold
+
+```
+caffeinate -i -s -m -w <pid>      # no idle sleep, no system sleep (on AC power), no disk sleep; released when <pid> exits
+```
+
+whenever `caffeinate` exists (macOS), for the pid of the run itself, so it cannot outlive it. The outermost entry
+point starts it and exports `HARNESS_AWAKE_PID`; everything below shares that one (`inherited`). `<demo>-lifecycle`
+goes through `keep-awake.sh`, which `exec`s the lifecycle, so a lifecycle started by hand is covered too.
+`HARNESS_NO_CAFFEINATE=1` opts out. A lid closed on battery, or a battery that runs out, still sleeps the machine
+(`-s` only holds on AC power), so the run also **records** whether it slept:
+
+| Where | What |
+|---|---|
+| `summary.json` | `keep_awake` (`mode`: `caffeinate`, `inherited`, `disabled`, `unavailable`, `dry-run`, plus the caffeinate pid) and `system_sleep` (`result`: `none`, `slept` or `unknown`; `events`, `first`, `last`, `reason`) |
+| `harness-results.jsonl` | `keep_awake`, `system_sleep`, `system_sleep_events` |
+| the printed summary | `keep-awake: caffeinate; system sleep: none during the run`, or `SLEPT N time(s) ... connection resets and timeouts in this log may be the sleep's doing` |
+| `make harness` | the same for the whole run, under the results table (`Keep-awake: ...`) |
+
+`sleep-check.sh <start> <end>` counts the `Sleep` and `Clamshell Sleep` events `pmset -g log` has between the two
+instants (every entry, 'Maintenance Sleep' after a DarkWake included, so it can exceed the number of separate sleeps). It answers `unknown` where it cannot know (not macOS, no `pmset`, a log with no entries), never `none`.
+A run that slept keeps its status: the line is a record, not a verdict. Test seams: `HARNESS_CAFFEINATE`,
+`HARNESS_PMSET`, `HARNESS_UNAME`.
+
+## Batches and isolation
+
+`make harness` runs the demos one at a time. To save wall-clock time the demos can be run in parallel batches (three
+at a time: one fresh agent or shell per batch, each running its demos side by side). That is only safe for demos that
+do not interfere. `isolation.txt` records the ones that do:
+
+| Demo | Rule | Why |
+|---|---|---|
+| `certificate_pfx_demo` | exclusive | RSA-8192 key generation loads Command for about 6 minutes; command-api goes NotReady for whatever else is running, and a short ingress read timeout cuts the enrollment off with a 504 |
+| `ca_schedule_demo` | exclusive | its weekly CA schedule makes every `GET /CertificateAuthority` fail while the CA exists (SDK #185), so any demo that looks up a CA fails |
+| `certificate_template_demo`, `template_role_binding_demo` | group `shared-template` | both edit the same lab certificate template (template 6 on the remote lab); a concurrent edit shows up as an inconsistent `allowed_requesters` |
+
+`exclusive` runs alone; demos of one `group` never share a batch. Add a line to `isolation.txt` when a demo starts
+to share a lab object or to load Command heavily (the reason is shown in the plan and in the refusal below).
+
+```bash
+make -C terraform harness-batches                   # the plan: DEMOS order kept, batches of up to 3 that respect isolation.txt
+make -C terraform harness-batches BATCH=4           # just batch 4's demos, on one line (for a script)
+make -C terraform harness-batches BATCH_SIZE=2      # smaller batches
+make -C terraform harness-batches BATCH_FILL=1      # tighter packing: a later demo may fill an earlier batch's free slot
+```
+
+By default the order is strict: demos go into the current batch in turn, and one that does not fit (the batch is
+full, or it conflicts with a demo already in it) closes the batch, so nothing runs ahead of a demo that precedes it
+in `DEMOS` (cheap, read-mostly demos first, certificate-issuing and K8S-heavy last). That leaves a few short batches
+(the plan says why each stopped short); `BATCH_FILL=1` fills them from later in the list and gives fewer batches.
+The plan needs no lab. Run the batches one after the other, each batch's demos in parallel
+(`( make <demo>-run ... ) &` per demo, each in its own subshell, then `wait`).
+
+`with-lock.sh` enforces the same list: a demo that starts while a conflicting one is running (any worktree or session
+on this machine, judged by the other demos' live locks) refuses with exit 75 and a `HARNESS-ISOLATION` message naming
+it, instead of failing later with an error that looks like a provider bug. `HARNESS_NO_ISOLATION=1` skips that check
+(not the per-demo lock), for example when the two runs are against different labs.
 
 ## What `-run` writes
 
@@ -136,7 +211,8 @@ still listed in the summary (`drift_allowed`).
 * `<demo>-lifecycle` takes a per-demo lock shared by all worktrees of the user
   (`~/.cache/kf-terraform-harness/locks`, override `KF_HARNESS_LOCK_DIR`; bypass `HARNESS_NO_LOCK=1`).
   A second run of the same demo from another worktree is refused with exit 75, because they would fight
-  over the same lab objects.
+  over the same lab objects. The same lock refuses a demo that `isolation.txt` says must not run next to one
+  that is running (see Batches and isolation).
 * `SUFFIX` defaults to `_TF` everywhere, and some demos use FIXED lab names (k8s_orchestrator_demo:
   client_machine `k8s-orchestrator-tf-demo`, stores/secrets `tf-demo-*`; certificate_authority_demo and
   certificate_template_demo import shared lab objects by design). The lock prevents concurrent
@@ -165,10 +241,12 @@ mode of an existing state file, so `run.sh` also chmods leftovers after each run
 
 ## Offline tests
 
-`make harness-test` (about 250 checks). Fixtures: `fixtures/green.log`, `fixtures/red.log` are real
+`make harness-test` (about 380 checks). Fixtures: `fixtures/green.log`, `fixtures/red.log` are real
 recorded runs (sanitized); `fixtures/drift.log`, `fixtures/secrets.log` and the two `fixtures/kubeconfig-*.yaml`
 are synthetic and say so on line 1. The lab-targeting cases (no default lab, same-lab check, lookups by name,
-refusal to start on a missing or mixed lab) inject the resolver, kubectl and the Command API
-(`LABPF_RESOLVER`, `LABPF_KUBECTL`, `LABRES_FETCH`); the real kubectl is also run against the fixture kubeconfigs
+refusal to start on a missing, mixed or unreachable lab) inject the resolver, kubectl, the Command API, the HealthCheck
+and version lookups (`LABPF_RESOLVER`, `LABPF_KUBECTL`, `LABRES_FETCH`, `LABPF_HEALTHCHECK`, `LABPF_VERSION_FETCH`); the
+keep-awake and sleep-record cases inject caffeinate, pmset and uname (`HARNESS_CAFFEINATE`, `HARNESS_PMSET`,
+`HARNESS_UNAME`), and `lab-update`'s owner-role fallback runs against a fake `make`; the real kubectl is also run against the fixture kubeconfigs
 when it is installed (the run prints `SKIP` otherwise). The parser is `parse-log.pl` (perl, core modules only, because it is a line state machine);
 everything else is bash + jq.

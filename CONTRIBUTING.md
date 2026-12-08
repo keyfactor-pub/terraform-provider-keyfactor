@@ -79,8 +79,18 @@ The env file is the single source of the lab's identity. Besides `KEYFACTOR_HOST
 declares `KFCLAB_KUBECONFIG`, `KFCLAB_KUBE_CONTEXT` and `KFCLAB_SPEC` (optionally `KFCLAB_LAB_NAME`,
 `KFCLAB_AGENT_NAME`); copy [`terraform/lab-env.example`](terraform/lab-env.example). Before any terraform runs, the
 harness checks the file declares them, that the kube context exists, and that Command and the kube API server
-resolve to the same host address (`make -C terraform lab-preflight KEYFACTOR_ENV_FILE=...` runs just that check). The
-lab it resolved is recorded in every demo's summary. Details: [`terraform/harness/README.md`](terraform/harness/README.md).
+resolve to the same host address and that the lab answers (one short `GET /Status/HealthCheck`; a lab that is powered
+off is "lab unreachable"). `make -C terraform lab-preflight KEYFACTOR_ENV_FILE=...` runs just that check. The lab it
+resolved, and its Command version, are recorded in every demo's summary.
+
+A run can take hours, so `make harness*`, `<demo>-run` and `<demo>-lifecycle` hold `caffeinate -i -s -m -w <pid>` on
+macOS so the laptop does not sleep mid-run (a sleep resets the lab's connections); `HARNESS_NO_CAFFEINATE=1` opts out.
+Each summary records whether the machine slept anyway (`system_sleep`, from `pmset -g log`; `unknown` off macOS).
+
+`make harness` runs one demo at a time. When running demos in parallel batches, use the plan that respects which
+demos must not run together (`certificate_pfx_demo` and `ca_schedule_demo` run alone; the two template demos never
+share a batch): `make -C terraform harness-batches` prints it, `terraform/harness/isolation.txt` is the list, and a demo
+refuses to start next to one it conflicts with (exit 75). Details: [`terraform/harness/README.md`](terraform/harness/README.md).
 
 ### Running Acceptance Tests
 The Terraform Acceptance tests can be run using

@@ -11,6 +11,26 @@
 ##   make all                # run the full workflow
 ##   make SUFFIX=_MYORG all  # run with a custom name suffix
 
+# Role set as the pattern's default certificate owner (policies.default_certificate_owner_role_id): OWNER_ROLE,
+# exported to every lab target as TF_VAR_owner_role_name (variables.tf has the same default for a bare terraform run).
+# It is Administrator, NOT InstanceAdmin: on Command 26 (the kind lab) InstanceAdmin has certificate ownership
+# disabled and the pattern is rejected ("0xA011000F: Role has Certificate Ownership disabled"); on 25.5.1 both work.
+#
+# Which roles may own certificates cannot be looked up. A role in the Command API (v1 and v2 swagger, every recorded
+# response, the 25.5.1 lab snapshot) carries Id, Name, Description, EmailAddress, Enabled, Valid, Private, Immutable,
+# PermissionSetId, Identities/Claims and Permissions, and nothing about ownership; InstanceAdmin and Administrator
+# are indistinguishable on 25.5.1. So the demo uses the built-in Administrator role, checks that it exists and is
+# enabled and valid (lab-owner-role-check, read-only, by name), and lets Command have the last word.
+OWNER_ROLE ?= Administrator
+LAB_ENV_EXTRA_EXPORTS = TF_VAR_owner_role_name="$(OWNER_ROLE)"
+
+# The role lab-update switches the default certificate owner to, to exercise the in-place owner change (finding F4).
+# It must be a role the lab lets own certificates, which the API cannot tell us in advance, so lab-update tries it:
+# if Command answers "Certificate Ownership disabled" it warns loudly and applies the rest of the update with the
+# owner unchanged (the owner change is then NOT exercised on that lab). OWNER_ROLE_ALT= (empty) skips the owner
+# change without trying; OWNER_ROLE_ALT=<another role> picks a different one.
+OWNER_ROLE_ALT ?= InstanceAdmin
+
 include ../demo-common.mk
 
 # Default role name for the binding import. Override with ROLE=<name> on the
@@ -109,6 +129,13 @@ lab-spare-role:
 	 test -s .spare_role.txt || { echo "FAIL: no spare role found via the Command API"; exit 1; }; \
 	 echo "    spare role: $$(cat .spare_role.txt)"
 
+## lab-owner-role-check: Read-only. Check, by name through the Command API, that OWNER_ROLE exists and is enabled and
+## valid, before anything is created. It cannot check that the role may own certificates (no API field says so; see
+## the comment on OWNER_ROLE): Command rejects an owner role with ownership disabled at create.
+lab-owner-role-check:
+	@$(LAB_ENV) $(LAB_RESOLVE) role "$(OWNER_ROLE)" --field Id > /dev/null \
+	 && echo "    owner role: '$(OWNER_ROLE)' exists and is usable (whether it may own certificates is only known to Command)"
+
 ## lab-update: Apply with an updated description AND changed driver
 ## attributes (binding_role_name, certificate_authority_ids,
 ## policies.default_certificate_owner_role_id) to verify the in-place
@@ -129,16 +156,20 @@ lab-spare-role:
 ## ("Enrollment Pattern needs to have at least one associated role").
 lab-update: lab-spare-role
 	@echo "==> Step 1: update description + driver attributes (in-place update)..."
-	$(LAB_ENV) TF_VAR_description_override="Updated by harness" \
-	  TF_VAR_binding_role_name="$$(cat .spare_role.txt)" \
-	  TF_VAR_owner_role_name="Administrator" \
-	  TF_VAR_ca_name="OpenBao Root CA" \
-	  $(MAKE) apply SUFFIX=$(SUFFIX)
-	$(LAB_ENV) TF_VAR_description_override="Updated by harness" \
-	  TF_VAR_binding_role_name="$$(cat .spare_role.txt)" \
-	  TF_VAR_owner_role_name="Administrator" \
-	  TF_VAR_ca_name="OpenBao Root CA" \
-	  $(MAKE) plan SUFFIX=$(SUFFIX)
+	@OWNER="$(OWNER_ROLE_ALT)"; [ -n "$$OWNER" ] || OWNER="$(OWNER_ROLE)"; \
+	 step() { $(LAB_ENV) TF_VAR_description_override="Updated by harness" \
+	   TF_VAR_binding_role_name="$$(cat .spare_role.txt)" TF_VAR_owner_role_name="$$OWNER" \
+	   TF_VAR_ca_name="OpenBao Root CA" $(MAKE) $$1 SUFFIX=$(SUFFIX); }; \
+	 OUT=$$(mktemp "$${TMPDIR:-/tmp}/ep-update.XXXXXX"); trap 'rm -f "$$OUT"' EXIT; \
+	 echo "    default certificate owner role: $(OWNER_ROLE) -> $$OWNER"; \
+	 if step apply > "$$OUT" 2>&1; then cat "$$OUT"; \
+	 elif [ "$$OWNER" != "$(OWNER_ROLE)" ] && grep -q 'Certificate Ownership disabled' "$$OUT"; then \
+	   cat "$$OUT"; \
+	   echo "WARNING: '$$OWNER' cannot own certificates on this lab (Command: Role has Certificate Ownership disabled), and no API field says so beforehand."; \
+	   echo "WARNING: applying the rest of the update with the owner unchanged ($(OWNER_ROLE)); the in-place owner change is NOT exercised on this lab. OWNER_ROLE_ALT=<role> picks another."; \
+	   OWNER="$(OWNER_ROLE)"; step apply || exit 1; \
+	 else cat "$$OUT"; exit 1; fi; \
+	 step plan
 	@echo "==> Step 2: revert to defaults..."
 	$(LAB_ENV) $(MAKE) apply SUFFIX=$(SUFFIX)
 	$(LAB_ENV) $(MAKE) plan SUFFIX=$(SUFFIX)
@@ -201,7 +232,7 @@ lab-ignore-changes-race: lab-spare-role
 	@rm -f .spare_role.txt
 
 ## lifecycle: Full lifecycle: apply → update → import-all → post-import-check → reconcile → drift-check → ignore-changes race scenario → destroy
-lifecycle: terraformrc lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-ignore-changes-race lab-destroy
+lifecycle: terraformrc lab-owner-role-check lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-ignore-changes-race lab-destroy
 
 .PHONY: build init validate plan apply import-all post-import-check reconcile drift-check destroy clean all demo-no-destroy \
-        lab-plan lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-ignore-changes-race lab-spare-role lab-destroy lifecycle
+        lab-plan lab-apply lab-owner-role-check lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-ignore-changes-race lab-spare-role lab-destroy lifecycle

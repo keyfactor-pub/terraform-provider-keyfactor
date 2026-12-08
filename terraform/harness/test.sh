@@ -16,6 +16,12 @@
 # summary, lab-env-refresh using the env file's spec, and invariants that no makefile / .tf / script
 # bakes in a lab kubeconfig, host, agent or object ID.
 #
+# Run hygiene (same seams, still no lab): the HealthCheck stop ("lab unreachable" / "not healthy"), the Command version
+# handed from run.sh to the lifecycle, keep-awake.sh / lib/awake.sh (caffeinate -i -s -m -w <pid>, opt-out, inherited,
+# dry run), sleep-check.sh over a pmset log fixture and its record in summary.json, harness/isolation.txt with
+# plan-batches.sh / `make harness-batches` and the refusal in with-lock.sh, lab-resolve.sh role, and
+# enrollment_pattern_demo's owner role (lab-update against a fake make).
+#
 # Fixtures (fixtures/): green.log and red.log are real recorded demo runs
 # (sanitized: paths/hosts rewritten, polling lines dropped); drift.log and
 # secrets.log are SYNTHETIC (hand-edited / hand-written, marked on line 1), and so
@@ -75,14 +81,46 @@ mkresolver() { # mkresolver <file> <host=ip>...   (a host with no entry resolves
 mkresolver "$T/fakeresolver" command.remote.test=10.0.0.25 lab-api.example.test=10.0.0.25 other.test=10.0.0.99 multi.test="10.0.0.1 10.0.0.25" mapped.test=::ffff:10.0.0.25
 cat > "$T/fakefetch" <<'EOF'
 #!/bin/bash
+[ -n "${FAKEFETCH_LOG:-}" ] && echo "$1" >> "$FAKEFETCH_LOG"
 case $1 in
   /CertificateAuthority) echo '[{"Id":1,"LogicalName":"Other CA","HostName":"https://gw-a.example.test/x","CAType":0},{"Id":2,"LogicalName":"OpenBao PKI","HostName":"https://gw.example.test/AnyGatewayREST/ejbca","CAType":1}]' ;;
   /Templates) echo '[{"Id":3,"CommonName":"WebServer","TemplateName":"WebServer"},{"Id":6,"CommonName":"AnyCA_lab-role","TemplateName":"AnyCA_lab-role"},{"Id":7,"CommonName":"dup","TemplateName":"Dup"},{"Id":8,"CommonName":"Dup","TemplateName":"dup2"}]' ;;
   /Agents) echo "${FAKEFETCH_AGENTS:-[]}" ;;
+  /Security/Roles*) echo "${FAKEFETCH_ROLES:-$FAKEFETCH_ROLES_DEFAULT}" ;;
   *) exit 7 ;;
 esac
 EOF
 chmod +x "$T/fakefetch"
+# roles as /Security/Roles returns them: the flags v1 carries (Enabled, Valid, Private, Immutable), a disabled and an invalid role, and a v2-style role without the flags
+export FAKEFETCH_ROLES_DEFAULT='[{"Id":1,"Name":"Administrator","Enabled":true,"Valid":true,"Private":false,"Immutable":true},{"Id":2,"Name":"InstanceAdmin","Enabled":true,"Valid":true,"Private":false,"Immutable":false},{"Id":9,"Name":"Retired","Enabled":false,"Valid":true},{"Id":10,"Name":"Broken","Enabled":true,"Valid":false},{"Id":11,"Name":"V2Style"}]'
+# the lab-facing HTTP seams: the HealthCheck GET (code in FAKEHEALTH_CODE, default 401 = answering, no credentials), the version lookup,
+# caffeinate (logs its arguments, then stays until the pid it was told to wait for is gone, like -w) and pmset (-g log)
+cat > "$T/fakehealth" <<'EOF'
+#!/bin/bash
+[ -n "${FAKEHEALTH_LOG:-}" ] && echo "$1" >> "$FAKEHEALTH_LOG"
+echo "${FAKEHEALTH_CODE:-401}"
+EOF
+cat > "$T/fakever" <<'EOF'
+#!/bin/bash
+[ -n "${FAKEVER_NONE:-}" ] || echo "${FAKEVER:-26.9.9-fetched}"
+EOF
+cat > "$T/fakecaff" <<'EOF'
+#!/bin/bash
+[ -n "${FAKECAFF_LOG:-}" ] && echo "$*" >> "$FAKECAFF_LOG"
+pid=""; while [ $# -gt 0 ]; do [ "$1" = -w ] && pid=$2; shift; done
+while [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+EOF
+cat > "$T/fakepmset" <<'EOF'
+#!/bin/bash
+[ "$1 $2" = "-g log" ] || exit 1
+if [ -n "${FAKEPMSET_FILE:-}" ]; then cat "$FAKEPMSET_FILE"; exit 0; fi
+echo "2020-01-01 00:00:00 +0000 Sleep   	Entering Sleep state due to 'Idle Sleep'"
+# FAKEPMSET_NOW_SLEEPS=N: N sleeps stamped one second ago (inside the window of a run that lasted a second)
+n=${FAKEPMSET_NOW_SLEEPS:-0}; now=$(date -v-1S '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date -d '1 second ago' '+%Y-%m-%d %H:%M:%S')
+while [ "$n" -gt 0 ]; do echo "$now +0000 Sleep   	Entering Sleep state due to 'Idle Sleep'"; n=$((n - 1)); done
+EOF
+chmod +x "$T/fakehealth" "$T/fakever" "$T/fakecaff" "$T/fakepmset"
+export LABPF_HEALTHCHECK="$T/fakehealth" HARNESS_CAFFEINATE="$T/fakecaff" HARNESS_PMSET="$T/fakepmset"
 AGENTS_ONE='[{"AgentId":"a-1","ClientMachine":"uo-primary","Status":2,"Capabilities":["CertStores.K8SJKS.Inventory"]},{"AgentId":"a-3","ClientMachine":"win","Status":2,"Capabilities":["CertStores.JKS.Inventory"]},{"AgentId":"a-4","ClientMachine":"pending","Status":1,"Capabilities":["CertStores.K8SJKS.Inventory"]}]'
 AGENTS_TWO='[{"AgentId":"a-1","ClientMachine":"uo-primary","Status":2,"Capabilities":["CertStores.K8SJKS.Inventory"]},{"AgentId":"a-2","ClientMachine":"uo-secondary","Status":2,"Capabilities":["CertStores.K8SSecret.Inventory"]}]'
 # a lab env file: mkenv <file> <host> <kubeconfig fixture> <context> [extra line]
@@ -252,6 +290,34 @@ KFV=$(env -u LABPF_COMMAND_VERSION -u KEYFACTOR_ENV_FILE KEYFACTOR_ENV_FILE="$T/
 KFV=$(env -u LABPF_COMMAND_VERSION -u KEYFACTOR_ENV_FILE KEYFACTOR_ENV_FILE="$T/env.kind" "$PF" --with-version --json "$T/id.nover.json" 2>&1); rc=$?
 { [ $rc -eq 0 ] && jq -e '.command_version == null' "$T/id.nover.json" >/dev/null 2>&1; } && ok "preflight: --with-version against an unreachable API is not fatal (version stays null)" || bad "preflight: --with-version failed hard: rc=$rc $KFV"
 
+echo "== lab-preflight.sh --check-health: a lab that does not answer stops the run (the HealthCheck GET is stubbed)"
+rm -f "$T/health.log"
+FAKEHEALTH_LOG="$T/health.log" pf "$T/env.kind" --check-health; pfx 0 "health: Command answering (401 without credentials) passes and says so" 'health HTTP 401'
+check "health: it asked for /Status/HealthCheck under the lab's host and the default API path" grep -qx 'https://command.127.0.0.1.nip.io/KeyfactorAPI/Status/HealthCheck' "$T/health.log"
+mkenv "$T/env.apipath" command.127.0.0.1.nip.io kubeconfig-kind.yaml kind-kfc-lab 'KEYFACTOR_API_PATH=Keyfactor/API'
+rm -f "$T/health.log"; FAKEHEALTH_LOG="$T/health.log" pf "$T/env.apipath" --check-health
+check "health: KEYFACTOR_API_PATH from the env file is honoured" grep -qx 'https://command.127.0.0.1.nip.io/Keyfactor/API/Status/HealthCheck' "$T/health.log"
+FAKEHEALTH_CODE=200 pf "$T/env.kind" --check-health; pfx 0 "health: HTTP 200 passes" 'health HTTP 200'
+FAKEHEALTH_CODE=404 pf "$T/env.kind" --check-health; pfx 0 "health: HTTP 404 (an API without the endpoint) still means Command is answering" 'health HTTP 404'
+FAKEHEALTH_CODE=000 pf "$T/env.kind" --check-health; pfx 5 "health: no answer at all is 'lab unreachable' (exit 5)" 'lab unreachable'
+check "health: ... and it says nothing was started" grep -q 'Nothing was started' "$T/pf.out"
+FAKEHEALTH_CODE=503 pf "$T/env.kind" --check-health; pfx 5 "health: a 503 (command-api NotReady behind the ingress) is 'lab not healthy' (exit 5)" 'lab not healthy'
+FAKEHEALTH_CODE=502 pf "$T/env.kind" --check-health; pfx 5 "health: a 502 fails too" 'HTTP 502'
+rm -f "$T/health.log"; FAKEHEALTH_CODE=000 FAKEHEALTH_LOG="$T/health.log" pf "$T/env.kind"
+{ [ "$pfrc" -eq 0 ] && [ ! -e "$T/health.log" ]; } && ok "health: without --check-health nothing is asked (the lab may be down; the static check still passes)" || bad "health: asked without --check-health, rc=$pfrc"
+FAKEHEALTH_CODE=000 FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 pf "$T/env.mixed" --check-health
+pfx 3 "health: the same-host check still comes first (a mixed lab is DIFFERENT LABS, not 'unreachable')" 'DIFFERENT LABS'
+mkenv "$T/env.closed" 127.0.0.1:1 kubeconfig-kind.yaml kind-kfc-lab
+env -u KEYFACTOR_ENV_FILE -u LABPF_HEALTHCHECK KEYFACTOR_ENV_FILE="$T/env.closed" "$PF" --check-health > "$T/pf.out" 2>&1; pfrc=$?
+pfx 5 "health: the real curl path against a closed loopback port is 'lab unreachable' too (no network used)" 'lab unreachable.*curl exit'
+
+echo "== lab-preflight.sh: the Command version (the lookup is stubbed)"
+env -u LABPF_COMMAND_VERSION -u KEYFACTOR_ENV_FILE KEYFACTOR_ENV_FILE="$T/env.kind" LABPF_VERSION_FETCH="$T/fakever" "$PF" --with-version --json "$T/id.fv.json" > "$T/pf.out" 2>&1
+jqok "version: --with-version records the version the lookup returned" "$T/id.fv.json" '.command_version == "26.9.9-fetched"'
+check "version: ... and the lab line shows it" grep -q 'version=26.9.9-fetched;' "$T/pf.out"
+env -u LABPF_COMMAND_VERSION -u KEYFACTOR_ENV_FILE KEYFACTOR_ENV_FILE="$T/env.kind" LABPF_VERSION_FETCH="$T/fakever" FAKEVER_NONE=1 "$PF" --with-version --json "$T/id.fn.json" > "$T/pf.out" 2>&1; rc=$?
+{ [ $rc -eq 0 ] && jq -e '.command_version == null' "$T/id.fn.json" >/dev/null; } && ok "version: a lookup that finds nothing is not fatal (null)" || bad "version: empty lookup rc=$rc"
+
 echo "== lab-preflight.sh (real kubectl against the fixture kubeconfigs)"
 if command -v kubectl >/dev/null 2>&1; then
   pfr() { local ef=$1; shift; env -u KEYFACTOR_ENV_FILE -u LABPF_KUBECTL KEYFACTOR_ENV_FILE="$ef" "$PF" "$@" > "$T/pf.out" 2>&1; pfrc=$?; }
@@ -293,6 +359,18 @@ env -u LABRES_FETCH -u KEYFACTOR_HOSTNAME -u KEYFACTOR_AUTH_TOKEN_URL -u KEYFACT
 rsx 2 "resolve: without lab credentials in the environment it refuses (no ambient lab)" 'no lab credentials'
 printf '#!/bin/bash\nexit 22\n' > "$T/failfetch"; chmod +x "$T/failfetch"
 env LABRES_FETCH="$T/failfetch" "$RS" ca x > "$T/rs.out" 2> "$T/rs.err"; rsrc=$?; [ $rsrc -ne 0 ] && ok "resolve: a failing API request fails the lookup" || bad "resolve: API failure exited 0"
+
+echo "== lab-resolve.sh role (read-only lookup of a security role by name; the API has no certificate-ownership flag)"
+rs role Administrator --field Id; rsx 0 "resolve role: Administrator is found by name (Id 1)" '^1$'
+rs role administrator --field Id; rsx 0 "resolve role: the name match ignores case, as Command's own does" '^1$'
+rs role InstanceAdmin --field Name; rsx 0 "resolve role: InstanceAdmin resolves too: nothing in a role says it may not own certificates" 'InstanceAdmin'
+rs role V2Style --field Id; rsx 0 "resolve role: a response without the Enabled/Valid flags (v2 style) passes" '^11$'
+rs role Retired --field Id; rsx 1 "resolve role: a disabled role is refused" 'not enabled'
+rs role Broken --field Id; rsx 1 "resolve role: an invalid role is refused" 'not valid'
+rs role Nonesuch --field Id; rsx 1 "resolve role: a role that does not exist fails and lists the roles that do" 'no security role named .Nonesuch.*Available: Administrator, InstanceAdmin'
+rs role 'Bad"Name' --field Id; rsx 2 "resolve role: a name with a quote cannot be put in the query and is a usage error" 'quote or backslash'
+rm -f "$T/ff.log"; FAKEFETCH_LOG="$T/ff.log" rs role Administrator --field Id
+check "resolve role: it asks with one GET of /Security/Roles filtered by name (read-only)" grep -qx '/Security/Roles?pq.queryString=name%20-eq%20%22Administrator%22' "$T/ff.log"
 
 echo "== run.sh end to end (fake make)"
 export HARNESS_LOG_DIR=$T/logs HARNESS_RESULTS_JSONL=$T/results.jsonl
@@ -588,6 +666,247 @@ echo "$out" | grep -q 'lab-resolve.sh agent "\$KFCLAB_AGENT_NAME" --export TF_VA
 out=$(LABRES_FETCH="$T/fakefetch" FAKEFETCH_AGENTS="$AGENTS_TWO" make -C "$TFDIR/release_validation_demo" -n lab-plan AGENT_NAME=uo-primary KEYFACTOR_ENV_FILE="$T/envfile" 2>&1)
 echo "$out" | grep -q 'lab-resolve.sh agent "uo-primary"' && ok "release_validation_demo: AGENT_NAME on the command line wins" || bad "AGENT_NAME ignored"
 sed -n '/variable "agent_identifier"/,/^}/p' "$TFDIR/release_validation_demo/variables.tf" | grep -Eq '^[[:space:]]*default[[:space:]]*=' && bad "agent_identifier has a default again" || ok "release_validation_demo: agent_identifier has no default"
+
+echo "== run.sh: the Command version reaches the lifecycle; a lab that does not answer starts nothing"
+cat > "$T/vermake" <<'EOF'
+#!/bin/bash
+# a lifecycle stand-in: records what the demo's own lab-env-check / keep-awake.sh would see
+{ echo "version=${LABPF_COMMAND_VERSION:-}"; echo "awake_pid=${HARNESS_AWAKE_PID:-}"; } > "$VERMAKE_OUT"
+[ -z "${VERMAKE_KEEPAWAKE:-}" ] || "$VERMAKE_KEEPAWAKE" true
+exit 0
+EOF
+chmod +x "$T/vermake"
+rm -f "$T/vermake.out"
+env -u LABPF_COMMAND_VERSION LABPF_VERSION_FETCH="$T/fakever" VERMAKE_OUT="$T/vermake.out" HARNESS_MAKE="$T/vermake" HARNESS_MODE=dev KEYFACTOR_ENV_FILE="$T/envfile" "$HERE/run.sh" ver_demo > "$T/out.ver" 2>&1; rc=$?
+{ [ $rc -eq 0 ] && grep -qx 'version=26.9.9-fetched' "$T/vermake.out"; } && ok "version: run.sh exports the version it read to the lifecycle (its lab-env-check no longer says unknown)" || bad "version: not passed on, rc=$rc: $(cat "$T/vermake.out" 2>/dev/null)"
+jqok "version: ... and the summary records it" "$(ls -t "$T"/logs/ver_demo-*.summary.json | head -1)" '.lab.command_version == "26.9.9-fetched"'
+check "version: ... and the printed lab line shows it" grep -q 'version=26.9.9-fetched' "$T/out.ver"
+env -u LABPF_COMMAND_VERSION LABPF_VERSION_FETCH="$T/fakever" FAKEVER_NONE=1 VERMAKE_OUT="$T/vermake.out" HARNESS_MAKE="$T/vermake" HARNESS_MODE=dev KEYFACTOR_ENV_FILE="$T/envfile" "$HERE/run.sh" ver2_demo > "$T/out.ver2" 2>&1
+{ grep -qx 'version=' "$T/vermake.out" && jq -e '.lab.command_version == null' "$(ls -t "$T"/logs/ver2_demo-*.summary.json | head -1)" >/dev/null; } && ok "version: a version nobody could read stays unknown (null), it is not invented" || bad "version: unknown case"
+rm -f "$MARK" "$T/results.down"
+env FAKEHEALTH_CODE=000 HARNESS_MAKE="$T/markmake" HARNESS_MODE=dev KEYFACTOR_ENV_FILE="$T/envfile" HARNESS_RESULTS_TXT="$T/results.down" "$HERE/run.sh" down_demo > "$T/out.down" 2>&1; rc=$?
+[ $rc -eq 6 ] && grep -q 'lab unreachable' "$T/out.down" && ok "health: run.sh on a lab that does not answer exits 6 with 'lab unreachable'" || bad "health: run.sh rc=$rc"
+[ ! -e "$MARK" ] && ok "health: ... and make (so terraform) was never started" || bad "health: make ran against a dead lab"
+check "health: ... and LAB_PREFLIGHT_FAIL (lab unreachable) is recorded in the results table" grep -q '^down_demo,LAB_PREFLIGHT_FAIL,lab unreachable' "$T/results.down"
+rm -f "$MARK" "$T/harness-results.down"
+out=$(env FAKEHEALTH_CODE=000 make -C "$TFDIR" harness DEMOS="stream_demo" PROVIDER_MODE=dev RESULTS_FILE="$T/harness-results.down" HARNESS_MAKE="$T/markmake" KEYFACTOR_ENV_FILE="$T/envfile" 2>&1); rc=$?
+{ [ $rc -ne 0 ] && echo "$out" | grep -q 'lab unreachable' && echo "$out" | grep -q 'NOT RUN'; } && ok "health: make harness on a lab that does not answer is NOT RUN (lab unreachable)" || bad "health: harness rc=$rc"
+{ [ ! -e "$MARK" ] && [ ! -e "$T/harness-results.down" ]; } && ok "health: ... no demo started and no results file written" || bad "health: harness started something"
+out=$(env FAKEHEALTH_CODE=000 make -C "$TFDIR" lab-preflight KEYFACTOR_ENV_FILE="$T/envfile" 2>&1); rc=$?
+{ [ $rc -ne 0 ] && echo "$out" | grep -q 'lab unreachable'; } && ok "health: make lab-preflight checks it too" || bad "health: lab-preflight target rc=$rc"
+out=$(make -C "$TFDIR" -n certificate_collection_demo-lifecycle KEYFACTOR_ENV_FILE="$T/envfile" 2>&1)
+make -C "$TFDIR/certificate_collection_demo" -n lab-env-check KEYFACTOR_ENV_FILE="$T/envfile" 2>&1 | grep -q 'lab-preflight.sh --env-file .* --check-health' && ok "health: every demo's lab-env-check asks too" || bad "health: lab-env-check does not pass --check-health"
+
+echo "== keeping the machine awake: caffeinate -i -s -m -w <pid> (the command, the OS and the sleep log are stubbed)"
+KA=$HERE/keep-awake.sh
+dry() { ( . "$HERE/lib/common.sh"; MAKEFLAGS="$1"; harness_is_dry_run ); }
+for f in n kn "n -- A=1" " -n " "--just-print" "-k --dry-run"; do dry "$f" && ok "dry-run detection: MAKEFLAGS='$f' is a dry run" || bad "dry-run detection missed MAKEFLAGS='$f'"; done
+for f in "" k "s -- DEMOS=a" "w" "DEMOS=a" "KEYFACTOR_ENV_FILE=/x/envfile PROVIDER_MODE=dev" "--no-print-directory"; do dry "$f" && bad "dry-run detection: MAKEFLAGS='$f' is NOT a dry run (a variable value with an n in it was read as the n flag)" || ok "dry-run detection: MAKEFLAGS='$f' is a real run"; done
+rm -f "$T/caff.log" "$T/ka.pid"
+FAKECAFF_LOG="$T/caff.log" "$KA" bash -c 'echo $$ > "$0"; sleep 0.8' "$T/ka.pid"; rc=$?
+{ [ $rc -eq 0 ] && [ "$(cat "$T/caff.log" 2>/dev/null)" = "-i -s -m -w $(cat "$T/ka.pid")" ]; } && ok "keep-awake: runs caffeinate -i -s -m -w <the command's own pid> (the wrapper becomes the command, so the pid is the run's)" || bad "keep-awake: caffeinate args: '$(cat "$T/caff.log" 2>/dev/null)' vs pid $(cat "$T/ka.pid" 2>/dev/null)"
+FAKECAFF_LOG="$T/caff.log" "$KA" bash -c 'exit 7'; [ $? -eq 7 ] && ok "keep-awake: the command's exit code is passed through" || bad "keep-awake: exit code lost"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do pgrep -f "$T/fakecaff" >/dev/null 2>&1 || break; sleep 0.3; done
+pgrep -f "$T/fakecaff" >/dev/null 2>&1 && bad "keep-awake: caffeinate outlived the command it waits on" || ok "keep-awake: caffeinate is gone once the command ends (-w)"
+rm -f "$T/caff.log"; HARNESS_NO_CAFFEINATE=1 FAKECAFF_LOG="$T/caff.log" "$KA" true; rc=$?; sleep 0.3
+{ [ $rc -eq 0 ] && [ ! -e "$T/caff.log" ]; } && ok "keep-awake: HARNESS_NO_CAFFEINATE=1 opts out (the command still runs)" || bad "keep-awake: opt-out ignored"
+HARNESS_CAFFEINATE="$T/no-such-caffeinate" "$KA" bash -c 'exit 5'; [ $? -eq 5 ] && ok "keep-awake: without caffeinate (not macOS) the command runs unchanged" || bad "keep-awake: broke where there is no caffeinate"
+rm -f "$T/caff.log"; MAKEFLAGS=n FAKECAFF_LOG="$T/caff.log" "$KA" true; sleep 0.3
+[ ! -e "$T/caff.log" ] && ok "keep-awake: under make -n nothing is started" || bad "keep-awake: started under a dry run"
+rm -f "$T/caff.log"; HARNESS_AWAKE_PID=$$ FAKECAFF_LOG="$T/caff.log" "$KA" true; sleep 0.3
+[ ! -e "$T/caff.log" ] && ok "keep-awake: a parent's live caffeinate (HARNESS_AWAKE_PID) is inherited, not stacked" || bad "keep-awake: started a second caffeinate"
+rm -f "$T/caff.log"; HARNESS_AWAKE_PID=999999 FAKECAFF_LOG="$T/caff.log" "$KA" true; sleep 0.3
+[ "$(wc -l < "$T/caff.log" 2>/dev/null | tr -d ' ')" = "1" ] && ok "keep-awake: a dead HARNESS_AWAKE_PID is not trusted (a new caffeinate starts)" || bad "keep-awake: trusted a dead pid"
+"$KA" > /dev/null 2>&1; [ $? -eq 2 ] && ok "keep-awake: no command is a usage error" || bad "keep-awake: no-command exit"
+# run.sh: one caffeinate for the run, shared (inherited) by the lifecycle's own keep-awake.sh; recorded in the summary
+rm -f "$T/caff.log" "$T/vermake.out"
+FAKECAFF_LOG="$T/caff.log" VERMAKE_OUT="$T/vermake.out" VERMAKE_KEEPAWAKE="$KA" HARNESS_MAKE="$T/vermake" HARNESS_MODE=dev KEYFACTOR_ENV_FILE="$T/envfile" "$HERE/run.sh" awake_demo > "$T/out.awake" 2>&1; sleep 0.4
+{ [ "$(wc -l < "$T/caff.log" | tr -d ' ')" = "1" ] && grep -Eq '^-i -s -m -w [0-9]+$' "$T/caff.log"; } && ok "run.sh: holds exactly one caffeinate -i -s -m -w <pid> for the run (the lifecycle's keep-awake.sh shares it)" || bad "run.sh: caffeinate log: $(cat "$T/caff.log" 2>/dev/null)"
+AJ=$(ls -t "$T"/logs/awake_demo-*.summary.json | head -1)
+jqok "run.sh: summary.json records keep_awake (caffeinate, with its pid)" "$AJ" '.keep_awake.mode == "caffeinate" and (.keep_awake.caffeinate_pid | type) == "number"'
+check "run.sh: ... and the lifecycle saw that same pid in HARNESS_AWAKE_PID" bash -c "[ \"\$(sed -n 's/^awake_pid=//p' '$T/vermake.out')\" = \"\$(jq -r .keep_awake.caffeinate_pid '$AJ')\" ]"
+check "run.sh: the printed summary says how the machine was kept awake" grep -q '^keep-awake: caffeinate; system sleep: none during the run$' "$T/out.awake"
+rm -f "$T/caff.log"; HARNESS_NO_CAFFEINATE=1 FAKECAFF_LOG="$T/caff.log" VERMAKE_OUT="$T/vermake.out" HARNESS_MAKE="$T/vermake" HARNESS_MODE=dev KEYFACTOR_ENV_FILE="$T/envfile" "$HERE/run.sh" noawake_demo > "$T/out.noawake" 2>&1; sleep 0.3
+{ [ ! -e "$T/caff.log" ] && jq -e '.keep_awake.mode == "disabled" and .keep_awake.caffeinate_pid == null' "$(ls -t "$T"/logs/noawake_demo-*.summary.json | head -1)" >/dev/null; } && ok "run.sh: HARNESS_NO_CAFFEINATE=1 opts out and the summary says disabled" || bad "run.sh: opt-out"
+# make harness: one caffeinate for the whole run, and the sleep line for the whole run
+rm -f "$T/caff.log"
+out=$(FAKECAFF_LOG="$T/caff.log" VERMAKE_OUT="$T/vermake.out" VERMAKE_KEEPAWAKE="$KA" make -C "$TFDIR" harness DEMOS="hawake_demo" PROVIDER_MODE=dev RESULTS_FILE="$T/harness-results.awake" HARNESS_MAKE="$T/vermake" KEYFACTOR_ENV_FILE="$T/envfile" 2>&1); rc=$?; sleep 0.4
+{ [ $rc -eq 0 ] && [ "$(wc -l < "$T/caff.log" | tr -d ' ')" = "1" ]; } && ok "make harness: holds one caffeinate for the whole run (run.sh and the lifecycle inherit it)" || bad "make harness: caffeinate log: $(cat "$T/caff.log" 2>/dev/null) rc=$rc"
+jqok "make harness: the demos' summaries say inherited" "$(ls -t "$T"/logs/hawake_demo-*.summary.json | head -1)" '.keep_awake.mode == "inherited"'
+echo "$out" | grep -q '^Keep-awake: caffeinate; system sleep: none during the run$' && ok "make harness: the summary block records the sleep check for the whole run" || bad "make harness: no Keep-awake line: $(echo "$out" | grep -i 'keep-awake')"
+make -C "$TFDIR" -n certificate_collection_demo-lifecycle KEYFACTOR_ENV_FILE="$T/envfile" 2>&1 | grep -q 'harness/keep-awake.sh .*/harness/with-lock.sh certificate_collection_demo' && ok "<demo>-lifecycle runs under keep-awake.sh (a lifecycle started by hand is covered too)" || bad "<demo>-lifecycle is not wrapped"
+
+echo "== sleep-check.sh: sleeps between start and end from pmset -g log (the log is a fixture; TZ=UTC)"
+SC=$HERE/sleep-check.sh
+E0=1796000000
+ts() { TZ=UTC date -r "$1" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || TZ=UTC date -d "@$1" '+%Y-%m-%d %H:%M:%S'; }
+{
+  printf '%s +0000 Sleep   \tEntering Sleep state due to Idle Sleep\n' "$(ts $((E0 - 100)))"
+  printf '%s +0000 Sleep   \tEntering Sleep state due to Idle Sleep\n' "$(ts $((E0 + 600)))"
+  printf '%s +0000 Wake    \tWake from Normal Sleep [CDNVA]\n' "$(ts $((E0 + 900)))"
+  printf '%s +0000 DarkWake\tDarkWake from Normal Sleep [CDNVA]\n' "$(ts $((E0 + 905)))"
+  printf '%s +0000 Assertions\tPID 123 Created PreventUserIdleSystemSleep\n' "$(ts $((E0 + 1000)))"
+  printf '%s +0000 Clamshell Sleep\tEntering Sleep state due to Clamshell Sleep\n' "$(ts $((E0 + 2000)))"
+  printf '%s +0000 Sleep   \tEntering Sleep state due to Idle Sleep\n' "$(ts $((E0 + 4000)))"
+} > "$T/pmset.slept"
+sc() { env TZ=UTC FAKEPMSET_FILE="${PMSET_FILE:-$T/pmset.slept}" "$@" > "$T/sc.out" 2>&1; scrc=$?; }
+sc "$SC" "$E0" $((E0 + 3600))
+{ [ $scrc -eq 0 ] && jq -e --arg f "$(ts $((E0 + 600)))" --arg l "$(ts $((E0 + 2000)))" '.result == "slept" and .events == 2 and .first == $f and .last == $l' "$T/sc.out" >/dev/null; } && ok "sleep-check: counts the Sleep and Clamshell Sleep events inside the window (not before, not after, not Wake/DarkWake/Assertions)" || bad "sleep-check: slept case: $(cat "$T/sc.out")"
+sc "$SC" $((E0 + 2500)) $((E0 + 3500))
+jqok "sleep-check: a window with no sleep in it is none (0 events)" "$T/sc.out" '.result == "none" and .events == 0 and .first == null'
+sc "$SC" --text "$E0" $((E0 + 3600))
+check "sleep-check: --text says SLEPT 2 time(s) and why it matters" grep -q '^system sleep: SLEPT 2 time(s) during the run (first .*, last .*); connection resets and timeouts in its log may be the sleep.s doing$' "$T/sc.out"
+sc "$SC" --text $((E0 + 2500)) $((E0 + 3500))
+check "sleep-check: --text for no sleep" grep -qx 'system sleep: none during the run' "$T/sc.out"
+: > "$T/pmset.empty"
+PMSET_FILE="$T/pmset.empty" sc "$SC" "$E0" $((E0 + 3600))
+jqok "sleep-check: a log with no timestamped entries is unknown, not none" "$T/sc.out" '.result == "unknown" and .events == null and (.reason | test("no timestamped entries"))'
+sc env HARNESS_PMSET="$T/no-such-pmset" "$SC" "$E0" $((E0 + 3600))
+jqok "sleep-check: no pmset is unknown" "$T/sc.out" '.result == "unknown" and (.reason | test("not found"))'
+printf '#!/bin/bash\nexit 1\n' > "$T/failpmset"; chmod +x "$T/failpmset"
+sc env HARNESS_PMSET="$T/failpmset" "$SC" "$E0" $((E0 + 3600))
+jqok "sleep-check: a pmset that fails is unknown" "$T/sc.out" '.result == "unknown" and (.reason | test("failed"))'
+printf '#!/bin/bash\necho Linux\n' > "$T/fakeuname"; chmod +x "$T/fakeuname"
+env -u HARNESS_PMSET HARNESS_UNAME="$T/fakeuname" "$SC" "$E0" $((E0 + 3600)) > "$T/sc.out" 2>&1
+jqok "sleep-check: not on macOS is unknown (pmset is never called)" "$T/sc.out" '.result == "unknown" and .reason == "not macOS"'
+env -u HARNESS_PMSET HARNESS_UNAME="$T/fakeuname" "$SC" --text "$E0" $((E0 + 3600)) > "$T/sc.out" 2>&1
+check "sleep-check: --text for unknown says why" grep -qx 'system sleep: unknown (not macOS)' "$T/sc.out"
+"$SC" abc 5 > /dev/null 2>&1; [ $? -eq 2 ] && ok "sleep-check: a non-numeric window is a usage error" || bad "sleep-check: bad window accepted"
+"$SC" 5 > /dev/null 2>&1; [ $? -eq 2 ] && ok "sleep-check: a missing end is a usage error" || bad "sleep-check: missing end accepted"
+# run.sh records it
+run green.log 0 sleepy_demo FAKE_SLEEP=1 FAKEPMSET_NOW_SLEEPS=2 > "$T/out.sleepy" 2>&1; rc=$?
+SJ2=$(ls -t "$T"/logs/sleepy_demo-*.summary.json | head -1)
+jqok "run.sh: a run that slept records it in summary.json (2 events) and keeps its status" "$SJ2" '.system_sleep.result == "slept" and .system_sleep.events == 2 and .status == "PASS" and .exit_code == 0'
+check "run.sh: ... and the printed summary says SLEPT, so a reset in the log is read with that in mind" grep -q '^keep-awake: caffeinate; system sleep: SLEPT 2 time(s) during the run' "$T/out.sleepy"
+jqok "run.sh: ... and the results line carries it" "$T/results.jsonl" 'select(.demo == null or .demo != null) | select(.system_sleep == "slept") | .system_sleep_events == 2'
+run green.log 0 steady_demo > "$T/out.steady" 2>&1
+jqok "run.sh: a run that did not sleep records none" "$(ls -t "$T"/logs/steady_demo-*.summary.json | head -1)" '.system_sleep.result == "none" and .system_sleep.events == 0'
+
+echo "== batches: which demos may run at the same time (harness/isolation.txt, plan-batches.sh, make harness-batches)"
+PB=$HERE/plan-batches.sh
+cat > "$T/iso.txt" <<'EOF'
+# test isolation file
+heavy_demo     exclusive  -      heavy reason text
+tpl_a_demo     group      tpl    tpl reason text
+tpl_b_demo     group      tpl    tpl reason text
+multi_demo     group      tpl    multi reason in tpl
+multi_demo     group      other  multi reason in other
+other_demo     group      other  other reason text
+EOF
+iso() { ( . "$HERE/lib/isolation.sh"; HARNESS_ISOLATION_FILE="$T/iso.txt" "$@" ); }
+iso iso_conflict heavy_demo plain_demo && ok "isolation: an exclusive demo conflicts with any other" || bad "isolation: exclusive vs plain"
+iso iso_conflict plain_demo heavy_demo && ok "isolation: ... in both directions" || bad "isolation: plain vs exclusive"
+iso iso_conflict tpl_a_demo tpl_b_demo && ok "isolation: two demos of one group conflict" || bad "isolation: same group"
+iso iso_conflict tpl_a_demo plain_demo && bad "isolation: a grouped demo conflicts with an unrelated one" || ok "isolation: demos of no common group do not conflict"
+iso iso_conflict tpl_a_demo tpl_a_demo && bad "isolation: a demo conflicts with itself" || ok "isolation: a demo never conflicts with itself"
+iso iso_conflict multi_demo other_demo && iso iso_conflict multi_demo tpl_a_demo && ok "isolation: a demo in two groups conflicts through either" || bad "isolation: second group ignored"
+iso iso_conflict other_demo tpl_a_demo && bad "isolation: different groups conflict" || ok "isolation: different groups do not conflict"
+[ "$(iso iso_why tpl_a_demo tpl_b_demo)" = "tpl_a_demo and tpl_b_demo share group tpl: tpl reason text" ] && ok "isolation: iso_why says which group and why" || bad "isolation: iso_why: $(iso iso_why tpl_a_demo tpl_b_demo)"
+[ "$(iso iso_why plain_demo heavy_demo short)" = "heavy_demo runs alone" ] && ok "isolation: ... and the short form leaves the reason out" || bad "isolation: iso_why short"
+exp=$'harness batches: 8 demo(s) in 4 batch(es) of up to 3 (DEMOS order kept)\nbatch 1: d1 d2\n  note: closed before heavy_demo (heavy_demo runs alone)\nbatch 2: heavy_demo\n  note: heavy_demo runs alone: heavy reason text\nbatch 3: d3 tpl_a_demo\n  note: closed before tpl_b_demo (tpl_a_demo and tpl_b_demo share group tpl)\nbatch 4: tpl_b_demo d4 d5'
+got=$("$PB" --isolation "$T/iso.txt" -- d1 d2 heavy_demo d3 tpl_a_demo tpl_b_demo d4 d5 2>&1)
+[ "$got" = "$exp" ] && ok "plan: strict order; an exclusive demo is alone; a group conflict closes the batch (with the reason)" || bad "plan: strict layout" "$got"
+exp=$'harness batches: 8 demo(s) in 4 batch(es) of up to 3 (packed tightly: --fill)\nbatch 1: d1 d2 d3\nbatch 2: heavy_demo\n  note: heavy_demo runs alone: heavy reason text\nbatch 3: tpl_a_demo d4 d5\nbatch 4: tpl_b_demo'
+got=$("$PB" --fill --isolation "$T/iso.txt" -- d1 d2 heavy_demo d3 tpl_a_demo tpl_b_demo d4 d5 2>&1)
+[ "$got" = "$exp" ] && ok "plan --fill: later demos fill free slots; conflicts are still never together" || bad "plan: fill layout" "$got"
+[ "$("$PB" --isolation "$T/iso.txt" --batch 3 -- d1 d2 heavy_demo d3 tpl_a_demo tpl_b_demo d4 d5)" = "d3 tpl_a_demo" ] && ok "plan --batch N prints only that batch's demos, on one line" || bad "plan: --batch"
+[ "$("$PB" --isolation "$T/iso.txt" --size 2 -- d1 d2 d3 d4 d5 | grep -c '^batch ')" = "3" ] && ok "plan --size 2 makes batches of two" || bad "plan: --size"
+"$PB" --isolation "$T/iso.txt" -- d1 d2 d3 d4 | grep -q '^batch 2: d4$' && ok "plan: with no constraint involved the batches are plain chunks of three" || bad "plan: plain chunks"
+"$PB" --size 0 -- a > /dev/null 2>&1; [ $? -eq 2 ] && ok "plan: --size 0 is a usage error" || bad "plan: --size 0"
+"$PB" --isolation "$T/iso.txt" --batch 9 -- a b > /dev/null 2>&1; [ $? -eq 2 ] && ok "plan: a batch that does not exist is an error" || bad "plan: --batch 9"
+"$PB" --isolation "$T/iso.txt" > /dev/null 2>&1; [ $? -eq 2 ] && ok "plan: no demos is a usage error" || bad "plan: no demos"
+"$PB" --isolation "$T/no-such-file" -- a > /dev/null 2>&1; [ $? -eq 2 ] && ok "plan: an unreadable isolation file is an error, not 'no constraints'" || bad "plan: missing isolation file"
+# the real plan: every demo once, in DEMOS order, no batch over 3, nothing that conflicts together
+DEMO_LIST=$(make -C "$TFDIR" -pn 2>/dev/null | sed -n 's/^DEMOS := //p' | head -1)
+make -C "$TFDIR" -s harness-batches > "$T/batches.out" 2>&1; rc=$?
+flat=$(sed -n 's/^batch [0-9]*: //p' "$T/batches.out" | tr '\n' ' ' | sed 's/ $//')
+{ [ $rc -eq 0 ] && [ -n "$DEMO_LIST" ] && [ "$flat" = "$DEMO_LIST" ]; } && ok "make harness-batches: every demo exactly once, in DEMOS order" || bad "harness-batches: order/coverage" "$(head -c 600 "$T/batches.out")"
+over=$(sed -n 's/^batch [0-9]*: //p' "$T/batches.out" | awk 'NF > 3' | head -1)
+[ -z "$over" ] && ok "make harness-batches: no batch holds more than 3 demos" || bad "harness-batches: oversize batch: $over"
+clash=""
+while read -r line; do
+  set -- $line
+  for a in "$@"; do for b in "$@"; do
+    [ "$a" = "$b" ] && continue
+    if ( . "$HERE/lib/isolation.sh"; iso_conflict "$a" "$b" ); then clash="$clash $a+$b"; fi
+  done; done
+done < <(sed -n 's/^batch [0-9]*: //p' "$T/batches.out")
+[ -z "$clash" ] && ok "make harness-batches: no two demos that conflict share a batch (harness/isolation.txt)" || bad "harness-batches: conflicting demos together:$clash"
+for lone in certificate_pfx_demo ca_schedule_demo; do
+  grep -qx "batch [0-9]*: $lone" "$T/batches.out" && ok "make harness-batches: $lone runs alone" || bad "harness-batches: $lone is not alone"
+done
+tb=$(grep -n '^batch [0-9]*:.*template_role_binding_demo' "$T/batches.out" | head -1 | cut -d: -f1); tc=$(grep -n '^batch [0-9]*:.*certificate_template_demo' "$T/batches.out" | head -1 | cut -d: -f1)
+{ [ -n "$tb" ] && [ -n "$tc" ] && [ "$tb" != "$tc" ]; } && ok "make harness-batches: certificate_template_demo and template_role_binding_demo are in different batches" || bad "harness-batches: the two template demos share a batch"
+[ "$(make -C "$TFDIR" -s harness-batches BATCH=2)" = "$(sed -n 's/^batch 2: //p' "$T/batches.out")" ] && ok "make harness-batches BATCH=2 prints just that batch" || bad "harness-batches: BATCH="
+make -C "$TFDIR" -s harness-batches BATCH_SIZE=2 | sed -n 's/^batch [0-9]*: //p' | awk 'NF > 2 { bad = 1 } END { exit bad }' && ok "make harness-batches BATCH_SIZE=2" || bad "harness-batches: BATCH_SIZE"
+fill=$(make -C "$TFDIR" -s harness-batches BATCH_FILL=1 | sed -n 's/^batch [0-9]*: //p' | tr ' ' '\n' | sort | tr '\n' ' ')
+want=$(echo "$DEMO_LIST" | tr ' ' '\n' | sort | tr '\n' ' ')
+[ "$fill" = "$want" ] && ok "make harness-batches BATCH_FILL=1 still places every demo exactly once" || bad "harness-batches: BATCH_FILL"
+env -u KEYFACTOR_ENV_FILE make -C "$TFDIR" -s harness-batches > /dev/null 2>&1 && ok "make harness-batches needs no lab (no KEYFACTOR_ENV_FILE)" || bad "harness-batches wants a lab"
+# every demo named in isolation.txt exists
+for d in $(awk '$0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$HERE/isolation.txt" | sort -u); do
+  { [ -d "$TFDIR/$d" ] && echo " $DEMO_LIST " | grep -q " $d "; } && ok "isolation.txt: $d is a demo in DEMOS" || bad "isolation.txt names $d, which is not a demo in DEMOS"
+done
+
+echo "== with-lock.sh: a demo refuses to start next to one it conflicts with (exit 75)"
+L2=$T/locks2
+wl() { env KF_HARNESS_LOCK_DIR="$L2" HARNESS_ISOLATION_FILE="$T/iso.txt" "$@"; }
+wl "$HERE/with-lock.sh" heavy_demo sleep 3 &
+hpid=$!
+sleep 0.7
+wl "$HERE/with-lock.sh" plain_demo true > "$T/iso.out" 2> "$T/iso.err"; rc=$?
+[ $rc -eq 75 ] && ok "isolation lock: an unrelated demo is refused while an exclusive demo runs (75)" || bad "isolation lock: exit $rc, want 75"
+check "isolation lock: ... naming the running demo, its pid and the reason" bash -c "grep -q 'HARNESS-ISOLATION: plain_demo must not run' '$T/iso.err' && grep -q 'heavy_demo is running (pid [0-9]*, worktree' '$T/iso.err' && grep -q 'heavy_demo runs alone: heavy reason text' '$T/iso.err'"
+check "isolation lock: ... and points at make harness-batches" grep -q 'harness-batches' "$T/iso.err"
+[ ! -e "$L2/plain_demo.lock" ] && ok "isolation lock: the refused demo gave its own lock back" || bad "isolation lock: lock left behind"
+wl HARNESS_NO_ISOLATION=1 "$HERE/with-lock.sh" plain_demo true > /dev/null 2>&1 && ok "isolation lock: HARNESS_NO_ISOLATION=1 skips the check" || bad "isolation lock: bypass failed"
+wl "$HERE/with-lock.sh" heavy_demo true > /dev/null 2>&1; rc=$?
+[ $rc -eq 75 ] && ok "isolation lock: the same demo is still refused by the per-demo lock" || bad "isolation lock: same demo rc=$rc"
+wait $hpid
+wl "$HERE/with-lock.sh" plain_demo true > /dev/null 2>&1 && ok "isolation lock: once the exclusive demo is done the other starts" || bad "isolation lock: still refused after the exclusive demo ended"
+wl "$HERE/with-lock.sh" tpl_a_demo sleep 3 &
+apid=$!
+sleep 0.7
+wl "$HERE/with-lock.sh" tpl_b_demo true > /dev/null 2> "$T/iso.err"; rc=$?
+{ [ $rc -eq 75 ] && grep -q 'tpl_a_demo and tpl_b_demo share group tpl' "$T/iso.err"; } && ok "isolation lock: a demo of the same group is refused (75), saying which group" || bad "isolation lock: group rc=$rc"
+wl "$HERE/with-lock.sh" plain_demo true > /dev/null 2>&1 && ok "isolation lock: a demo of no common group is not blocked" || bad "isolation lock: unrelated demo blocked by a group member"
+wl "$HERE/with-lock.sh" heavy_demo true > /dev/null 2>&1; rc=$?
+[ $rc -eq 75 ] && ok "isolation lock: an exclusive demo will not start while anything else runs" || bad "isolation lock: exclusive started next to a running demo, rc=$rc"
+wait $apid
+mkdir -p "$L2/heavy_demo.lock"; printf 'pid=999999\nworktree=/gone\n' > "$L2/heavy_demo.lock/owner"
+wl "$HERE/with-lock.sh" plain_demo true > /dev/null 2>&1 && ok "isolation lock: a conflicting demo whose pid is dead is ignored" || bad "isolation lock: a dead run blocked a start"
+rm -rf "$L2/heavy_demo.lock"
+HARNESS_NO_LOCK=1 wl "$HERE/with-lock.sh" plain_demo true > /dev/null 2>&1 && ok "isolation lock: HARNESS_NO_LOCK=1 still bypasses everything" || bad "isolation lock: NO_LOCK"
+
+echo "== enrollment_pattern_demo: the default certificate owner role (D1), checked read-only, not InstanceAdmin"
+EPD=$TFDIR/enrollment_pattern_demo
+sed -n '/variable "owner_role_name"/,/^}/p' "$EPD/variables.tf" | grep -Eq '^[[:space:]]*default[[:space:]]*=[[:space:]]*"Administrator"' && ok "owner_role_name defaults to Administrator (InstanceAdmin has ownership disabled on Command 26)" || bad "owner_role_name default is not Administrator"
+out=$(make -C "$EPD" -n lab-plan KEYFACTOR_ENV_FILE=/x/lab.env 2>&1)
+echo "$out" | grep -q 'TF_VAR_owner_role_name="Administrator"' && ok "lab targets export TF_VAR_owner_role_name=OWNER_ROLE (Administrator)" || bad "owner role not exported to lab targets"
+out=$(make -C "$EPD" -n lab-plan OWNER_ROLE=Auditors KEYFACTOR_ENV_FILE=/x/lab.env 2>&1)
+echo "$out" | grep -q 'TF_VAR_owner_role_name="Auditors"' && ok "OWNER_ROLE=<role> on the command line wins" || bad "OWNER_ROLE override ignored"
+out=$(make -C "$EPD" -n lab-owner-role-check KEYFACTOR_ENV_FILE=/x/lab.env 2>&1)
+echo "$out" | grep -q 'lab-resolve.sh role "Administrator" --field Id' && ok "lab-owner-role-check resolves the owner role by name (read-only)" || bad "lab-owner-role-check: $out"
+make -C "$EPD" -n lifecycle KEYFACTOR_ENV_FILE=/x/lab.env 2>&1 | grep -n 'lab-resolve.sh role\|apply -auto-approve' | head -2 | sed -n '1p' | grep -q 'lab-resolve.sh role' && ok "lifecycle checks the owner role before the first apply" || bad "lifecycle does not check the owner role first"
+# lab-update: tries OWNER_ROLE_ALT; where Command refuses it, warns and carries on with the owner unchanged (make is a fake; no lab, no terraform)
+cat > "$T/fakeapply" <<'EOF'
+#!/bin/bash
+echo "$1 owner=${TF_VAR_owner_role_name:-<unset>}" >> "$FAKEAPPLY_LOG"
+if [ "$1" = apply ] && [ -n "${FAKEAPPLY_REJECT:-}" ] && [ "${TF_VAR_owner_role_name:-}" = "$FAKEAPPLY_REJECT" ]; then echo "Error: 0xA011000F: Role has Certificate Ownership disabled"; exit 2; fi
+if [ "$1" = apply ] && [ -n "${FAKEAPPLY_BOOM:-}" ]; then echo "Error: something else broke"; exit 2; fi
+echo "fake $1 ok"
+EOF
+chmod +x "$T/fakeapply"
+lu() { rm -f "$T/apply.log"; echo spare > "$EPD/.spare_role.txt"; env FAKEAPPLY_LOG="$T/apply.log" "$@" make -C "$EPD" lab-update -o lab-spare-role LAB_ENV='true &&' MAKE="$T/fakeapply" SUFFIX=_T KEYFACTOR_ENV_FILE=/x/lab.env > "$T/lu.out" 2>&1; lurc=$?; rm -f "$EPD/.spare_role.txt"; }
+lu FAKEAPPLY_REJECT=
+{ [ $lurc -eq 0 ] && [ "$(sed -n 1,2p "$T/apply.log" | tr '\n' ';')" = "apply owner=InstanceAdmin;plan owner=InstanceAdmin;" ] && ! grep -q WARNING "$T/lu.out"; } && ok "lab-update: switches the owner to OWNER_ROLE_ALT (InstanceAdmin) and plans with it when the lab allows it" || bad "lab-update: allowed case rc=$lurc: $(tr '\n' ';' < "$T/apply.log")"
+lu FAKEAPPLY_REJECT=InstanceAdmin
+{ [ $lurc -eq 0 ] && [ "$(sed -n 1,3p "$T/apply.log" | tr '\n' ';')" = "apply owner=InstanceAdmin;apply owner=Administrator;plan owner=Administrator;" ]; } && ok "lab-update: Command refuses InstanceAdmin as owner -> applies and plans again with the owner unchanged (Administrator)" || bad "lab-update: refusal fallback rc=$lurc: $(tr '\n' ';' < "$T/apply.log")"
+{ grep -q "^WARNING: 'InstanceAdmin' cannot own certificates on this lab" "$T/lu.out" && grep -q 'NOT exercised on this lab' "$T/lu.out"; } && ok "lab-update: ... and says loudly that the owner change was not exercised" || bad "lab-update: no warning: $(grep -c WARNING "$T/lu.out")"
+lu FAKEAPPLY_BOOM=1
+{ [ $lurc -ne 0 ] && [ "$(grep -c '^apply' "$T/apply.log")" = "1" ]; } && ok "lab-update: any other apply failure fails the target and is not retried" || bad "lab-update: other failure rc=$lurc: $(tr '\n' ';' < "$T/apply.log")"
+lu FAKEAPPLY_REJECT=InstanceAdmin OWNER_ROLE_ALT=
+{ [ $lurc -eq 0 ] && [ "$(sed -n 1,2p "$T/apply.log" | tr '\n' ';')" = "apply owner=Administrator;plan owner=Administrator;" ] && ! grep -q WARNING "$T/lu.out"; } && ok "lab-update: OWNER_ROLE_ALT= (empty) skips the owner change without trying another role" || bad "lab-update: empty ALT rc=$lurc: $(tr '\n' ';' < "$T/apply.log")"
 
 echo
 echo "passed: $pass  failed: $fail"

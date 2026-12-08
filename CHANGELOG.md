@@ -49,6 +49,8 @@
 ### Fixes
 
 - fix: `dns_sans`/`ip_sans`/`uri_sans` no longer force a destroy+recreate on the first plan after `terraform import`. Fixes [#197](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/197)
+- fix: a PFX enrollment that a proxy or gateway in front of Command answers with an HTML 502, 503 or 504 page is now treated like a client-side timeout: Create searches Command for the certificate it may have issued and adopts it, instead of leaving it orphaned, and the error names the status instead of `http: ContentLength=N with Body length M`. Needs a `keyfactor-go-client/v3` release that returns a typed HTTP error (see Chores).
+- fix: a CSR enrollment or certificate store create that times out, or gets a 502, 503 or 504, now says the object may exist in Command and points to `terraform import`, as the PFX enrollment already did.
 - fix: `owner_role_name` no longer clears ownership as a side effect of an unrelated `Update` when omitted from config; an explicit `owner_role_name = ""` is now the deliberate way to clear it
 - fix: PFX enrollment now recovers automatically when the client times out but Command actually issued the certificate, instead of leaving Terraform state empty while a real certificate exists. This recovery surfaces as a warning diagnostic
 - fix: `Update` no longer disagrees with `ImportState` on `friendly_name`/`use_cn_as_friendly_name`, fixing "provider produced inconsistent result after apply" on the first apply right after `terraform import`
@@ -106,6 +108,7 @@
 
 ### Fixes
 
+- fix: the error shown when creating or updating a certificate store fails, and when the properties Command returns for a store cannot be parsed, no longer prints a literal `%s`, and no longer repeats the summary in the detail.
 - fix: `Update` no longer clears an existing container/application assignment when config doesn't declare it. Fixes [#175](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/175)
 - fix: container/application name lookup now retries instead of nulling the name on a single transient failure
 - fix: `store_type` no longer reads back as Command's display name after import, which was forcing every imported store into a spurious destroy+recreate. Fixes [#196](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/196)
@@ -147,6 +150,7 @@
 
 - fix: `key_retention = "2"` no longer produces an inconsistent-result error on apply. Fixes [#191](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/191)
 - fix: destroying a client-certificate-auth CA no longer fails with an OAuth/client-certificate field conflict. Fixes [#194](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/194)
+- fix: listing certificate authorities no longer fails with `json: cannot unmarshal string into Go value of type int32` when any CA has a weekly schedule that Command returns with day names (`"Monday"`), which broke every CA lookup by name. Fixed in `keyfactor-go-client-sdk/v25` (see Chores).
 - fix: switching a CA between OAuth and client-certificate authentication in one apply no longer fails
 - fix: `properties` no longer shows a perpetual diff when Command's stored JSON differs from state only in key order or whitespace
 - fix: auth-certificate metadata (`auth_certificate_issued_dn`/`_issuer_dn`/`_thumbprint`) now reads as `null` instead of an empty string when no auth certificate is configured

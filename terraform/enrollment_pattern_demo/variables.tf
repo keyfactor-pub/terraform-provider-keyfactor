@@ -53,8 +53,8 @@ variable "binding_role_name" {
 
 variable "owner_role_name" {
   type        = string
-  default     = "InstanceAdmin"
-  description = "Security role name for policies.default_certificate_owner_role_id. Changed during lab-update to exercise the policies.default_certificate_owner_role_name mirror follow-the-driver fix (full-review finding F4)."
+  default     = "Administrator"
+  description = "Security role name for policies.default_certificate_owner_role_id. Must be a role Command lets own certificates: InstanceAdmin cannot on Command 26 (0xA011000F Role has Certificate Ownership disabled), and the API has no field that says which roles can, so the built-in Administrator role is the default (see the OWNER_ROLE comment in GNUmakefile). Changed during lab-update to exercise the policies.default_certificate_owner_role_name mirror follow-the-driver fix (full-review finding F4)."
 }
 
 variable "ca_name" {

@@ -47,6 +47,12 @@ def lines_cap($n): if length > $n then .[:$n] + ["    ... (\(length - $n) more l
                    elif .cleanup.ran == "1" then "ran lab-destroy, exit \(.cleanup.destroy_exit); resources in state \(.cleanup.state_before) -> \(.cleanup.state_after)"
                    else "nothing to destroy (state empty)" end)
   else empty end ),
+( if .system_sleep then
+    "keep-awake: \(.keep_awake.mode // "n/a"); "
+    + ( if .system_sleep.result == "none" then "system sleep: none during the run"
+        elif .system_sleep.result == "slept" then "system sleep: SLEPT \(.system_sleep.events) time(s) during the run (first \(.system_sleep.first), last \(.system_sleep.last)); connection resets and timeouts in this log may be the sleep's doing"
+        else "system sleep: unknown (\(.system_sleep.reason // "?"))" end )
+  else empty end ),
 "log: \(.log) (\(.log_lines) lines)",
 "summary: \(.summary)",
 ( if .failed then (if (.errors | map(select(.cleanup | not)) | length) > 0 then (.errors | map(select(.cleanup | not)) | .[0]) as $e | "next: sed -n \"\($e.log_line),\($e.log_end)p\" \(.log)   (whole failing step: lines \(.failed.lines[0])-\(.failed.lines[1]))" else "next: sed -n \"\(.failed.lines[0]),\(.failed.lines[1])p\" \(.log)" end) else empty end )

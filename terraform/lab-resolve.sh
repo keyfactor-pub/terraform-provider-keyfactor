@@ -10,6 +10,7 @@
 #   lab-resolve.sh ca       <logical name>   [--field F | --export VAR=F ...]
 #   lab-resolve.sh template <short name>     [--field F | --export VAR=F ...]
 #   lab-resolve.sh agent    [client machine] [--field F | --export VAR=F ...]
+#   lab-resolve.sh role     <role name>      [--field F | --export VAR=F ...]
 #
 #   (no option)       print the matched object as one line of JSON
 #   --field F         print only that field's value (e.g. --field Id)
@@ -21,6 +22,12 @@
 #   agent     GET /Agents. With a name: ClientMachine equals it (any case). Without: the single approved
 #             (Status 2) agent that has a K8S capability; none, or more than one, is an error that lists
 #             them. Either way the agent must be approved and K8S-capable.  AgentId ClientMachine Status
+#   role      GET /Security/Roles?pq.queryString=name -eq "<name>"; Name equals it (any case) and the role is
+#             enabled and valid (a response that does not carry those flags, as v2 does not, passes).
+#             Id Name Enabled Valid. It does NOT say whether the role may own certificates: the Command API has no
+#             field for that (no role model, in the v1 and v2 swagger or in any recorded response, mentions
+#             ownership), so a role that has ownership disabled (InstanceAdmin on Command 26) only shows up when
+#             Command rejects it ("0xA011000F Role has Certificate Ownership disabled").
 #
 # Exit codes: 0 resolved; 1 not found / ambiguous / not eligible (a clear message on stderr);
 #             2 usage or no lab credentials in the environment; 3 the API request failed.
@@ -35,13 +42,13 @@ die() { # die <rc> <message...>
   exit "$rc"
 }
 
-[ $# -ge 1 ] || die 2 "usage: lab-resolve.sh <ca|template|agent> [name] [--field F | --export VAR=F ...]"
+[ $# -ge 1 ] || die 2 "usage: lab-resolve.sh <ca|template|agent|role> [name] [--field F | --export VAR=F ...]"
 kind=$1; shift
 name=""
 case $kind in
-  ca|template) [ $# -ge 1 ] && [[ $1 != --* ]] || die 2 "usage: lab-resolve.sh $kind <name> [--field F | --export VAR=F ...]"; name=$1; shift ;;
+  ca|template|role) [ $# -ge 1 ] && [[ $1 != --* ]] || die 2 "usage: lab-resolve.sh $kind <name> [--field F | --export VAR=F ...]"; name=$1; shift ;;
   agent) if [ $# -ge 1 ] && [[ $1 != --* ]]; then name=$1; shift; fi ;;
-  *) die 2 "unknown kind '$kind' (ca, template, agent)" ;;
+  *) die 2 "unknown kind '$kind' (ca, template, agent, role)" ;;
 esac
 field=""
 exports=()
@@ -89,6 +96,22 @@ where=${KEYFACTOR_HOSTNAME:-the lab}
 
 # --- lookups ------------------------------------------------------------------------------------
 case $kind in
+  role)
+    case $name in *\"*|*\\*) die 2 "a role name with a quote or backslash cannot be looked up: $name" ;; esac
+    rq=$(jq -rn --arg n "$name" '"name -eq \"" + $n + "\"" | @uri')
+    body=$(kf_fetch "/Security/Roles?pq.queryString=$rq") || exit $?
+    jq -e 'type == "array"' <<<"$body" >/dev/null 2>&1 || die 3 "GET /Security/Roles did not return a list."
+    all=$(jq -c --arg n "$name" '[.[] | select((.Name // "" | ascii_downcase) == ($n | ascii_downcase))]' <<<"$body")
+    if [ "$(jq 'length' <<<"$all")" -eq 1 ]; then
+      jq -e '.[0] | .Enabled != false' <<<"$all" >/dev/null || die 1 "security role '$name' on $where is not enabled."
+      jq -e '.[0] | .Valid != false' <<<"$all" >/dev/null || die 1 "security role '$name' on $where is not valid."
+    fi
+    matches=$(jq -c '[.[] | {Id, Name, Enabled, Valid}]' <<<"$all")
+    # nothing matched: list the roles that do exist (the filtered answer would be empty)
+    if [ "$(jq 'length' <<<"$all")" -eq 0 ]; then body=$(kf_fetch /Security/Roles) || body='[]'; fi
+    have=$(jq -r 'if type == "array" then [.[].Name] | map(select(. != null)) | join(", ") else "" end' <<<"$body")
+    what="security role named '$name'"
+    ;;
   ca)
     body=$(kf_fetch /CertificateAuthority) || exit $?
     jq -e 'type == "array"' <<<"$body" >/dev/null 2>&1 || die 3 "GET /CertificateAuthority did not return a list."
@@ -134,7 +157,7 @@ elif [ "$count" -gt 1 ]; then
 fi
 obj=$(jq -c '.[0]' <<<"$matches")
 
-if [ "$kind" = ca ] || [ "$kind" = template ]; then
+if [ "$kind" = ca ] || [ "$kind" = template ] || [ "$kind" = role ]; then
   jq -e '.Id | type == "number"' <<<"$obj" >/dev/null || die 1 "the $what on $where has no numeric Id: $obj"
 fi
 echo "lab-resolve: $what on $where -> $(jq -c . <<<"$obj")" >&2

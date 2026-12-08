@@ -123,8 +123,9 @@ LAB_KUBE_EXPORTS    = TF_VAR_k8s_credentials_file="$$KFCLAB_KUBECONFIG" TF_VAR_k
 #                         explicitly and declares KEYFACTOR_HOSTNAME, KFCLAB_KUBECONFIG,
 #                         KFCLAB_KUBE_CONTEXT and KFCLAB_SPEC; the kube context exists; and Command
 #                         and the kube API server resolve to the SAME host address. Fails closed
-#                         (exit 2/3/4) before any terraform. Also reads the Command version.
-#   make lab-env-check    The same identity check, then fail fast (client_credentials token fetch,
+#                         (exit 2/3/4) before any terraform. Also reads the Command version, and makes one short
+#                         HealthCheck GET: a lab that does not answer is "lab unreachable" (exit 5).
+#   make lab-env-check    The same identity and reachability check, then fail fast (client_credentials token fetch,
 #                         same curl -K technique as kf-curl-auth.mk) if the OAuth client in
 #                         $(KEYFACTOR_ENV_FILE) is rejected. The per-demo
 #                         `<demo>-lifecycle` targets in terraform/GNUmakefile run
@@ -141,13 +142,14 @@ LAB_KUBE_EXPORTS    = TF_VAR_k8s_credentials_file="$$KFCLAB_KUBECONFIG" TF_VAR_k
 # ---------------------------------------------------------------------------
 KFCLAB      ?= $(HOME)/.local/bin/kfclab
 
-## lab-preflight: Check that KEYFACTOR_ENV_FILE names ONE consistent lab (Command and kube on the same host) and print its identity
+## lab-preflight: Check that KEYFACTOR_ENV_FILE names ONE consistent lab (Command and kube on the same host), that it answers (HealthCheck), and print its identity
 lab-preflight:
-	@$(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --with-version
+	@$(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --with-version --check-health
 
-## lab-env-check: Check the lab identity, then fail fast if the OAuth client in KEYFACTOR_ENV_FILE is rejected
+## lab-env-check: Check the lab identity and that the lab answers, then fail fast if the OAuth client in KEYFACTOR_ENV_FILE is rejected
+## (the Command version it prints comes from LABPF_COMMAND_VERSION, which run.sh and `make harness` export; it does not ask the API)
 lab-env-check:
-	@$(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)"
+	@$(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --check-health
 	@set -a; source $(KEYFACTOR_ENV_FILE); set +a; \
 	 CURL_TLS=""; if [ "$$KEYFACTOR_SKIP_VERIFY" = "true" ]; then CURL_TLS="-k"; fi; \
 	 if [ -n "$$KEYFACTOR_CA_CERT" ]; then CURL_TLS="$$CURL_TLS --cacert $$KEYFACTOR_CA_CERT"; fi; \

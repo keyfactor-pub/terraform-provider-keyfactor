@@ -30,11 +30,21 @@
 #                         KFCLAB_KUBECONFIG, KFCLAB_KUBE_CONTEXT, KFCLAB_SPEC; see ../lab-env.example),
 #                         and its secret-looking values are scrubbed from anything printed.
 #   LABPF_COMMAND_VERSION the Command version to record (make harness reads it once and passes it on);
-#                         without it each run asks the API once. LABPF_RESOLVER / LABPF_KUBECTL are
-#                         lab-preflight.sh's test seams.
+#                         without it each run asks the API once. Either way it is exported to the demo's
+#                         lifecycle, so its own lab-env-check shows the version instead of "unknown".
+#                         LABPF_RESOLVER / LABPF_KUBECTL / LABPF_HEALTHCHECK are lab-preflight.sh's test seams.
+#   HARNESS_NO_CAFFEINATE=1  do not hold a macOS `caffeinate -i -s -m -w <pid>` for the length of the run
+#                         (lib/awake.sh; HARNESS_CAFFEINATE names another command, a test seam)
+#   HARNESS_PMSET         command to read the sleep log with instead of `pmset` (sleep-check.sh; a test seam)
+#
+# Sleep. A laptop that sleeps mid-run freezes it and resets the lab's connections, so the run holds caffeinate
+# (above), and the summary records whether the machine slept anyway: `keep_awake` (how it was kept awake) and
+# `system_sleep` (sleeps found in `pmset -g log` between start and end: result none|slept|unknown, events, first,
+# last). A run that slept keeps its status; the printed summary says its failures may be the sleep's doing.
 #
 # Before anything starts, lab-preflight.sh checks the env file names ONE consistent lab (Command and the
-# kube API server resolve to the same host); a failure is exit 6 with nothing run and no log written.
+# kube API server resolve to the same host) and that the lab answers (one short HealthCheck GET); a failure
+# is exit 6 with nothing run and no log written.
 # The resolved identity (label, Command host/version, kube server/context) goes into the summary.json
 # (`lab`), the results line and the first lines of the printed summary.
 #
@@ -48,13 +58,17 @@
 # 3 for DRIFT under DRIFT_FAIL=1; 4 for INVALID (dev mode, but terraform
 # installed the registry provider) and 5 for a strict drift-check.sh failure
 # (`DRIFT: N attrs ... mode=strict`, N > 0), both when the lifecycle itself exited 0; 6 when the lab
-# preflight failed (no env file named, identity keys missing, Command and kube on different hosts).
+# preflight failed (no env file named, identity keys missing, Command and kube on different hosts, the lab
+# does not answer).
 umask 077
 demo=${1:?usage: run.sh <demo>}
 HERE=$(cd "$(dirname "$0")" && pwd)
 TFDIR=$(dirname "$HERE")
 WORKTREE=$(cd "$TFDIR/.." && pwd)
 MAKE_BIN=${HARNESS_MAKE:-make}
+# shellcheck disable=SC1091
+. "$HERE/lib/awake.sh"
+harness_keep_awake $$
 mode=${HARNESS_MODE:-registry}
 suffix=${HARNESS_SUFFIX:-_TF}
 verbose=${HARNESS_VERBOSE:-0}
@@ -69,13 +83,20 @@ trap 'rm -rf "$tmpdir"' EXIT
 
 # Which lab is this? Fail closed BEFORE a log is created or anything is started: there is no default env
 # file, and it must declare one consistent lab (lab-preflight.sh).
-if ! pf_msg=$("$HERE/lab-preflight.sh" --env-file "$envfile" --with-version --quiet --json "$labjson" 2>&1); then
+if ! pf_msg=$("$HERE/lab-preflight.sh" --env-file "$envfile" --with-version --check-health --quiet --json "$labjson" 2>&1); then
   printf '%s\n' "$pf_msg" >&2
   echo "HARNESS $demo LAB_PREFLIGHT_FAIL: not run; nothing was started and no log was written." >&2
   if [ -n "${HARNESS_RESULTS_TXT:-}" ]; then
     echo "$demo,LAB_PREFLIGHT_FAIL,$(printf '%s' "$pf_msg" | head -1 | sed 's/^lab-preflight: FAIL: //' | tr ',' ';' | cut -c1-160)" >> "$HARNESS_RESULTS_TXT"
   fi
   exit 6
+fi
+
+# Hand the Command version on to the lifecycle: the demo's lab-env-check prints the lab line again and would
+# otherwise say version=unknown (it does not ask the API itself).
+if [ -z "${LABPF_COMMAND_VERSION:-}" ]; then
+  lab_version=$(jq -r '.command_version // empty' "$labjson" 2>/dev/null)
+  [ -z "$lab_version" ] || export LABPF_COMMAND_VERSION=$lab_version
 fi
 
 logdir=${HARNESS_LOG_DIR:-$TFDIR/.harness-logs}
@@ -130,6 +151,8 @@ trap - INT TERM HUP
 
 t1=$(date +%s)
 dur=$((t1 - t0))
+sleepjson=$("$HERE/sleep-check.sh" "$t0" "$t1" 2>/dev/null)
+[ -n "$sleepjson" ] || sleepjson='{"result":"unknown","events":null,"first":null,"last":null,"reason":"sleep-check.sh failed"}'
 
 # Tighten any state/plan artifacts the run left in the demo dir (belt and
 # braces on top of umask 077 in demo-common.mk; also fixes files from old runs).
@@ -153,6 +176,7 @@ jq -n --argjson p "$parsed" --slurpfile lab "$labjson" \
   --arg started "$started" --argjson dur "$dur" --argjson rc "$rc" \
   --argjson interrupted "$interrupted" --arg log "$log" --arg sumfile "$sumfile" \
   --arg provbin "$provider_bin" --arg provsha "$prov_sha" \
+  --argjson sleep "$sleepjson" --arg awake "${HARNESS_AWAKE_MODE:-unavailable}" --arg awakepid "${HARNESS_AWAKE_PID:-}" \
   --argjson driftfail "$([ "${DRIFT_FAIL:-0}" = "1" ] && echo true || echo false)" '
   $p
   | .provider |= (if (.path // "") == "" and $mode == "dev" then {path: $provbin, sha256: $provsha}
@@ -165,6 +189,8 @@ jq -n --argjson p "$parsed" --slurpfile lab "$labjson" \
       started_utc: $started, duration_s: $dur,
       exit_code: $rc, interrupted: ($interrupted != 0),
       drift_fail_enabled: $driftfail,
+      keep_awake: {mode: $awake, caffeinate_pid: (if $awakepid == "" then null else ($awakepid | tonumber) end)},
+      system_sleep: $sleep,
       log: $log, summary: $sumfile,
       status: (
         if $interrupted != 0 then "INTERRUPTED"
@@ -225,6 +251,7 @@ rm -f "$tmpsum"
 jq -c '{schema, demo, status, exit_code, started_utc, duration_s, mode, suffix, head, dirty,
         lab: .lab.label, lab_command_host: .lab.command_host, lab_command_version: .lab.command_version,
         lab_kube_server: .lab.kube_server, lab_kube_context: .lab.kube_context,
+        keep_awake: .keep_awake.mode, system_sleep: .system_sleep.result, system_sleep_events: .system_sleep.events,
         provider_sha256: .provider.sha256, failed_step, failed_phase: .failed.phase,
         errors: [.errors[] | select(.cleanup | not) | .summary], plans,
         drift: (.drift | length), drift_allowed: (.drift_allowed | length),

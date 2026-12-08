@@ -18,34 +18,48 @@
 #      127.0.0.1 with kube on 10.0.0.25 is two different labs and stops the run.
 # Nothing here changes the lab. With --with-version it additionally makes ONE authenticated GET
 # (/Status/Endpoints) to read the x-keyfactor-product-version header; a failure there is not fatal.
+# With --check-health it makes ONE short unauthenticated GET of /Status/HealthCheck (5s to connect, 10s in all)
+# and stops the run when nothing answers: the same-host check above is purely static, so it passes for a lab
+# that is powered off.
 #
 # Usage:
-#   lab-preflight.sh [--env-file FILE] [--json OUT] [--quiet] [--with-version]
+#   lab-preflight.sh [--env-file FILE] [--json OUT] [--quiet] [--with-version] [--check-health]
 #     --env-file FILE   lab env file (default: $KEYFACTOR_ENV_FILE)
 #     --json OUT        write the resolved identity (kf-lab-identity/v1, mode 600) to OUT
 #     --quiet           print nothing on success
 #     --with-version    fetch the Command version (skipped when LABPF_COMMAND_VERSION is set)
+#     --check-health    GET /Status/HealthCheck without credentials. No answer (refused, timed out, DNS or TLS
+#                       failure) is "lab unreachable"; a 5xx (command-api NotReady behind the ingress) is "lab not
+#                       healthy"; anything else, 401 included, means Command is answering. Credentials are not
+#                       checked here (make lab-env-check does that).
 #
 # Exit codes: 0 ok; 2 not configured (no env file, missing key/file, unknown context);
 #             3 DIFFERENT LABS (Command and kube resolve to different addresses);
-#             4 cannot check (kubectl missing, a host does not resolve).
+#             4 cannot check (kubectl missing, a host does not resolve);
+#             5 the lab does not answer (--check-health: unreachable, or a 5xx).
 #
 # Test seams (never needed in normal use; they replace a provider, they do not skip a check):
 #   LABPF_RESOLVER         executable: `$LABPF_RESOLVER <host>` prints that host's IPs, one per line
 #   LABPF_KUBECTL          kubectl replacement (default: kubectl)
-#   LABPF_COMMAND_VERSION  Command version to record instead of asking the API
+#   LABPF_COMMAND_VERSION  Command version to record instead of asking the API. run.sh and `make harness` export the
+#                          version they read, so the demos' own lab-env-check shows it instead of "unknown"
+#   LABPF_VERSION_FETCH    executable replacing the two GETs that read the version: prints it (nothing when unknown)
+#   LABPF_HEALTHCHECK      executable replacing the HealthCheck GET: `$LABPF_HEALTHCHECK <url>` prints the HTTP
+#                          status code (000 for no answer)
 set -u
 
 envfile=${KEYFACTOR_ENV_FILE:-}
 json_out=""
 quiet=0
 with_version=0
+check_health=0
 while [ $# -gt 0 ]; do
   case $1 in
     --env-file) envfile=${2-}; shift 2 || { echo "lab-preflight: --env-file needs a value" >&2; exit 2; } ;;
     --json) json_out=${2-}; shift 2 || { echo "lab-preflight: --json needs a value" >&2; exit 2; } ;;
     --quiet) quiet=1; shift ;;
     --with-version) with_version=1; shift ;;
+    --check-health) check_health=1; shift ;;
     -h|--help) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "lab-preflight: unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -70,17 +84,19 @@ command -v jq >/dev/null 2>&1 || die 4 "jq is required."
 
 # ---- 2. the identity keys, read from the file alone ---------------------------------------------
 ident=$(
-  unset KEYFACTOR_HOSTNAME KFCLAB_KUBECONFIG KFCLAB_KUBE_CONTEXT KFCLAB_SPEC KFCLAB_LAB_NAME
+  unset KEYFACTOR_HOSTNAME KFCLAB_KUBECONFIG KFCLAB_KUBE_CONTEXT KFCLAB_SPEC KFCLAB_LAB_NAME KEYFACTOR_API_PATH KEYFACTOR_SKIP_VERIFY KEYFACTOR_CA_CERT
   set +e; set -a; . "$envfile" >/dev/null 2>&1; set +a
   jq -n --arg host "${KEYFACTOR_HOSTNAME:-}" --arg kc "${KFCLAB_KUBECONFIG:-}" --arg ctx "${KFCLAB_KUBE_CONTEXT:-}" \
         --arg spec "${KFCLAB_SPEC:-}" --arg name "${KFCLAB_LAB_NAME:-}" \
-        '{host:$host, kubeconfig:$kc, context:$ctx, spec:$spec, name:$name}'
+        --arg apipath "${KEYFACTOR_API_PATH:-}" --arg skip "${KEYFACTOR_SKIP_VERIFY:-}" --arg cacert "${KEYFACTOR_CA_CERT:-}" \
+        '{host:$host, kubeconfig:$kc, context:$ctx, spec:$spec, name:$name, apipath:$apipath, skipverify:$skip, cacert:$cacert}'
 ) || die 2 "could not read $envfile."
 host=$(jq -r .host <<<"$ident")
 kubeconfig=$(jq -r .kubeconfig <<<"$ident")
 context=$(jq -r .context <<<"$ident")
 spec=$(jq -r .spec <<<"$ident")
 label=$(jq -r .name <<<"$ident")
+api_path=$(jq -r .apipath <<<"$ident"); [ -n "$api_path" ] || api_path=KeyfactorAPI
 
 missing=""
 [ -n "$host" ] || missing="$missing KEYFACTOR_HOSTNAME"
@@ -175,9 +191,37 @@ if [ -z "$same" ]; then
   Fix KFCLAB_KUBECONFIG / KFCLAB_KUBE_CONTEXT in $envfile, or use the env file of the lab you meant."
 fi
 
+# ---- optional: is Command answering? (one short unauthenticated GET; fatal) ---------------------------
+health=""
+if [ "$check_health" = 1 ]; then
+  health_url="https://${host}/${api_path}/Status/HealthCheck"
+  health_rc=""
+  if [ -n "${LABPF_HEALTHCHECK:-}" ]; then
+    health_code=$("$LABPF_HEALTHCHECK" "$health_url" 2>/dev/null | head -1)
+  else
+    tls=()
+    [ "$(jq -r .skipverify <<<"$ident")" = true ] && tls+=(-k)
+    cacert=$(jq -r .cacert <<<"$ident"); [ -n "$cacert" ] && tls+=(--cacert "$cacert")
+    health_code=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 10 ${tls[@]+"${tls[@]}"} \
+      -H "x-keyfactor-requested-with: APIClient" "$health_url" 2>/dev/null) || health_rc=$?
+  fi
+  case ${health_code:-000} in
+    000)
+      die 5 "lab unreachable: nothing answered GET $health_url within 10s${health_rc:+ (curl exit $health_rc)}.
+  The names and addresses in $envfile are consistent, but the lab does not respond: is it powered on and
+  reachable from here (network, VPN, DNS, the TLS certificate)? Nothing was started." ;;
+    5??)
+      die 5 "lab not healthy: GET $health_url answered HTTP $health_code. The host is up but Command is not serving
+  (command-api NotReady behind the ingress, or the database down). Nothing was started." ;;
+  esac
+  health="HTTP $health_code"
+fi
+
 # ---- optional: Command version (one authenticated GET; never fatal) ---------------------------------
 version=${LABPF_COMMAND_VERSION:-}
-if [ -z "$version" ] && [ "$with_version" = 1 ]; then
+if [ -z "$version" ] && [ "$with_version" = 1 ] && [ -n "${LABPF_VERSION_FETCH:-}" ]; then
+  version=$("$LABPF_VERSION_FETCH" 2>/dev/null | head -1)
+elif [ -z "$version" ] && [ "$with_version" = 1 ]; then
   version=$(
     unset KEYFACTOR_HOSTNAME KEYFACTOR_AUTH_TOKEN_URL KEYFACTOR_AUTH_CLIENT_ID KEYFACTOR_AUTH_CLIENT_SECRET KEYFACTOR_API_PATH KEYFACTOR_SKIP_VERIFY KEYFACTOR_CA_CERT
     set +e; set -a; . "$envfile" >/dev/null 2>&1; set +a
@@ -207,6 +251,6 @@ if [ -n "$json_out" ]; then
   ( umask 077; printf '%s\n' "$identity" > "$json_out" ) || die 2 "could not write $json_out."
 fi
 if [ "$quiet" != 1 ]; then
-  echo "LAB $label: command=$command_host ($(tr '\n' ',' <<<"$command_ips" | sed 's/,$//')) version=${version:-unknown}; kube=$kube_server context=$context; same host $same"
+  echo "LAB $label: command=$command_host ($(tr '\n' ',' <<<"$command_ips" | sed 's/,$//')) version=${version:-unknown}; kube=$kube_server context=$context; same host $same${health:+; health $health}"
 fi
 exit 0

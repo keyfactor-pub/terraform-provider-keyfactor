@@ -59,6 +59,14 @@ export KEYFACTOR_SKIP_VERIFY=true
   `ca_name` (not just `description`) to exercise the update path for
   `associated_role_names`, `certificate_authority_ids`, and
   `policies.default_certificate_owner_role_id` end to end.
+- The default certificate owner is the built-in `Administrator` role (`OWNER_ROLE`, exported as
+  `TF_VAR_owner_role_name`), not `InstanceAdmin`: on Command 26 `InstanceAdmin` has certificate ownership disabled
+  and Command rejects the pattern (`0xA011000F Role has Certificate Ownership disabled`). The API has no field that
+  says which roles may own certificates, so this cannot be looked up; `make lab-owner-role-check` (first step of
+  `lifecycle`) only checks, by name and read-only, that the role exists and is enabled and valid. `lab-update`
+  switches the owner to `OWNER_ROLE_ALT` (default `InstanceAdmin`); where Command refuses that role it warns and
+  applies the rest of the update with the owner unchanged, so the in-place owner change is exercised only on labs
+  where a second role can own certificates (`OWNER_ROLE_ALT=<role>` picks another, `OWNER_ROLE_ALT=` skips it).
 
 `force_template_default` is deliberately not exercised by this demo: setting
 it would steal `TemplateDefault` status from kfclab's shared seed pattern for
@@ -113,6 +121,7 @@ These targets source `KEYFACTOR_ENV_FILE` (required: there is no default lab; se
 make lifecycle          Full test: apply → update → import-all → reconcile → drift-check → destroy
 make lab-plan           Plan using lab credentials
 make lab-apply          Apply using lab credentials
+make lab-owner-role-check  Read-only: the default owner role (OWNER_ROLE) exists and is usable
 make lab-update         Change associated_role_name/owner_role_name/ca_name + description in place, verify, then revert to defaults
 make lab-import-all     Import the pattern using lab credentials
 make lab-reconcile      Reconcile (re-apply) using lab credentials

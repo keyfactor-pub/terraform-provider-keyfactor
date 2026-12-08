@@ -31,13 +31,27 @@
 ## that Command and the kube API server resolve to the SAME host address (Command on 127.0.0.1 with kube
 ## on 10.0.0.25 stops the run). The resolved lab (label, Command host and version, kube server and
 ## context) is printed at the start and end of `make harness` and recorded in every demo's summary.json
-## and results line. `make lab-preflight KEYFACTOR_ENV_FILE=...` runs just that check.
+## and results line. `make lab-preflight KEYFACTOR_ENV_FILE=...` runs just that check. It also makes one short
+## unauthenticated GET of /Status/HealthCheck and stops with "lab unreachable" when nothing answers (a lab that is
+## powered off passes the same-host check).
+##
+## KEEPING THE MACHINE AWAKE: `make harness`, harness/run.sh (`<demo>-run`) and every `<demo>-lifecycle` run under
+## `caffeinate -i -s -m -w <pid>` when caffeinate exists (macOS), so the laptop does not sleep mid-run and reset the
+## lab's connections. HARNESS_NO_CAFFEINATE=1 opts out. Every demo's summary.json records `keep_awake` and
+## `system_sleep` (sleeps found in `pmset -g log` between start and end; "unknown" when not on macOS); `make harness`
+## prints the same for the whole run. See harness/README.md.
+##
+## BATCHES: `make harness` runs the demos one at a time. When demos are run in parallel batches (3 at a time), some
+## must not share a batch (they edit the same lab object, or load Command); harness/isolation.txt says which, and
+## `make harness-batches` prints batches that respect it. with-lock.sh refuses (exit 75) a demo that would start
+## next to a conflicting one.
 ##
 ## Usage:
 ##   make harness              # PROVIDER_MODE=registry, all demos
 ##   make harness-registry     # explicit alias for the above
 ##   make harness-dev          # PROVIDER_MODE=dev, all demos (builds provider first)
-##   make lab-preflight        # which lab is KEYFACTOR_ENV_FILE? (checks only, creates nothing)
+##   make lab-preflight        # which lab is KEYFACTOR_ENV_FILE, and is it answering? (checks only, creates nothing)
+##   make harness-batches      # which demos may run at the same time? (no lab needed; harness/isolation.txt)
 ##   make application_demo-lifecycle
 ##   make store_container_demo-repro175   # demo-specific extra target, if defined
 ##   make harness-dev POST_IMPORT_STRICT=1   # post-import-check fails instead of reporting
@@ -145,7 +159,7 @@ DEMOS := \
 define DEMO_TARGET
 .PHONY: $(1)-lifecycle $(1)-lifecycle-body $(1)-cleanup $(1)-run
 $(1)-lifecycle:
-	@$(HARNESS_DIR)/with-lock.sh $(1) $(MAKE) $(1)-lifecycle-body PROVIDER_MODE=$(PROVIDER_MODE)
+	@$(HARNESS_DIR)/keep-awake.sh $(HARNESS_DIR)/with-lock.sh $(1) $(MAKE) $(1)-lifecycle-body PROVIDER_MODE=$(PROVIDER_MODE)
 
 $(1)-lifecycle-body:
 	@echo "=============================================================="
@@ -227,9 +241,19 @@ $(foreach demo,$(DEMOS),$(eval $(call DEMO_TARGET,$(demo))))
 # Sources harness/classify-log.sh, which reads $$mode, $$logfile, $$exit_code and sets $$status/$$detail.
 CLASSIFY_LOG = . $(HARNESS_DIR)/classify-log.sh
 
-## lab-preflight: Check that KEYFACTOR_ENV_FILE names ONE consistent lab (env file declares its identity; Command and kube resolve to the same host) and print it
+## lab-preflight: Check that KEYFACTOR_ENV_FILE names ONE consistent lab (env file declares its identity; Command and kube resolve to the same host), that the lab answers (HealthCheck), and print it
 lab-preflight:
-	@$(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --with-version
+	@$(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --with-version --check-health
+
+## harness-batches: Print the demos in batches of up to BATCH_SIZE (default 3) that may run at the same time:
+## DEMOS order kept, none of harness/isolation.txt's conflicts (exclusive demos alone; demos of one group apart).
+## No lab needed. BATCH_FILL=1 packs tighter (a later demo may fill an earlier batch's free slot); BATCH=<n>
+## prints only batch n's demos, on one line, for scripts.
+BATCH_SIZE ?= 3
+BATCH_FILL ?= 0
+BATCH      ?=
+harness-batches:
+	@$(HARNESS_DIR)/plan-batches.sh --size $(BATCH_SIZE) $(if $(filter 1,$(BATCH_FILL)),--fill) $(if $(BATCH),--batch $(BATCH)) -- $(DEMOS)
 
 # harness: the lab is checked ONCE up front (fail closed, exit 6, before the results file is touched
 # and before any demo starts); the Command version it read is handed to every run.sh through
@@ -237,9 +261,10 @@ lab-preflight:
 # and records the identity in each demo's summary.json.
 harness:
 	@LABID=$$(mktemp "$${TMPDIR:-/tmp}/harness-lab.XXXXXX"); trap 'rm -f "$$LABID"' EXIT; \
-	 $(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --with-version --json "$$LABID" \
+	 $(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --with-version --check-health --json "$$LABID" \
 	   || { echo "harness: NOT RUN. The lab check above failed, so nothing was started." >&2; exit 6; }; \
 	 export LABPF_COMMAND_VERSION=$$(jq -r '.command_version // empty' "$$LABID"); \
+	 . $(HARNESS_DIR)/lib/awake.sh; harness_keep_awake $$$$; h_t0=$$(date +%s); \
 	 echo "demo,status,detail" > $(RESULTS_FILE); \
 	 overall_fail=0; mode=$(PROVIDER_MODE); \
 	for demo in $(DEMOS); do \
@@ -256,6 +281,7 @@ harness:
 	echo "=============================================================="; \
 	echo "Harness summary (also written to $(RESULTS_FILE)):"; \
 	echo "Lab: $$(jq -r '"\(.label): command=\(.command_host) version=\(.command_version // "unknown"), kube=\(.kube_server) context=\(.kube_context)"' "$$LABID")"; \
+	echo "Keep-awake: $$HARNESS_AWAKE_MODE; $$($(HARNESS_DIR)/sleep-check.sh --text $$h_t0 $$(date +%s))"; \
 	echo "=============================================================="; \
 	column -s, -t $(RESULTS_FILE); \
 	if grep -q ',DRIFT,' $(RESULTS_FILE); then \
@@ -334,4 +360,4 @@ drift-check-selftest:
 import-pairs-selftest:
 	@$(CURDIR)/import-pairs-selftest.sh
 
-.PHONY: lab-preflight harness harness-registry harness-dev harness-run harness-test harness-tighten-perms harness-classify-selftest drift-check-selftest import-pairs-selftest
+.PHONY: lab-preflight harness-batches harness harness-registry harness-dev harness-run harness-test harness-tighten-perms harness-classify-selftest drift-check-selftest import-pairs-selftest

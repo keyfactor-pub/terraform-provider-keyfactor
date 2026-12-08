@@ -38,11 +38,18 @@
 ##   make build              # compile + install the provider locally
 ##   make init               # terraform init
 ##   make all                # full lifecycle: build → init → validate → plan → apply → import-all → drift-check → destroy
-##   make lifecycle          # lab lifecycle (sources KEYFACTOR_ENV_FILE automatically)
+##   make lifecycle          # lab lifecycle (sources KEYFACTOR_ENV_FILE automatically; it is required: no default lab)
 
 LAB_CA        ?= OpenBao PKI
 LAB_PATTERN   ?= Lab - AnyCA (lab-role)
-LAB_ENV_EXTRA_EXPORTS = TF_VAR_certificate_authority="$(LAB_CA)" TF_VAR_certificate_enrollment_pattern="$(LAB_PATTERN)"
+# This demo creates Kubernetes secrets (kubernetes_secret) next to the Command stores, so the cluster it
+# talks to MUST be the lab Command runs on. Both come from the lab env file (KFCLAB_KUBECONFIG,
+# KFCLAB_KUBE_CONTEXT) and nowhere else: there is no default kubeconfig. LAB_ENV_PRE runs the
+# lab-preflight check (env file named, identity keys present, context exists, Command and the kube API
+# server on the same host) before any lab recipe, and the kubernetes provider gets its kubeconfig and
+# context through TF_VAR_k8s_credentials_file / TF_VAR_k8s_context. kubectl calls use KUBECTL_LAB.
+LAB_ENV_PRE = $(LAB_PREFLIGHT_QUIET)
+LAB_ENV_EXTRA_EXPORTS = TF_VAR_certificate_authority="$(LAB_CA)" TF_VAR_certificate_enrollment_pattern="$(LAB_PATTERN)" $(LAB_KUBE_EXPORTS)
 
 include ../demo-common.mk
 
@@ -188,7 +195,6 @@ IPK_OOB_MAX_WAIT    ?= 900
 IPK_OOB_INTERVAL    ?= 20
 BASE_PROVIDER_DIR   ?=
 UPGRADE_DIR         ?= $(CURDIR)/.ipk-upgrade
-KUBECONFIG_LAB      ?= $(HOME)/.kube/kfc-lab.yaml
 K8S_NAMESPACE       ?= default
 OPAQUE_SECRET_NAME  ?= tf-demo-opaque-secret
 IPK_TARGET          := -target=keyfactor_certificate_deployment.opaque_secret
@@ -216,7 +222,7 @@ lab-ipk-apply:
 
 ## lab-ipk-secret-keys: Print the data keys of the K8S secret backing the opaque_secret store
 lab-ipk-secret-keys:
-	@kubectl --kubeconfig $(KUBECONFIG_LAB) -n $(K8S_NAMESPACE) get secret $(OPAQUE_SECRET_NAME) -o json \
+	@$(LAB_ENV) $(KUBECTL_LAB) -n $(K8S_NAMESPACE) get secret $(OPAQUE_SECRET_NAME) -o json \
 	  | jq -r '"secret $(OPAQUE_SECRET_NAME) type=" + .type + " data keys: " + (.data|keys|join(","))'
 
 ## lab-ipk-check: include_private_key replace + skip_removal plan-time guard + restore (needs lab-apply first)

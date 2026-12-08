@@ -6,9 +6,19 @@
 ##
 ## Usage:
 ##   cd terraform/release_validation_demo
+##   (every lab target needs KEYFACTOR_ENV_FILE=~/.env_<lab>; there is no default lab)
 ##   make build
 ##   make init
 ##   make lifecycle
+
+# The orchestrator agent is found at run time, not hard-coded: LAB_ENV_PRE asks the Command API of the lab
+# KEYFACTOR_ENV_FILE names (terraform/lab-resolve.sh) for the agent and exports its GUID as
+# TF_VAR_agent_identifier. Which agent: AGENT_NAME=<client machine> on the command line, else
+# KFCLAB_AGENT_NAME from the lab env file, else the one approved agent that has a K8S capability. Either
+# way the agent must exist, be approved (Status 2) and be K8S-capable; with no name and more than one
+# candidate the target stops and lists them.
+AGENT_NAME ?=
+LAB_ENV_PRE = R=$$($(LAB_RESOLVE) agent "$(or $(AGENT_NAME),$$KFCLAB_AGENT_NAME)" --export TF_VAR_agent_identifier=AgentId) && eval "$$R" &&
 
 include ../demo-common.mk
 

@@ -4,22 +4,60 @@ Helpers behind `make <demo>-run`, `make harness`, `make harness-run` in
 `terraform/GNUmakefile`. Nothing here changes what a demo's own `lifecycle`
 does; it wraps it.
 
+## Which lab (read this first)
+
+There is **no default lab**. Every target that talks to a lab needs `KEYFACTOR_ENV_FILE=<env file>`; without it
+`make` (or `run.sh`) stops at once. The env file is the single source of the lab's identity: besides
+`KEYFACTOR_HOSTNAME` and the OAuth credentials it declares
+
+| Key | Meaning |
+|---|---|
+| `KFCLAB_KUBECONFIG` | kubeconfig of the lab's Kubernetes cluster (write it unquoted, `~/...` expands when sourced) |
+| `KFCLAB_KUBE_CONTEXT` | context inside that kubeconfig |
+| `KFCLAB_SPEC` | the lab's kfclab spec (`make lab-env-refresh` and the probes read live credentials from it) |
+| `KFCLAB_LAB_NAME` | optional label for reports (default: the kube context) |
+| `KFCLAB_AGENT_NAME` | optional, release_validation_demo: orchestrator agent to use when a lab has several |
+
+`../lab-env.example` is the template. Before any terraform runs, `lab-preflight.sh` (also `make lab-preflight`,
+run first by `make harness`, `<demo>-run`, `<demo>-lifecycle` through `lab-env-check`, and by the demos that
+use the lab's cluster) checks, and stops the run when any of it fails:
+
+1. the env file is named, readable, and declares the four required keys (a value exported in your shell does not count);
+2. the kubeconfig and spec exist and the kube context exists in that kubeconfig;
+3. `KEYFACTOR_HOSTNAME` and the context's API server resolve to a **common host address**. Command on `127.0.0.1`
+   with kube on `10.0.0.25` is two labs; kind is `127.0.0.1` for both and the remote lab `10.0.0.25` for both.
+   (Names like `command.127.0.0.1.nip.io` are read as the address they encode, without DNS.)
+
+Exit codes: 2 not configured, 3 different labs, 4 cannot check (kubectl missing, a host does not resolve);
+`run.sh` turns any of them into exit 6 / status `LAB_PREFLIGHT_FAIL` with nothing started and no log written.
+The identity it found (label, Command host and version, kube server and context) is printed at the start and end
+of `make harness`, shown on the second line of every `<demo>-run` summary, and recorded in each
+`summary.json` (`lab`) and results line (`lab`, `lab_command_host`, `lab_command_version`, ...).
+Test seams (`LABPF_RESOLVER`, `LABPF_KUBECTL`, `LABPF_COMMAND_VERSION`) replace a provider, not a check.
+
+Lab objects are found by name, not by ID (`../lab-resolve.sh`): the CA in certificate_authority_demo, the template
+in certificate_template_demo and the orchestrator agent in release_validation_demo. The lookup requires exactly one
+match and stops with the list of what does exist.
+
 ## Commands (run from `terraform/`)
 
 ```bash
-make PROVIDER_MODE=dev KEYFACTOR_ENV_FILE=~/.env_x certificate_collection_demo-run
-make PROVIDER_MODE=dev harness-run          # every demo, one compact block each + results table
-make harness                                 # legacy verbose harness (streams full output, still logs)
+make PROVIDER_MODE=dev KEYFACTOR_ENV_FILE=~/.env_kfclab_kind certificate_collection_demo-run
+make PROVIDER_MODE=dev KEYFACTOR_ENV_FILE=~/.env_kfclab_kind harness-run   # every demo, one compact block each + results table
+make KEYFACTOR_ENV_FILE=~/.env_<lab> lab-preflight   # which lab is that env file? checks only, creates nothing
+make harness KEYFACTOR_ENV_FILE=~/.env_<lab>         # legacy verbose harness (streams full output, still logs)
 make <demo>-lifecycle                        # unchanged entry point (now: lock + auto-cleanup on failure)
 make <demo>-cleanup                          # destroy what this worktree's state still tracks
-make harness-test                            # offline tests (no lab, no terraform)
+make harness-test                            # offline tests (no lab, no terraform; no KEYFACTOR_ENV_FILE needed)
 make harness-tighten-perms                   # chmod 600 leftover state/plan/secret files
 DRIFT_FAIL=1 make <demo>-run                 # status DRIFT exits 3 (default: reported, exit 0)
 ```
 
+(Every command that talks to a lab also needs `KEYFACTOR_ENV_FILE`; the short forms below leave it out for brevity.)
+
 `<demo>-run` exit code = the lifecycle's exit code (130/143 if interrupted, 3 for
 DRIFT with `DRIFT_FAIL=1`, 4 for INVALID and 5 for a strict drift-check.sh failure, both when the lifecycle itself
-exited 0).
+exited 0), 6 when the lab preflight failed (see Which lab).
 
 ## What `-run` writes
 
@@ -127,7 +165,10 @@ mode of an existing state file, so `run.sh` also chmods leftovers after each run
 
 ## Offline tests
 
-`make harness-test` (about 100 checks). Fixtures: `fixtures/green.log`, `fixtures/red.log` are real
-recorded runs (sanitized); `fixtures/drift.log` and `fixtures/secrets.log` are synthetic and say so on
-line 1. The parser is `parse-log.pl` (perl, core modules only, because it is a line state machine);
+`make harness-test` (about 250 checks). Fixtures: `fixtures/green.log`, `fixtures/red.log` are real
+recorded runs (sanitized); `fixtures/drift.log`, `fixtures/secrets.log` and the two `fixtures/kubeconfig-*.yaml`
+are synthetic and say so on line 1. The lab-targeting cases (no default lab, same-lab check, lookups by name,
+refusal to start on a missing or mixed lab) inject the resolver, kubectl and the Command API
+(`LABPF_RESOLVER`, `LABPF_KUBECTL`, `LABRES_FETCH`); the real kubectl is also run against the fixture kubeconfigs
+when it is installed (the run prints `SKIP` otherwise). The parser is `parse-log.pl` (perl, core modules only, because it is a line state machine);
 everything else is bash + jq.

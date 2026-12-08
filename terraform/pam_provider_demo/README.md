@@ -15,7 +15,7 @@ Hashicorp-Vault PAM provider type.
 | Variable | Default | Description |
 |---|---|---|
 | `TF_VAR_vault_token` | none (required) | Vault token for the secret parameter. Write-only: Command never returns it. |
-| `vault_host` | `https://openbao.lab.local` | Lab's OpenBao/Vault instance. |
+| `TF_VAR_vault_host` | none (required) | This lab's OpenBao/Vault instance (it belongs to one lab, so there is no default). |
 | `vault_path_prefix` | `secret/kfclab` | Secret path prefix. |
 
 `terraform validate` does not require `vault_token`; `apply` does.

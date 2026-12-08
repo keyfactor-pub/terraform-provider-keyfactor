@@ -70,11 +70,16 @@ UNSET_BASIC   := unset KEYFACTOR_USERNAME KEYFACTOR_PASSWORD KEYFACTOR_DOMAIN; u
 
 # ---------------------------------------------------------------------------
 # Lab environment helpers
-# Source KEYFACTOR_ENV_FILE for OAuth credentials.
-# Override via: make KEYFACTOR_ENV_FILE=~/.env_other lifecycle
+# Source KEYFACTOR_ENV_FILE for OAuth credentials AND for the lab's identity.
+#
+# There is NO default lab: KEYFACTOR_ENV_FILE must be given (make KEYFACTOR_ENV_FILE=~/.env_<lab> ...).
+# The env file is the single source of which lab a run talks to. Besides KEYFACTOR_HOSTNAME and the
+# OAuth credentials it declares KFCLAB_KUBECONFIG, KFCLAB_KUBE_CONTEXT and KFCLAB_SPEC (and optionally
+# KFCLAB_LAB_NAME / KFCLAB_AGENT_NAME); see ../lab-env.example. Nothing in a demo defaults to a
+# particular lab's kubeconfig, host or object IDs.
 # ---------------------------------------------------------------------------
 SHELL         := /bin/bash
-KEYFACTOR_ENV_FILE ?= $(HOME)/.env_kfclab
+include ../lab-env-guard.mk
 LAB_TIMEOUT   ?= 600
 
 # LAB_ENV_EXTRA_EXPORTS lets a demo inject additional `export NAME=value`
@@ -84,38 +89,65 @@ LAB_TIMEOUT   ?= 600
 # this for TF_VAR_certificate_authority/TF_VAR_certificate_enrollment_pattern.
 LAB_ENV_EXTRA_EXPORTS ?=
 
+# LAB_ENV_PRE: shell commands run right after the env file is sourced and before anything else, for
+# a demo that needs something resolved from the lab or checked first. Each command must end with `&&`
+# so a failure stops the recipe (fail closed). Set it BEFORE `include ../demo-common.mk`. Examples:
+#   LAB_ENV_PRE = $(LAB_PREFLIGHT_QUIET)                       # a demo that uses the lab's Kubernetes cluster
+#   LAB_ENV_PRE = R=$$($(LAB_RESOLVE) ca "$(CA_NAME)" --export CA_ID=Id) && eval "$$R" &&   # resolve by name
+LAB_ENV_PRE ?=
+
 # Recursive ('=') on purpose: KEYFACTOR_ENV_FILE/LAB_TIMEOUT/
 # LAB_ENV_EXTRA_EXPORTS are re-read every time LAB_ENV is used, not frozen
 # at include time, matching a `make KEYFACTOR_ENV_FILE=... lifecycle`
 # command-line override.
-LAB_ENV = set -a && source $(KEYFACTOR_ENV_FILE) && set +a && \
+LAB_ENV = set -a && source $(KEYFACTOR_ENV_FILE) && set +a && $(LAB_ENV_PRE) \
           unset KEYFACTOR_USERNAME KEYFACTOR_PASSWORD KEYFACTOR_DOMAIN && umask 077 && \
           export KEYFACTOR_CLIENT_TIMEOUT=$(LAB_TIMEOUT)$(if $(LAB_ENV_EXTRA_EXPORTS), $(LAB_ENV_EXTRA_EXPORTS)) &&
 
+# The lab identity checks and lookups the demos share (scripts: harness/lab-preflight.sh, lab-resolve.sh).
+#   LAB_PREFLIGHT_QUIET  silent on success; stops the recipe when the env file does not name ONE consistent lab
+#   LAB_RESOLVE          resolve a lab object by name through the Command API (use after $(LAB_ENV) / sourcing)
+#   KUBECTL_LAB          kubectl pinned to the lab's cluster; use after $(LAB_ENV) in the same recipe line
+#   LAB_KUBE_EXPORTS     TF_VAR_* for the kubernetes provider, to put in LAB_ENV_EXTRA_EXPORTS
+LAB_PREFLIGHT_QUIET = $(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --quiet &&
+LAB_RESOLVE         = $(PROVIDER_ROOT)/terraform/lab-resolve.sh
+KUBECTL_LAB         = kubectl --kubeconfig "$$KFCLAB_KUBECONFIG" --context "$$KFCLAB_KUBE_CONTEXT"
+LAB_KUBE_EXPORTS    = TF_VAR_k8s_credentials_file="$$KFCLAB_KUBECONFIG" TF_VAR_k8s_context="$$KFCLAB_KUBE_CONTEXT"
+
 # ---------------------------------------------------------------------------
-# Lab OAuth credential helpers
+# Lab identity and OAuth credential helpers
 #
-# The kfclab Authentik client secret can be rotated; a stale secret makes every
-# demo fail late and confusingly. Two targets (neither prints a secret or token):
+# Three targets (none prints a secret or token):
 #
-#   make lab-env-check    Fail fast (client_credentials token fetch, same curl -K
-#                         technique as kf-curl-auth.mk) if the OAuth client in
+#   make lab-preflight    Which lab is this? harness/lab-preflight.sh: the env file is named
+#                         explicitly and declares KEYFACTOR_HOSTNAME, KFCLAB_KUBECONFIG,
+#                         KFCLAB_KUBE_CONTEXT and KFCLAB_SPEC; the kube context exists; and Command
+#                         and the kube API server resolve to the SAME host address. Fails closed
+#                         (exit 2/3/4) before any terraform. Also reads the Command version.
+#   make lab-env-check    The same identity check, then fail fast (client_credentials token fetch,
+#                         same curl -K technique as kf-curl-auth.mk) if the OAuth client in
 #                         $(KEYFACTOR_ENV_FILE) is rejected. The per-demo
 #                         `<demo>-lifecycle` targets in terraform/GNUmakefile run
 #                         it first.
-#   make lab-env-refresh  Pull the live Command OIDC client id/secret from the lab
-#                         (`kfclab creds`, read-only) and rewrite ONLY the
+#   make lab-env-refresh  Pull the live Command OIDC client id/secret from the lab named by
+#                         KFCLAB_SPEC IN THE ENV FILE (`kfclab creds`, read-only) and rewrite ONLY the
 #                         KEYFACTOR_AUTH_CLIENT_ID / KEYFACTOR_AUTH_CLIENT_SECRET
 #                         lines of $(KEYFACTOR_ENV_FILE); every other line is kept
-#                         and the file is replaced atomically with mode 600.
+#                         and the file is replaced atomically with mode 600. It never creates the
+#                         file and has no spec of its own, so one lab's credentials cannot land in
+#                         another lab's env file by default.
 #
-# Override KFCLAB / KFCLAB_SPEC for a non-default CLI path or lab spec.
+# Override KFCLAB for a non-default CLI path.
 # ---------------------------------------------------------------------------
 KFCLAB      ?= $(HOME)/.local/bin/kfclab
-KFCLAB_SPEC ?= $(HOME)/GolandProjects/kfclab/examples/full/kfclab.yaml
 
-## lab-env-check: Fail fast if the OAuth client in KEYFACTOR_ENV_FILE is rejected
+## lab-preflight: Check that KEYFACTOR_ENV_FILE names ONE consistent lab (Command and kube on the same host) and print its identity
+lab-preflight:
+	@$(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --with-version
+
+## lab-env-check: Check the lab identity, then fail fast if the OAuth client in KEYFACTOR_ENV_FILE is rejected
 lab-env-check:
+	@$(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)"
 	@set -a; source $(KEYFACTOR_ENV_FILE); set +a; \
 	 CURL_TLS=""; if [ "$$KEYFACTOR_SKIP_VERIFY" = "true" ]; then CURL_TLS="-k"; fi; \
 	 if [ -n "$$KEYFACTOR_CA_CERT" ]; then CURL_TLS="$$CURL_TLS --cacert $$KEYFACTOR_CA_CERT"; fi; \
@@ -130,12 +162,13 @@ lab-env-check:
 ## lab-env-refresh: Rewrite only the OAuth client id/secret lines of KEYFACTOR_ENV_FILE from the live lab
 lab-env-refresh:
 	@set -e; umask 077; \
-	 ENVFILE="$(KEYFACTOR_ENV_FILE)"; \
-	 NEWVALS=$$(mktemp); OUT=$$(mktemp "$$(dirname "$$ENVFILE")/.env-refresh.XXXXXX"); \
+	 ENVFILE="$(KEYFACTOR_ENV_FILE)"; case "$$ENVFILE" in "~/"*) ENVFILE="$$HOME/$${ENVFILE#"~/"}";; esac; \
+	 $(HARNESS_DIR)/lab-preflight.sh --env-file "$$ENVFILE" --quiet; \
+	 KFSPEC=$$( unset KFCLAB_SPEC; set -a; . "$$ENVFILE" >/dev/null 2>&1; printf '%s' "$$KFCLAB_SPEC" ); \
+	 NEWVALS=$$(mktemp "$${TMPDIR:-/tmp}/lab-env-refresh.XXXXXX"); OUT=$$(mktemp "$$(dirname "$$ENVFILE")/.env-refresh.XXXXXX"); \
 	 trap 'rm -f "$$NEWVALS" "$$OUT"' EXIT; \
-	 $(KFCLAB) creds -f $(KFCLAB_SPEC) --format json | jq -r '.apps[] | select(.app=="Command") | .credentials[] | (select(.label=="OIDC Client ID") | "KEYFACTOR_AUTH_CLIENT_ID=\(.value|@sh)"), (select(.label=="OIDC Client Secret") | "KEYFACTOR_AUTH_CLIENT_SECRET=\(.value|@sh)")' > "$$NEWVALS"; \
+	 $(KFCLAB) creds -f "$$KFSPEC" --format json | jq -r '.apps[] | select(.app=="Command") | .credentials[] | (select(.label=="OIDC Client ID") | "KEYFACTOR_AUTH_CLIENT_ID=\(.value|@sh)"), (select(.label=="OIDC Client Secret") | "KEYFACTOR_AUTH_CLIENT_SECRET=\(.value|@sh)")' > "$$NEWVALS"; \
 	 if [ "$$(wc -l < "$$NEWVALS")" -ne 2 ]; then echo "lab-env-refresh: could not find the Command OIDC client id/secret in 'kfclab creds' output" >&2; exit 1; fi; \
-	 [ -f "$$ENVFILE" ] || : > "$$ENVFILE"; \
 	 awk 'NR==FNR { k=$$0; sub(/=.*/, "", k); new[k]=$$0; next } \
 	      { l=$$0; k=l; sub(/^export[ \t]+/, "", k); sub(/=.*/, "", k); \
 	        if (k in new) { p=(l ~ /^export[ \t]/) ? "export " : ""; print p new[k]; seen[k]=1 } else print l } \
@@ -297,4 +330,4 @@ state-count:
 	 if [ $$rc -eq 0 ]; then printf '%s\n' "$$out" | grep -c . || true; \
 	 elif printf '%s' "$$out" | grep -q "No state file"; then echo 0; else echo unknown; fi
 
-.PHONY: build terraformrc init validate post-import-check state-count lab-env-check lab-env-refresh
+.PHONY: build terraformrc init validate post-import-check state-count lab-preflight lab-env-check lab-env-refresh

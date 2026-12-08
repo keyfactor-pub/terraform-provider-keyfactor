@@ -23,10 +23,21 @@
 ##     fails when terraform installs keyfactor-pub/keyfactor from the registry,
 ##     and the harness classifies a log containing that install as INVALID, not PASS.
 ##
+## WHICH LAB: there is no default. Every target that talks to a lab needs KEYFACTOR_ENV_FILE=<env file>
+## (`make harness-dev KEYFACTOR_ENV_FILE=~/.env_kfclab_kind`); without it they stop immediately. The env
+## file is the single source of the lab's identity: besides KEYFACTOR_HOSTNAME and the OAuth credentials it
+## declares KFCLAB_KUBECONFIG, KFCLAB_KUBE_CONTEXT and KFCLAB_SPEC (template: lab-env.example). Before any
+## terraform, harness/lab-preflight.sh checks the file declares them, that the kube context exists, and
+## that Command and the kube API server resolve to the SAME host address (Command on 127.0.0.1 with kube
+## on 10.0.0.25 stops the run). The resolved lab (label, Command host and version, kube server and
+## context) is printed at the start and end of `make harness` and recorded in every demo's summary.json
+## and results line. `make lab-preflight KEYFACTOR_ENV_FILE=...` runs just that check.
+##
 ## Usage:
 ##   make harness              # PROVIDER_MODE=registry, all demos
 ##   make harness-registry     # explicit alias for the above
 ##   make harness-dev          # PROVIDER_MODE=dev, all demos (builds provider first)
+##   make lab-preflight        # which lab is KEYFACTOR_ENV_FILE? (checks only, creates nothing)
 ##   make application_demo-lifecycle
 ##   make store_container_demo-repro175   # demo-specific extra target, if defined
 ##   make harness-dev POST_IMPORT_STRICT=1   # post-import-check fails instead of reporting
@@ -216,9 +227,21 @@ $(foreach demo,$(DEMOS),$(eval $(call DEMO_TARGET,$(demo))))
 # Sources harness/classify-log.sh, which reads $$mode, $$logfile, $$exit_code and sets $$status/$$detail.
 CLASSIFY_LOG = . $(HARNESS_DIR)/classify-log.sh
 
+## lab-preflight: Check that KEYFACTOR_ENV_FILE names ONE consistent lab (env file declares its identity; Command and kube resolve to the same host) and print it
+lab-preflight:
+	@$(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --with-version
+
+# harness: the lab is checked ONCE up front (fail closed, exit 6, before the results file is touched
+# and before any demo starts); the Command version it read is handed to every run.sh through
+# LABPF_COMMAND_VERSION so the 21 demos do not each ask the API again. run.sh checks again, statically,
+# and records the identity in each demo's summary.json.
 harness:
-	@echo "demo,status,detail" > $(RESULTS_FILE)
-	@overall_fail=0; mode=$(PROVIDER_MODE); \
+	@LABID=$$(mktemp "$${TMPDIR:-/tmp}/harness-lab.XXXXXX"); trap 'rm -f "$$LABID"' EXIT; \
+	 $(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --with-version --json "$$LABID" \
+	   || { echo "harness: NOT RUN. The lab check above failed, so nothing was started." >&2; exit 6; }; \
+	 export LABPF_COMMAND_VERSION=$$(jq -r '.command_version // empty' "$$LABID"); \
+	 echo "demo,status,detail" > $(RESULTS_FILE); \
+	 overall_fail=0; mode=$(PROVIDER_MODE); \
 	for demo in $(DEMOS); do \
 	  if [ "$(HARNESS_VERBOSE)" = "1" ]; then \
 	    echo "=============================================================="; \
@@ -232,6 +255,7 @@ harness:
 	echo; \
 	echo "=============================================================="; \
 	echo "Harness summary (also written to $(RESULTS_FILE)):"; \
+	echo "Lab: $$(jq -r '"\(.label): command=\(.command_host) version=\(.command_version // "unknown"), kube=\(.kube_server) context=\(.kube_context)"' "$$LABID")"; \
 	echo "=============================================================="; \
 	column -s, -t $(RESULTS_FILE); \
 	if grep -q ',DRIFT,' $(RESULTS_FILE); then \
@@ -310,4 +334,4 @@ drift-check-selftest:
 import-pairs-selftest:
 	@$(CURDIR)/import-pairs-selftest.sh
 
-.PHONY: harness harness-registry harness-dev harness-run harness-test harness-tighten-perms harness-classify-selftest drift-check-selftest import-pairs-selftest
+.PHONY: lab-preflight harness harness-registry harness-dev harness-run harness-test harness-tighten-perms harness-classify-selftest drift-check-selftest import-pairs-selftest

@@ -3,7 +3,7 @@
 Import/read smoke test for `keyfactor_certificate_authority`. Deliberately
 **import-only**, with `lifecycle { prevent_destroy = true }`; this demo never
 creates, updates, or destroys a CA connection; it targets the lab's real,
-already-configured "OpenBao PKI" CA (id 2).
+already-configured "OpenBao PKI" CA, which it finds by name (no baked-in ID, so it also works on a lab where that CA has another ID).
 
 ## What it covers
 
@@ -15,17 +15,21 @@ already-configured "OpenBao PKI" CA (id 2).
 | Variable | Default | Description |
 |---|---|---|
 | `logical_name` | `OpenBao PKI` | Logical name of the lab CA to import. |
-| `host_name` | `https://gateway-gateway-openbao.lab.local/AnyGatewayREST/ejbca` | Host of the lab CA to import. |
-| `ca_type` | `1` | 0=DCOM, 1=HTTPS/AnyCA REST Gateway. |
+| `host_name` | none | Host of the lab CA to import. Read from the CA found by name and exported as `TF_VAR_host_name`. |
+| `ca_type` | none | 0=DCOM, 1=HTTPS/AnyCA REST Gateway. Read from the CA found by name and exported as `TF_VAR_ca_type`. |
 
 ## Running
 
 ```sh
 make build
 make init
-make lab-import-existing CA_ID=2
-make lab-drift-check
+make lab-import-existing KEYFACTOR_ENV_FILE=~/.env_<lab>   # CA_NAME='OpenBao PKI' unless overridden
+make lab-drift-check KEYFACTOR_ENV_FILE=~/.env_<lab>
 ```
+
+There is no default lab: `KEYFACTOR_ENV_FILE` must name the lab's env file (see [`../lab-env.example`](../lab-env.example)).
+`lab-import-existing` and `lab-drift-check` look the CA up by logical name (`CA_NAME`) through the Command API
+(`../lab-resolve.sh`) and fail with the list of CAs that do exist when there is no exact match.
 
 `make apply` / `make destroy` are intentionally disabled; see `GNUmakefile`.
 

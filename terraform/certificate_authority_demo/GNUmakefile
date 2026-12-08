@@ -11,14 +11,22 @@
 ## benefit (the refactor only touches Read()'s enum conversion, which import
 ## + a plan/refresh already exercises against the real, existing CA).
 ##
+## The CA is found BY NAME at run time, never by a baked-in ID: IDs differ from lab to lab, so a hard-coded
+## `2` imports a different CA (or none) on another lab. LAB_ENV_PRE looks CA_NAME up through the Command API
+## of the lab KEYFACTOR_ENV_FILE names (terraform/lab-resolve.sh), requires exactly one match, and exports its
+## id (CA_ID) plus the logical name, host name and type the demo must declare (TF_VAR_logical_name /
+## TF_VAR_host_name / TF_VAR_ca_type), so the config describes the CA the lab really has. No such CA: the
+## target fails with the list of CAs that do exist.
+##
 ## Usage:
 ##   cd terraform/certificate_authority_demo
 ##   make build
 ##   make init
-##   make lab-import-existing
-##   make lab-drift-check
+##   make lab-import-existing KEYFACTOR_ENV_FILE=~/.env_<lab>        # CA_NAME='OpenBao PKI' unless overridden
+##   make lab-drift-check     KEYFACTOR_ENV_FILE=~/.env_<lab>
 
-CA_ID         ?= 2
+CA_NAME       ?= OpenBao PKI
+LAB_ENV_PRE    = R=$$($(LAB_RESOLVE) ca "$(CA_NAME)" --export CA_ID=Id TF_VAR_logical_name=LogicalName TF_VAR_host_name=HostName TF_VAR_ca_type=CAType) && eval "$$R" &&
 
 include ../demo-common.mk
 
@@ -34,19 +42,20 @@ plan: drift-check
 apply:
 	@echo "SKIPPED: certificate_authority_demo is import-only (prevent_destroy); use 'make import-all' instead of 'make apply'."
 
-## import-existing / import-all: Import the real lab CA by ID (re-runnable).
+## import-existing / import-all: Import the real lab CA by the ID resolved from CA_NAME (re-runnable).
 ##   This demo never destroys, so its state persists between lifecycles and a bare `terraform import`
 ##   on the second run fails with "Resource already managed by Terraform". If the CA is already in
 ##   state, it is removed from STATE first (`terraform state rm` edits only the local state file, it
 ##   never calls the Command API, so the shared lab CA is untouched) and then imported again. That is
 ##   deliberately not "skip the import when already in state": the import round-trip is what this demo
-##   tests, so every lifecycle must run it, and a stale entry (e.g. imported from a different CA_ID)
+##   tests, so every lifecycle must run it, and a stale entry (e.g. imported from a different CA)
 ##   must not be mistaken for a passing import. If the import fails after the `state rm`, the state is
 ##   simply empty and the next run imports again.
 ## NOTE: wrapped in an explicit if/fi, NOT spliced with `||`/`&&`: $(UNSET_BASIC) expands to a
 ##   multi-statement `unset ...;` prefix, so `A && B || C` would not gate what it appears to (see the
 ##   same note on certificate_template_demo's import-existing).
 import-existing:
+	@test -n "$(CA_ID)" || { echo "FAIL: CA_ID is not resolved. Use 'make lab-import-existing' (it looks the CA up by name: CA_NAME='$(CA_NAME)')."; exit 1; }
 	@if $(UNSET_BASIC) $(TF) state list 2>/dev/null | grep -qx "keyfactor_certificate_authority.openbao_pki"; then \
 	  echo "keyfactor_certificate_authority.openbao_pki already in state; removing it from state (local only, the lab CA is untouched) so the import below is a fresh round-trip."; \
 	  $(UNSET_BASIC) $(TF) state rm keyfactor_certificate_authority.openbao_pki || exit 1; \
@@ -79,7 +88,7 @@ clean:
 
 ## lab-import-existing / lab-import-all: Import using lab credentials
 lab-import-existing:
-	$(LAB_ENV) $(MAKE) import-existing CA_ID=$(CA_ID)
+	$(LAB_ENV) $(MAKE) import-existing
 
 lab-import-all: lab-import-existing
 

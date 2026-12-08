@@ -76,7 +76,7 @@ make clean          Remove generated files (tf_state.json, store_types.tf, etc.)
 
 ### Lab convenience targets
 
-These targets source `KEYFACTOR_ENV_FILE` (default: `~/.env_kfclab`) automatically.
+These targets source `KEYFACTOR_ENV_FILE` (required: there is no default lab; see [`../lab-env.example`](../lab-env.example)) automatically.
 
 ```
 make lifecycle          Full test: generate → apply → update (idempotency) → import-all → drift-check → destroy

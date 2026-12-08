@@ -66,6 +66,22 @@ The hook (`.claude/hooks/docs-gate.sh`) enforces that the steps happened, not th
 }
 ```
 
+### Running against a lab (demos, harness, integration tests, probes)
+Every make target that talks to a Command lab (`make harness*`, the `terraform/*_demo` lab targets, `make testint*`,
+`make testunit-record*`, the `api-*` and `probe-*` targets) takes the lab from an env file named by
+`KEYFACTOR_ENV_FILE`. **There is no default lab**: without it the target stops, so a run can never go to a lab
+by accident.
+```bash
+$ make -C terraform harness-dev KEYFACTOR_ENV_FILE=~/.env_kfclab_kind
+$ make testint-run TEST_NAME=TestIntFoo KEYFACTOR_ENV_FILE=~/.env_kfclab_kind
+```
+The env file is the single source of the lab's identity. Besides `KEYFACTOR_HOSTNAME` and the OAuth credentials it
+declares `KFCLAB_KUBECONFIG`, `KFCLAB_KUBE_CONTEXT` and `KFCLAB_SPEC` (optionally `KFCLAB_LAB_NAME`,
+`KFCLAB_AGENT_NAME`); copy [`terraform/lab-env.example`](terraform/lab-env.example). Before any terraform runs, the
+harness checks the file declares them, that the kube context exists, and that Command and the kube API server
+resolve to the same host address (`make -C terraform lab-preflight KEYFACTOR_ENV_FILE=...` runs just that check). The
+lab it resolved is recorded in every demo's summary. Details: [`terraform/harness/README.md`](terraform/harness/README.md).
+
 ### Running Acceptance Tests
 The Terraform Acceptance tests can be run using
 ```bash

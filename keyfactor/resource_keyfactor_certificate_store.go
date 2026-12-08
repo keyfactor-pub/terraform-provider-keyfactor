@@ -913,7 +913,10 @@ func (r resourceCertificateStore) Delete(
 
 	tflog.Info(ctx, fmt.Sprintf("Revoking certificate %s in Keyfactor", certificateStoreId))
 
-	err := kfClient.DeleteCertificateStore(certificateStoreId)
+	// A 5xx or SQL deadlock from Command is retried a bounded number of times; see retryOnTransientServerError.
+	err := retryOnTransientServerError(ctx, fmt.Sprintf("certificate store %s", certificateStoreId), func() error {
+		return kfClient.DeleteCertificateStore(certificateStoreId)
+	})
 	if err != nil {
 		response.Diagnostics.AddError(
 			"Certificate store delete error.",

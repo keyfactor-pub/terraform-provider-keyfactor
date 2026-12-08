@@ -104,6 +104,13 @@
 - fix: `Update` now surfaces real server-side permission drift instead of always trusting the plan's declared order, and resends current permissions explicitly when config omits them (Command's `PUT /Security/Roles` is a full-replace endpoint)
 - fix: `Read` now detects name/description/permission changes made outside Terraform instead of always re-asserting state
 
+## Applications
+
+### Fixes
+
+- fix: `keyfactor_application` `Delete` is now retried when Command answers with a server error, so `terraform destroy` of several applications no longer fails on one of them. Command runs each delete as a SQL transaction, and when sibling applications are destroyed in parallel two of them can deadlock; SQL Server picks one as the victim and Command returns HTTP 500 with only "Keyfactor encountered an error processing the request" (seen on Command 25.5.1, where destroying 7 applications failed on one of them every time; the server log named the deadlock). The delete is tried up to 5 times in all, waiting about 2, 4, 8 and 16 seconds (with jitter, 30 seconds at most) between tries. Only a 5xx, Command's generic server error text, or a message that names a deadlock is retried; a 4xx is reported at once. A "not found" on a retry counts as success (an earlier try had completed the delete). When every try fails, the error says how many attempts were made and keeps Command's message.
+- fix: the same bounded retry now applies to the `Delete` of `keyfactor_certificate_store`, `keyfactor_certificate_store_type`, `keyfactor_identity` and `keyfactor_role`, which can be destroyed in parallel in the same way. `Create` is not retried, since repeating it could create a duplicate.
+
 ## Certificate Stores
 
 ### Fixes

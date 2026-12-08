@@ -18,10 +18,10 @@ github.com/AzureAD/microsoft-authentication-library-for-go v1.6.0 h1:XRzhVemXdgv
 github.com/AzureAD/microsoft-authentication-library-for-go v1.6.0/go.mod h1:HKpQxkWaGLJ+D/5H8QRpyQXA1eKjxkFlOMwck5+33Jk=
 github.com/Keyfactor/keyfactor-auth-client-go v1.6.0 h1:1hdyxtoJEDx+3xAOaIeySeahoCjT0lYkGWsJE6zGnoo=
 github.com/Keyfactor/keyfactor-auth-client-go v1.6.0/go.mod h1:rFBZPMSHWwWuUwE1kXhLsDaOxjGiHMbXTTEni8Dmufo=
-github.com/Keyfactor/keyfactor-go-client-sdk/v25 v25.2.0-rc.4 h1:rnhPbHP5J8/aV8cijdyheh2HUgt2hGh8t7CYlJgd/HM=
-github.com/Keyfactor/keyfactor-go-client-sdk/v25 v25.2.0-rc.4/go.mod h1:VnVW8x+pChhnOWBR1PNYPeCQQjlWIK1bwHI8i8j7UPI=
-github.com/Keyfactor/keyfactor-go-client/v3 v3.6.0 h1:zXWMxIIi12l1iAEHT/rLTpzE4mRdBVQKmpmLLg41wAU=
-github.com/Keyfactor/keyfactor-go-client/v3 v3.6.0/go.mod h1:f5DYW4mP7puyjUQ+RZln/k3fR2a7eaVcFqOiXd2ryPQ=
+github.com/Keyfactor/keyfactor-go-client-sdk/v25 v25.2.0-rc.5 h1:1BLEbpxalgYKkI4h+jkrhApf4gcv/xPRvZjWCguTFuY=
+github.com/Keyfactor/keyfactor-go-client-sdk/v25 v25.2.0-rc.5/go.mod h1:VnVW8x+pChhnOWBR1PNYPeCQQjlWIK1bwHI8i8j7UPI=
+github.com/Keyfactor/keyfactor-go-client/v3 v3.6.1-rc.0 h1:TdHr8hshEe1LBUvYmr8pDfD/Mb3O8t+4h8lZ9hAvwy4=
+github.com/Keyfactor/keyfactor-go-client/v3 v3.6.1-rc.0/go.mod h1:f5DYW4mP7puyjUQ+RZln/k3fR2a7eaVcFqOiXd2ryPQ=
 github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERoyfY=
 github.com/Microsoft/go-winio v0.6.2/go.mod h1:yd8OoFMLzJbo9gZq8j5qaps8bJ9aShtEA8Ipt1oGCvU=
 github.com/ProtonMail/go-crypto v1.1.6 h1:ZcV+Ropw6Qn0AX9brlQLAUXfqLBc7Bl+f/DmNxpLfdw=

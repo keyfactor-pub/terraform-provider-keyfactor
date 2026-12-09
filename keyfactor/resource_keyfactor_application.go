@@ -382,7 +382,11 @@ func (r resourceApplication) Delete(ctx context.Context, request tfsdk.DeleteRes
 
 	tflog.Info(ctx, fmt.Sprintf("Deleting application ID %d", id))
 
-	err = r.p.client.DeleteApplication(id)
+	// Command can pick a delete as the victim of a SQL deadlock when sibling applications are destroyed in
+	// parallel, and answers 500; see retryOnTransientServerError.
+	err = retryOnTransientServerError(ctx, fmt.Sprintf("application %d", id), func() error {
+		return r.p.client.DeleteApplication(id)
+	})
 	if err != nil {
 		response.Diagnostics.AddError(
 			"Error deleting application.",

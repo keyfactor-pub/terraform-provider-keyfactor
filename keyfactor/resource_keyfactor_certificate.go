@@ -3158,7 +3158,8 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 	enrollStartTime := time.Now().UTC()
 	enrollResponse, err := r.p.client.EnrollPFXV2(PFXArgs)
 	if err != nil && isTimeoutShapedError(err) {
-		// The client-side request timed out, but Command may have completed the
+		// The request timed out (client-side, or a 502/503/504 from a proxy in
+		// front of Command), but Command may have completed the
 		// enrollment server-side before the response reached us. Blindly
 		// returning this error would cause the next apply to enroll AGAIN,
 		// piling up duplicate certificates on every retry. Attempt to recover
@@ -3216,7 +3217,7 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 			diags.AddWarning(
 				"Adopted a possibly-orphaned certificate after an enrollment timeout",
 				fmt.Sprintf(
-					"PFX enrollment for CN '%s' returned a client-side timeout, but Keyfactor Command had "+
+					"PFX enrollment for CN '%s' returned a timeout or gateway error, but Keyfactor Command had "+
 						"already issued certificate ID %d (subject %q) matching every available discriminator "+
 						"from this request (subject, SANs, template, certificate authority, and requester "+
 						"identity where verifiable). Terraform is adopting it into state instead of retrying "+
@@ -3241,7 +3242,8 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 			diags.AddError(
 				ERR_SUMMARY_CERTIFICATE_RESOURCE_CREATE,
 				fmt.Sprintf(
-					"Could not create certificate %s on Keyfactor: %s. This looks like a client-side timeout; "+
+					"Could not create certificate %s on Keyfactor: %s. This looks like a timeout (a client-side "+
+						"timeout, or a 502, 503 or 504 from a proxy or gateway in front of Command); "+
 						"the enrollment may have succeeded on the server despite it. Check Keyfactor Command for "+
 						"a certificate matching CN '%s' issued on or after %s, and use `terraform import` to "+
 						"adopt it if found, rather than re-applying (which may create a duplicate).",
@@ -3986,7 +3988,7 @@ func (r resourceCommandCertificate) enrollCSR(
 	if err != nil {
 		diags.AddError(
 			ERR_SUMMARY_CERTIFICATE_RESOURCE_CREATE,
-			"Could not create certificate in Keyfactor: "+err.Error(),
+			"Could not create certificate in Keyfactor: "+err.Error()+timeoutShapedCreateNote(err, "the certificate"),
 		)
 		return nil, diags
 	}

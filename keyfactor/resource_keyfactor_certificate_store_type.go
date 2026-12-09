@@ -799,7 +799,11 @@ func (r resourceCertStoreTypeDef) Delete(ctx context.Context, request tfsdk.Dele
 
 	tflog.Info(ctx, fmt.Sprintf("Deleting certificate store type %d", id))
 
-	_, err = r.p.client.DeleteCertificateStoreType(id)
+	// A 5xx or SQL deadlock from Command is retried a bounded number of times; see retryOnTransientServerError.
+	err = retryOnTransientServerError(ctx, fmt.Sprintf("certificate store type %d", id), func() error {
+		_, delErr := r.p.client.DeleteCertificateStoreType(id)
+		return delErr
+	})
 	if err != nil {
 		response.Diagnostics.AddError(
 			"Error deleting certificate store type",

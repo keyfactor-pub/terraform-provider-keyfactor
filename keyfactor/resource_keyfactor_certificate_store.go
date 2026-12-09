@@ -349,7 +349,8 @@ func (r resourceCertificateStore) Create(
 	if err != nil {
 		response.Diagnostics.AddError(
 			"Error creating certificate store",
-			"Error creating certificate store: %s"+err.Error(),
+			"Could not create the certificate store in Keyfactor Command: "+err.Error()+
+				timeoutShapedCreateNote(err, "the certificate store"),
 		)
 		return
 	}
@@ -820,7 +821,7 @@ func (r resourceCertificateStore) Update(
 	if err != nil {
 		response.Diagnostics.AddError(
 			"Error updating certificate store",
-			"Error updating certificate store: %s"+err.Error(),
+			"Could not update the certificate store in Keyfactor Command: "+err.Error(),
 		)
 		return
 	}
@@ -912,7 +913,10 @@ func (r resourceCertificateStore) Delete(
 
 	tflog.Info(ctx, fmt.Sprintf("Revoking certificate %s in Keyfactor", certificateStoreId))
 
-	err := kfClient.DeleteCertificateStore(certificateStoreId)
+	// A 5xx or SQL deadlock from Command is retried a bounded number of times; see retryOnTransientServerError.
+	err := retryOnTransientServerError(ctx, fmt.Sprintf("certificate store %s", certificateStoreId), func() error {
+		return kfClient.DeleteCertificateStore(certificateStoreId)
+	})
 	if err != nil {
 		response.Diagnostics.AddError(
 			"Certificate store delete error.",

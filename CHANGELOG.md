@@ -170,7 +170,7 @@
 
 ## Chores
 
-- chore(deps): `keyfactor-go-client/v3` `v3.5.6-rc.1 → v3.7.0-rc.0`. It returns a typed HTTP error for every non-2xx response, where `v3.6.0` lost the status of a response whose body was not Command's JSON error document. It also buffers and closes every 2xx response body, so an unread body can no longer pin a connection and make later requests wait forever once the per-host connection cap is reached; the 502, 503 and 504 handling and the `Delete` retry on any 5xx depend on it
+- chore(deps): `keyfactor-go-client/v3` `v3.5.6-rc.1 → v3.7.0-rc.0`. It returns a typed HTTP error for every non-2xx response, where `v3.6.0` lost the status of a response whose body was not Command's JSON error document. It also reads and closes every 200 and 204 response body before returning it, so a caller that does not close the body no longer leaks its connection; the 502, 503 and 504 handling and the `Delete` retry on any 5xx depend on it
 - chore(deps): `keyfactor-auth-client-go` `v1.5.0 → v1.7.0`
 - chore(deps): `keyfactor-go-client-sdk` `v24.1.1 → v25.2.0-rc.5` (module path bumped `v24 → v25`). It reads a weekly schedule's day of the week given as a name (`"Monday"`) as well as an integer, which the certificate authority listing fix depends on
 - chore(deps): `keyfactor-go-client/v3` `v3.7.0-rc.0` and `keyfactor-go-client-sdk/v25` `v25.2.0-rc.5` are release candidates: the provider's GA release must pin GA tags of both, never a release candidate

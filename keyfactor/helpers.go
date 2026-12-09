@@ -4276,3 +4276,13 @@ func lookupContainerNameByID(ctx context.Context, client *api.Client, containerI
 	}
 	return hint
 }
+
+// errTextOr returns err's text, or fallback when err is nil. A diagnostic that has to name "the error" of a
+// lookup that may have come back empty without one must use this rather than err.Error(), which panics on a
+// nil error.
+func errTextOr(err error, fallback string) string {
+	if err == nil {
+		return fallback
+	}
+	return err.Error()
+}

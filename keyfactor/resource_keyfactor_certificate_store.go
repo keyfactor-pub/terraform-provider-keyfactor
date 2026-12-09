@@ -161,6 +161,83 @@ func (r resourceCertificateStoreType) NewResource(_ context.Context, p tfsdk.Pro
 
 type resourceCertificateStore struct {
 	p provider
+
+	// lookupAgents replaces the agent lookup when set (a test seam; production leaves it nil and
+	// getAgents asks the client).
+	lookupAgents func(identifier string) ([]api.Agent, error)
+}
+
+// getAgents returns the agents Command knows by identifier (an agent ID or a client machine name).
+func (r resourceCertificateStore) getAgents(identifier string) ([]api.Agent, error) {
+	if r.lookupAgents != nil {
+		return r.lookupAgents(identifier)
+	}
+	return r.p.client.GetAgent(identifier)
+}
+
+// selectApprovedAgentID turns the result of an agent lookup into the ID of the first approved agent
+// (Status 2), or returns an error diagnostic saying why there is none. Create and Update both call it so
+// their agent errors can not drift apart.
+//
+// The lookup is allowed to return no agent AND no error (the go client reports an empty list as an
+// error today, but nothing in this signature promises it). That case used to format the nil error, which
+// panicked; it now reports that no orchestrator agent matched the identifier.
+func selectApprovedAgentID(identifier string, agents []api.Agent, agentErr error) (string, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	if agentErr != nil {
+		diags.AddError(
+			"Invalid agent identifier.",
+			fmt.Sprintf(
+				"Agent could not be found on Keyfactor Command using identifier '%s'. %s",
+				identifier,
+				agentErr.Error(),
+			),
+		)
+		return "", diags
+	}
+	if len(agents) == 0 {
+		diags.AddError(
+			"Agent Not Found.",
+			fmt.Sprintf(
+				"Agent could not be found on Keyfactor Command using identifier '%s': no orchestrator agent matched '%s'.",
+				identifier,
+				identifier,
+			),
+		)
+		return "", diags
+	}
+
+	if len(agents) > 1 {
+		diags.AddWarning(
+			"Agent Not Found.",
+			fmt.Sprintf(
+				"Multiple agents found with identifier '%s' returned from Keyfactor Command. Using first approved agent",
+				identifier,
+			),
+		)
+	}
+
+	//iterate over agents and find the first approved agent
+	for _, agent := range agents {
+		if agent.Status != 2 {
+			continue
+		}
+		if agent.AgentId != "" {
+			return agent.AgentId, diags
+		}
+		// The first approved agent has no ID: nothing usable, as before.
+		break
+	}
+
+	diags.AddError(
+		"Approved Agent Not Found.",
+		fmt.Sprintf(
+			"No approved agents with identifier '%s' were found on Keyfactor Command. Please review your agents on the Keyfactor Command Portal by going to Orchestrators > Management, and ensure the one you're looking for is approved.",
+			identifier,
+		),
+	)
+	return "", diags
 }
 
 func (r resourceCertificateStore) Create(
@@ -263,62 +340,13 @@ func (r resourceCertificateStore) Create(
 	}
 
 	//Lookup agent by AgentIdentifier
-	agents, agentErr := kfClient.GetAgent(plan.AgentIdentifier.Value)
-	agentId := ""
-	//TODO: Make this a function
-	if agentErr != nil {
-		response.Diagnostics.AddError(
-			"Invalid agent identifier.",
-			fmt.Sprintf(
-				"Agent could not be found on Keyfactor Command using identifier '%s'. %s",
-				plan.AgentIdentifier.Value,
-				agentErr.Error(),
-			),
-		)
+	agents, agentErr := r.getAgents(plan.AgentIdentifier.Value)
+	agentId, agentDiags := selectApprovedAgentID(plan.AgentIdentifier.Value, agents, agentErr)
+	response.Diagnostics.Append(agentDiags...)
+	if response.Diagnostics.HasError() {
 		return
-	} else if len(agents) == 0 {
-		response.Diagnostics.AddError(
-			"Agent Not Found.",
-			fmt.Sprintf(
-				"Agent could not be found on Keyfactor Command using identifier '%s'. %s",
-				plan.AgentIdentifier.Value,
-				agentErr.Error(),
-			),
-		)
-		return
-	} else {
-		if len(agents) > 1 {
-			response.Diagnostics.AddWarning(
-				"Agent Not Found.",
-				fmt.Sprintf(
-					"Multiple agents found with identifier '%s' returned from Keyfactor Command. Using first approved agent",
-					plan.AgentIdentifier.Value,
-				),
-			)
-		}
-
-		//iterate over agents and find the first approved agent
-		for _, agent := range agents {
-			if agent.Status != 2 {
-				continue
-			}
-			agentId = agent.AgentId
-			break
-		}
-
-		if agentId == "" {
-			response.Diagnostics.AddError(
-				"Approved Agent Not Found.",
-				fmt.Sprintf(
-					"No approved agents with identifier '%s' were found on Keyfactor Command. Please review your agents on the Keyfactor Command Portal by going to Orchestrators > Management, and ensure the one you're looking for is approved.",
-					plan.AgentIdentifier.Value,
-				),
-			)
-			return
-		}
-
-		tflog.Debug(ctx, fmt.Sprintf("Agent: %s", agentId))
 	}
+	tflog.Debug(ctx, fmt.Sprintf("Agent: %s", agentId))
 
 	//if plan.CreateIfMissing.IsNull() {
 	//	plan.CreateIfMissing = types.Bool{Value: false}
@@ -657,62 +685,13 @@ func (r resourceCertificateStore) Update(
 		storePassFormatted = createPasswordConfig(plan.StorePassword.Value)
 	}
 
-	agents, agentErr := r.p.client.GetAgent(plan.AgentIdentifier.Value)
-	agentId := ""
-	//TODO: Make this a function
-	if agentErr != nil {
-		response.Diagnostics.AddError(
-			"Invalid agent identifier.",
-			fmt.Sprintf(
-				"Agent could not be found on Keyfactor Command using identifier '%s'. %s",
-				plan.AgentIdentifier.Value,
-				agentErr.Error(),
-			),
-		)
+	agents, agentErr := r.getAgents(plan.AgentIdentifier.Value)
+	agentId, agentDiags := selectApprovedAgentID(plan.AgentIdentifier.Value, agents, agentErr)
+	response.Diagnostics.Append(agentDiags...)
+	if response.Diagnostics.HasError() {
 		return
-	} else if len(agents) == 0 {
-		response.Diagnostics.AddError(
-			"Agent Not Found.",
-			fmt.Sprintf(
-				"Agent could not be found on Keyfactor Command using identifier '%s'. %s",
-				plan.AgentIdentifier.Value,
-				agentErr.Error(),
-			),
-		)
-		return
-	} else {
-		if len(agents) > 1 {
-			response.Diagnostics.AddWarning(
-				"Agent Not Found.",
-				fmt.Sprintf(
-					"Multiple agents found with identifier '%s' returned from Keyfactor Command. Using first approved agent",
-					plan.AgentIdentifier.Value,
-				),
-			)
-		}
-
-		//iterate over agents and find the first approved agent
-		for _, agent := range agents {
-			if agent.Status != 2 {
-				continue
-			}
-			agentId = agent.AgentId
-			break
-		}
-
-		if agentId == "" {
-			response.Diagnostics.AddError(
-				"Approved Agent Not Found.",
-				fmt.Sprintf(
-					"No approved agents with identifier '%s' were found on Keyfactor Command. Please review your agents on the Keyfactor Command Portal by going to Orchestrators > Management, and ensure the one you're looking for is approved.",
-					plan.AgentIdentifier.Value,
-				),
-			)
-			return
-		}
-
-		tflog.Debug(ctx, fmt.Sprintf("Agent: %s", agentId))
 	}
+	tflog.Debug(ctx, fmt.Sprintf("Agent: %s", agentId))
 
 	properties := make(map[string]interface{})
 	var existingProperties map[string]string

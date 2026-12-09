@@ -3341,7 +3341,7 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 				fmt.Sprintf(
 					"No response recieved on create certificate '%s' on Keyfactor Command: ",
 					PFXArgs.Subject.SubjectCommonName,
-				)+pErr.Error(),
+				)+errTextOr(pErr, "the pending certificate request returned neither a certificate nor an error"),
 			)
 			return nil, diags
 		}

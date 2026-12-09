@@ -135,6 +135,7 @@
 - fix: `Update` no longer clears an existing container/application assignment when config doesn't declare it. Fixes [#175](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/175)
 - fix: container/application name lookup now retries instead of nulling the name on a single transient failure
 - fix: `store_type` no longer reads back as Command's display name after import, which was forcing every imported store into a spurious destroy+recreate. Fixes [#196](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/196)
+- fix: creating or updating a `keyfactor_certificate_store` no longer crashes the provider with a nil-pointer panic when the orchestrator agent lookup returns no agent and no error. It reports "Agent Not Found" and names the `agent_identifier` that matched no orchestrator agent.
 - fix: `keyfactor_certificate_store` `Delete` is now retried with the same bounded retry as `keyfactor_application` (see Applications) when Command answers with a server error, since stores can be destroyed in parallel in the same way
 
 ## Certificate Store Types

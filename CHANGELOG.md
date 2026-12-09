@@ -188,10 +188,10 @@
 
 ## Chores
 
-- chore(deps): `keyfactor-go-client/v3` `v3.5.6-rc.1 → v3.7.0-rc.0`. It returns a typed HTTP error for every non-2xx response, where `v3.6.0` lost the status of a response whose body was not Command's JSON error document. It also reads and closes every 200 and 204 response body before returning it, so a caller that does not close the body no longer leaks its connection; the 502, 503 and 504 handling and the `Delete` retry on any 5xx depend on it
+- chore(deps): `keyfactor-go-client/v3` `v3.5.6-rc.1 → v3.7.0-rc.1`. It returns a typed HTTP error for every non-2xx response, where `v3.6.0` lost the status of a response whose body was not Command's JSON error document. It also reads and closes every 200 and 204 response body before returning it, so a caller that does not close the body no longer leaks its connection; the 502, 503 and 504 handling and the `Delete` retry on any 5xx depend on it. `v3.7.0-rc.1` also adds `GetJobHistory` and `GetScheduledJobs`, which `keyfactor_certificate_deployment` uses to follow the Command job, and a `CommandError` with Command's error codes, reached with `errors.As` through the `HTTPError`
 - chore(deps): `keyfactor-auth-client-go` `v1.5.0 → v1.7.0`
 - chore(deps): `keyfactor-go-client-sdk` `v24.1.1 → v25.2.0-rc.5` (module path bumped `v24 → v25`). It reads a weekly schedule's day of the week given as a name (`"Monday"`) as well as an integer, which the certificate authority listing fix depends on
-- chore(deps): `keyfactor-go-client/v3` `v3.7.0-rc.0` and `keyfactor-go-client-sdk/v25` `v25.2.0-rc.5` are release candidates: the provider's GA release must pin GA tags of both, never a release candidate
+- chore(deps): `keyfactor-go-client/v3` `v3.7.0-rc.1` and `keyfactor-go-client-sdk/v25` `v25.2.0-rc.5` are release candidates: the provider's GA release must pin GA tags of both, never a release candidate
 - chore(deps): `golang.org/x/crypto` `v0.47.0 → v0.52.0`
 - chore(deps): `google.golang.org/grpc` `v1.79.3 → v1.82.1`
 - chore(deps): `golang.org/x/net` `v0.49.0 → v0.55.0`, plus transitive dependency updates

@@ -2500,11 +2500,16 @@ func findOrphanedCertificateMatch(
 
 	switch len(candidates) {
 	case 0:
-		return nil, fmt.Errorf(
-			"no certificate matching the enrollment request (CN '%s', issued on or after %s) was found in "+
-				"Keyfactor Command",
-			criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
-		)
+		// errOrphanNoMatch lets locateOrphanedCertificate tell "nothing yet" (worth searching again) from
+		// the ambiguous case below (never retried).
+		return nil, &orphanSearchError{
+			kind: errOrphanNoMatch,
+			msg: fmt.Sprintf(
+				"no certificate matching the enrollment request (CN '%s', issued on or after %s) was found in "+
+					"Keyfactor Command",
+				criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
+			),
+		}
 	case 1:
 		return &candidates[0], nil
 	default:
@@ -2512,12 +2517,15 @@ func findOrphanedCertificateMatch(
 		for _, c := range candidates {
 			ids = append(ids, fmt.Sprintf("%d", c.Id))
 		}
-		return nil, fmt.Errorf(
-			"%d certificates matching the enrollment request (CN '%s', issued on or after %s) were found in "+
-				"Keyfactor Command (ids: %s) -- cannot safely determine which one this Create attempted to enroll",
-			len(candidates), criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
-			strings.Join(ids, ", "),
-		)
+		return nil, &orphanSearchError{
+			kind: errOrphanAmbiguous,
+			msg: fmt.Sprintf(
+				"%d certificates matching the enrollment request (CN '%s', issued on or after %s) were found in "+
+					"Keyfactor Command (ids: %s) -- cannot safely determine which one this Create attempted to enroll",
+				len(candidates), criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
+				strings.Join(ids, ", "),
+			),
+		}
 	}
 }
 
@@ -2701,6 +2709,11 @@ func searchCertificatesForOrphanRecovery(
 // adopt it into state instead of returning an error (which would otherwise
 // cause the next apply to enroll a duplicate certificate).
 //
+// The search is repeated for a bounded time (orphanRecoverySearchPolicy, 5
+// minutes by default) while it finds no match, because Command can finish
+// issuing the certificate after a proxy has already given up on the request;
+// see locateOrphanedCertificate. An ambiguous result is never retried.
+//
 // The certificate's key material is fetched from Command's
 // Certificates/Recover endpoint in certificateFormat (PFX/JKS/ZIP), matching
 // what a non-timeout enrollment in that format would have produced.
@@ -2727,23 +2740,30 @@ func recoverOrphanedPFXEnrollment(
 	commonName := criteria.CommonName
 
 	tflog.Debug(ctx, fmt.Sprintf("Searching Keyfactor Command for a possibly-orphaned certificate matching CN '%s'", commonName))
-	certs, listErr := searchCertificatesForOrphanRecovery(ctx, sdkClient, commonName)
-	if listErr != nil {
-		diags.AddError(
-			"Could not search for orphaned certificate after enrollment timeout",
-			fmt.Sprintf("Searching Keyfactor Command for CN '%s' failed: %s", commonName, listErr.Error()),
-		)
+	// The search is repeated for a bounded time while it finds nothing: Command may still be issuing a
+	// certificate whose enrollment a proxy gave up on (see locateOrphanedCertificate). Every attempt applies
+	// the same findOrphanedCertificateMatch rules.
+	match, searchStats, locateErr := locateOrphanedCertificate(
+		ctx,
+		func(searchCtx context.Context) ([]api.GetCertificateResponse, error) {
+			return searchCertificatesForOrphanRecovery(searchCtx, sdkClient, commonName)
+		},
+		criteria,
+		orphanRecoverySearchPolicy,
+	)
+	if locateErr != nil {
+		summary := "Could not safely recover from enrollment timeout"
+		if errors.Is(locateErr, errOrphanSearchFailed) {
+			summary = "Could not search for orphaned certificate after enrollment timeout"
+		}
+		diags.AddError(summary, locateErr.Error())
 		return nil, diags
 	}
-
-	match, matchErr := findOrphanedCertificateMatch(certs, criteria)
-	if matchErr != nil {
-		diags.AddError(
-			"Could not safely recover from enrollment timeout",
-			matchErr.Error(),
-		)
-		return nil, diags
-	}
+	tflog.Debug(
+		ctx, fmt.Sprintf(
+			"Orphan recovery search matched after %d attempt(s) in %s", searchStats.Attempts, searchStats.Elapsed,
+		),
+	)
 
 	// F2 pattern-based-path hardening: when Template and CertificateAuthority
 	// were both unavailable as discriminators (weakSignalPath -- see

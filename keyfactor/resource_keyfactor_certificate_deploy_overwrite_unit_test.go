@@ -183,11 +183,11 @@ func TestUnitDeploymentModifyPlan_InPlaceCertificateIDChangeIsNotAReplacement(t 
 // one entry, "alias", which holds certificate `holder`; the add job replaces it with the added
 // certificate (as Command's overwrite does).
 type fakeOverwriteCommand struct {
-	mu        sync.Mutex
-	holder    int
-	schedule  bool // the store has an inventory schedule
-	addBodies []api.AddCertificateToStore
-	log       deployRequestLog
+	mu          sync.Mutex
+	holder      int
+	inventories bool // the orchestrator runs the job and then the store inventory, so the store shows the new certificate
+	addBodies   []api.AddCertificateToStore
+	log         deployRequestLog
 }
 
 func (f *fakeOverwriteCommand) server(t *testing.T) *httptest.Server {
@@ -210,16 +210,12 @@ func (f *fakeOverwriteCommand) server(t *testing.T) *httptest.Server {
 			id, _ := strconv.Atoi(path.Base(r.URL.Path))
 			_ = json.NewEncoder(w).Encode(api.GetCertificateResponse{Id: id, Thumbprint: "THUMB" + strconv.Itoa(id)})
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/CertificateStores/"):
-			resp := api.GetCertificateStoreResponse{Id: "store-1"}
-			if f.schedule {
-				resp.InventorySchedule = api.InventorySchedule{Interval: &api.InventoryInterval{Minutes: 60}}
-			}
-			_ = json.NewEncoder(w).Encode(resp)
+			_ = json.NewEncoder(w).Encode(api.GetCertificateStoreResponse{Id: "store-1"})
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/CertificateStores/Certificates/Add"):
 			var body api.AddCertificateToStore
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			f.addBodies = append(f.addBodies, body)
-			if f.schedule {
+			if f.inventories {
 				// The orchestrator ran the job and inventory: the entry now holds the new certificate.
 				f.holder = body.CertificateId
 			}
@@ -234,7 +230,7 @@ func (f *fakeOverwriteCommand) server(t *testing.T) *httptest.Server {
 
 // inPlaceUpdate runs Update for certificate 7 -> 8 in place (overwrite = true, alias set) against the
 // fake and returns the response. It fails the test if Update does not return promptly.
-func (f *fakeOverwriteCommand) inPlaceUpdate(t *testing.T) (*tfsdk.UpdateResourceResponse, CommandCertificateDeployment) {
+func (f *fakeOverwriteCommand) inPlaceUpdate(t *testing.T, adjust ...func(*CommandCertificateDeployment)) (*tfsdk.UpdateResourceResponse, CommandCertificateDeployment) {
 	t.Helper()
 	ctx := context.Background()
 	schema, d := resourceCommandCertificateDeploymentType{}.GetSchema(ctx)
@@ -246,6 +242,9 @@ func (f *fakeOverwriteCommand) inPlaceUpdate(t *testing.T) (*tfsdk.UpdateResourc
 	next := prior
 	next.ID = types.String{Unknown: true}
 	next.CertificateId = types.Int64{Value: 8}
+	for _, a := range adjust {
+		a(&next)
+	}
 
 	st := stateWith(t, schema, prior)
 	plan := tfsdk.Plan{Schema: schema, Raw: stateWith(t, schema, next).Raw}
@@ -274,7 +273,7 @@ func (f *fakeOverwriteCommand) inPlaceUpdate(t *testing.T) (*tfsdk.UpdateResourc
 // change deploys the new certificate to the same alias with overwrite and removes nothing: the existing
 // entry is replaced by Command, not deleted and re-added.
 func TestUnitDeploymentUpdate_CertificateIDChangeOverwritesInPlace(t *testing.T) {
-	f := &fakeOverwriteCommand{holder: 7, schedule: true}
+	f := &fakeOverwriteCommand{holder: 7, inventories: true}
 
 	resp, got := f.inPlaceUpdate(t)
 
@@ -300,18 +299,20 @@ func TestUnitDeploymentUpdate_CertificateIDChangeOverwritesInPlace(t *testing.T)
 	assert.Equal(t, 1, f.log.count(http.MethodPost, ""), "the add job is the only write")
 }
 
-// A store without an inventory schedule cannot confirm the deployment: Update warns and returns, exactly
-// like Create does, instead of polling the inventory until it times out.
-func TestUnitDeploymentUpdate_CertificateIDChangeWithoutInventoryScheduleWarns(t *testing.T) {
-	f := &fakeOverwriteCommand{holder: 7, schedule: false}
+// A store that never shows the new certificate (the orchestrator never runs the job) ends a bounded wait
+// with the "not yet confirmed" warning, exactly like Create: the in-place deployment is recorded as pending
+// and not inventory-confirmed, instead of polling until the default timeout.
+func TestUnitDeploymentUpdate_CertificateIDChangeNeverConfirmedBoundedWaitWarns(t *testing.T) {
+	f := &fakeOverwriteCommand{holder: 7, inventories: false}
 
-	resp, got := f.inPlaceUpdate(t)
+	resp, got := f.inPlaceUpdate(t, func(p *CommandCertificateDeployment) { p.MaxInventoryWait = types.Int64{Value: 1} })
 
 	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
 	require.Len(t, resp.Diagnostics.Warnings(), 1, "%v", resp.Diagnostics)
-	assert.Equal(t, "Deployment submitted without inventory schedule.", resp.Diagnostics.Warnings()[0].Summary())
+	assert.Equal(t, "Deployment not yet confirmed in store inventory.", resp.Diagnostics.Warnings()[0].Summary())
 	assert.Contains(t, resp.Diagnostics.Warnings()[0].Detail(), "store 'store-1'")
 	assert.EqualValues(t, 8, got.CertificateId.Value)
+	assert.Equal(t, deploymentStatusPending, got.DeploymentStatus.Value)
 	require.Len(t, f.addBodies, 1)
 	assert.True(t, (*f.addBodies[0].CertificateStores)[0].Overwrite)
 }

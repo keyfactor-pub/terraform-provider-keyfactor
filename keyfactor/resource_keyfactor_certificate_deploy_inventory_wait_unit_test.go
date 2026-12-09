@@ -20,18 +20,18 @@ import (
 // These tests cover how Create combines two independently developed behaviours:
 //   - the inventory pre-check and include_private_key refusals that run BEFORE any deployment job is
 //     submitted (an unreadable inventory, or an existing entry, must not lead to a job), and
-//   - max_inventory_wait / waitForInventory, which decides AFTER the job is submitted whether and how
-//     long to wait for the inventory to confirm it.
+//   - max_inventory_wait (see resolveDeploymentWait), which decides AFTER the job is submitted whether and
+//     how long to wait for the store to show the certificate.
 
 // fakeWaitCommand stands in for Command. Certificate 7 is deployed to store "store-1" under "alias".
 type fakeWaitCommand struct {
 	mu             sync.Mutex
-	schedule       bool // the store has an inventory schedule
+	inventories    bool // the orchestrator runs the job and then the store inventory, so the store shows the certificate
 	present        bool // certificate 7 is already in the store under "alias"
 	neverConfirms  bool // the orchestrator never runs the job: the inventory never shows the certificate
 	adds           int  // deployment jobs submitted
 	inventoryReads int  // GET .../Inventory
-	storeReads     int  // GET CertificateStores/{id} (inventory schedule lookups)
+	storeReads     int  // GET CertificateStores/{id} (the store identity the job is followed by)
 }
 
 func (f *fakeWaitCommand) server(t *testing.T) *httptest.Server {
@@ -55,14 +55,10 @@ func (f *fakeWaitCommand) server(t *testing.T) *httptest.Server {
 			_ = json.NewEncoder(w).Encode(api.GetCertificateResponse{Id: id, Thumbprint: "THUMB"})
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/CertificateStores/"):
 			f.storeReads++
-			resp := api.GetCertificateStoreResponse{Id: "store-1"}
-			if f.schedule {
-				resp.InventorySchedule = api.InventorySchedule{Interval: &api.InventoryInterval{Minutes: 60}}
-			}
-			_ = json.NewEncoder(w).Encode(resp)
+			_ = json.NewEncoder(w).Encode(api.GetCertificateStoreResponse{Id: "store-1"})
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/CertificateStores/Certificates/Add"):
 			f.adds++
-			if f.schedule && !f.neverConfirms {
+			if f.inventories && !f.neverConfirms {
 				f.present = true // the orchestrator ran the job and inventory
 			}
 			_, _ = w.Write([]byte(`[]`))
@@ -91,10 +87,11 @@ func (f *fakeWaitCommand) create(t *testing.T, adjust func(*CommandCertificateDe
 	return resp
 }
 
-// max_inventory_wait = 0 skips the confirmation wait (even for a store that has an inventory
-// schedule) but not the pre-check: the inventory is read once before the job is submitted.
+// max_inventory_wait = 0 skips the confirmation wait (even for a store whose orchestrator would confirm
+// it) but not the pre-check: the inventory is read once before the job is submitted. The store is read once
+// (its identity, to follow the job), and the deployment is recorded as pending.
 func TestUnitDeploymentCreate_MaxInventoryWaitZeroSkipsOnlyTheWait(t *testing.T) {
-	f := &fakeWaitCommand{schedule: true}
+	f := &fakeWaitCommand{inventories: true}
 
 	resp := f.create(t, func(p *CommandCertificateDeployment) { p.MaxInventoryWait = types.Int64{Value: 0} })
 
@@ -103,28 +100,31 @@ func TestUnitDeploymentCreate_MaxInventoryWaitZeroSkipsOnlyTheWait(t *testing.T)
 	assert.Equal(t, "Deployment verification skipped.", resp.Diagnostics.Warnings()[0].Summary())
 	assert.Equal(t, 1, f.adds, "the deployment job is submitted")
 	assert.Equal(t, 1, f.inventoryReads, "only the pre-check reads the inventory; nothing is polled")
-	assert.Zero(t, f.storeReads, "the inventory schedule is not even looked up when verification is skipped")
+	assert.Equal(t, 1, f.storeReads, "the store identity is read once, to follow the job; nothing else looks at the store")
+	assert.Equal(t, deploymentStatusPending, stateModel(t, resp.State).DeploymentStatus.Value)
 }
 
-// Without an inventory schedule the confirmation can never arrive, so Create warns instead of waiting.
-// Create and Update share the wording (waitForInventory uses updateWithoutInventoryScheduleWarning).
-func TestUnitDeploymentCreate_NoInventoryScheduleWarnsInsteadOfWaiting(t *testing.T) {
-	f := &fakeWaitCommand{schedule: false}
+// A store that never shows the certificate (the orchestrator never runs the job) ends a bounded wait with
+// the "not yet confirmed" warning and a pending, unconfirmed deployment. There is no longer an inventory
+// schedule check that skips the wait: following the job replaced it (CHANGELOG v2.10.0).
+func TestUnitDeploymentCreate_NeverConfirmedBoundedWaitWarnsAndRecordsPending(t *testing.T) {
+	f := &fakeWaitCommand{inventories: false}
 
-	resp := f.create(t, func(p *CommandCertificateDeployment) { p.MaxInventoryWait = types.Int64{Null: true} })
+	resp := f.create(t, func(p *CommandCertificateDeployment) { p.MaxInventoryWait = types.Int64{Value: 1} })
 
 	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
 	require.Len(t, resp.Diagnostics.Warnings(), 1, "%v", resp.Diagnostics)
-	assert.Equal(t, "Deployment submitted without inventory schedule.", resp.Diagnostics.Warnings()[0].Summary())
+	assert.Equal(t, "Deployment not yet confirmed in store inventory.", resp.Diagnostics.Warnings()[0].Summary())
 	assert.Contains(t, resp.Diagnostics.Warnings()[0].Detail(), "store-1")
+	assert.Contains(t, resp.Diagnostics.Warnings()[0].Detail(), "(max_inventory_wait)", "the diagnostic names the attribute that bounded the wait")
 	assert.Equal(t, 1, f.adds)
-	assert.Equal(t, 1, f.inventoryReads, "only the pre-check reads the inventory")
+	assert.Equal(t, deploymentStatusPending, stateModel(t, resp.State).DeploymentStatus.Value)
 }
 
-// With an inventory schedule and no max_inventory_wait, Create waits for the inventory to show the
+// With no max_inventory_wait, Create waits (bounded by deployment_timeout) for the store to show the
 // certificate, then succeeds without warnings.
 func TestUnitDeploymentCreate_DefaultWaitConfirmsThroughTheInventory(t *testing.T) {
-	f := &fakeWaitCommand{schedule: true}
+	f := &fakeWaitCommand{inventories: true}
 
 	resp := f.create(t, func(p *CommandCertificateDeployment) { p.MaxInventoryWait = types.Int64{Null: true} })
 
@@ -132,6 +132,7 @@ func TestUnitDeploymentCreate_DefaultWaitConfirmsThroughTheInventory(t *testing.
 	assert.Empty(t, resp.Diagnostics.Warnings(), "%v", resp.Diagnostics)
 	assert.Equal(t, 1, f.adds)
 	assert.GreaterOrEqual(t, f.inventoryReads, 2, "the pre-check plus at least one confirmation poll")
+	assert.Equal(t, deploymentStatusConfirmed, stateModel(t, resp.State).DeploymentStatus.Value)
 }
 
 // include_private_key = false refuses an existing entry BEFORE any job is submitted, whatever
@@ -143,7 +144,7 @@ func TestUnitDeploymentCreate_IncludePrivateKeyFalseRefusalIgnoresMaxInventoryWa
 		"default wait":         {Null: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := &fakeWaitCommand{schedule: true, present: true}
+			f := &fakeWaitCommand{inventories: true, present: true}
 
 			resp := f.create(t, func(p *CommandCertificateDeployment) {
 				p.IncludePrivateKey = types.Bool{Value: false}

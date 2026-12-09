@@ -43,6 +43,8 @@ resource "keyfactor_certificate" "demo" {
 resource "keyfactor_certificate_deployment" "tls_secret" {
   certificate_id       = keyfactor_certificate.demo.certificate_id
   certificate_store_id = keyfactor_certificate_store.k8s_tls_secret.id
+  # Opt-in knob (null = attribute unset, provider default 60m); see the lab-timeout-* make targets.
+  deployment_timeout = var.tls_deployment_timeout
   # K8STLSSecr: no certificate_alias / overwrite here : see the CustomAliasAllowed
   # note above. This resource uses full inventory-based verification (the default
   # apply behavior): the resource waits for the deployed certificate to appear in
@@ -56,6 +58,31 @@ resource "keyfactor_certificate_deployment" "opaque_secret" {
   include_private_key  = var.opaque_include_private_key
   skip_removal         = var.opaque_skip_removal
   # K8SSecret: same pattern as tls_secret above.
+}
+
+# OPT-IN (count = 0 unless failing_job_demo = true; see the lab-failjob-* make targets): a second certificate
+# deployed WITHOUT its private key into the opaque-secret store, which opaque_secret above has already filled
+# with a keyed entry. The K8S orchestrator refuses to overwrite a keyed secret with a keyless one, so the job
+# fails (and is retried), which shows deployment_status = "pending" while retrying, "failed" once Command
+# gives up, and the fail_on_job_failure behavior.
+resource "keyfactor_certificate" "failing_job" {
+  count                          = var.failing_job_demo ? 1 : 0
+  common_name                    = "tf-k8s-demo-failjob.example.com"
+  certificate_authority          = var.certificate_authority
+  certificate_template           = local.tmpl
+  certificate_enrollment_pattern = local.pattern
+  key_password                   = var.key_password
+  use_cn_as_friendly_name        = var.use_cn_as_friendly_name
+}
+
+resource "keyfactor_certificate_deployment" "failing_job" {
+  count                = var.failing_job_demo ? 1 : 0
+  certificate_id       = keyfactor_certificate.failing_job[0].certificate_id
+  certificate_store_id = keyfactor_certificate_store.k8s_opaque_secret.id
+  include_private_key  = false
+  deployment_timeout   = var.failing_job_timeout
+  fail_on_job_failure  = var.failing_job_fail_on_job_failure
+  depends_on           = [keyfactor_certificate_deployment.opaque_secret]
 }
 
 resource "keyfactor_certificate_deployment" "jks" {

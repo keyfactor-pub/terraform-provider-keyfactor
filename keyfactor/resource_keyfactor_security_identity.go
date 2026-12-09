@@ -545,7 +545,10 @@ func (r resourceSecurityIdentity) Delete(
 	identityId := state.ID.Value
 
 	// Delete order by calling API
-	err := kfClient.DeleteSecurityIdentity(int(identityId))
+	// A 5xx or SQL deadlock from Command is retried a bounded number of times; see retryOnTransientServerError.
+	err := retryOnTransientServerError(ctx, fmt.Sprintf("security identity %d", identityId), func() error {
+		return kfClient.DeleteSecurityIdentity(int(identityId))
+	})
 	if err != nil {
 		response.Diagnostics.AddError(
 			ERR_SUMMARY_IDENTITY_DELETE,

@@ -1558,7 +1558,7 @@ func parseProperties(properties string) (types.Map, types.String, types.String, 
 		if jsonErr != nil {
 			diags.AddError(
 				ERR_SUMMARY_CERT_STORE_READ,
-				"Error reading certificate store: %s"+jsonErr.Error(),
+				"The certificate store's properties returned by Keyfactor Command could not be parsed as JSON: "+jsonErr.Error(),
 			)
 			return types.Map{}, types.String{Value: ""}, types.String{Value: ""}, types.Bool{Value: false}, diags
 		}
@@ -1937,14 +1937,43 @@ const certificatesOrphanSearchPageSize = 50
 // reasonable thing to do during an interactive apply.
 const certificatesOrphanSearchHardCap = 1000
 
-// isTimeoutShapedError reports whether err looks like a client-side timeout
-// rather than a definitive rejection from Keyfactor Command (e.g. a 400/403
-// response, which should NOT trigger orphan-recovery since nothing was
-// created server-side). It covers:
+// httpStatusCoder is implemented by the go client's *api.HTTPError (keyfactor-go-client v3, from the release
+// that returns a typed error for every non-2xx response). It is matched through this interface, not the
+// concrete type, so this package still builds against go-client releases that predate HTTPError; with
+// those, gatewayStatusMessagePattern below is the only gateway-status signal.
+type httpStatusCoder interface {
+	HTTPStatusCode() int
+}
+
+// isGatewayStatus reports whether an HTTP status is one a proxy or load balancer in front of Command answers
+// with when it gives up on, or cannot reach, the upstream: 502, 503 and 504. Such a response says nothing
+// about whether Command acted on the request, which is why it is timeout-shaped rather than a rejection.
+func isGatewayStatus(status int) bool {
+	return status == http.StatusBadGateway ||
+		status == http.StatusServiceUnavailable ||
+		status == http.StatusGatewayTimeout
+}
+
+// gatewayStatusMessagePattern is the string fallback for isGatewayStatus, for an error that has lost its type
+// (wrapped with %v, or from a go-client release without HTTPError). It matches the go client's text for a
+// response whose body is not Command's JSON error document -- "504 - Unknown error connecting to Keyfactor
+// <endpoint>, ..." -- and a proxy's own status line. The status must be the 3-digit token directly before
+// " - Unknown error", so digits inside the endpoint (a resource ID such as "1504") cannot match.
+var gatewayStatusMessagePattern = regexp.MustCompile(
+	`\b50[234] - Unknown error connecting to Keyfactor |\b(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out)\b`,
+)
+
+// isTimeoutShapedError reports whether err looks like a timeout, or a gateway failure, rather than a definitive
+// rejection from Keyfactor Command (e.g. a 400/403 response, which should NOT trigger orphan-recovery since
+// nothing was created server-side). In both cases the request may have been completed by Command after the
+// caller stopped waiting, which is the situation orphan recovery exists for. It covers:
 //   - context.DeadlineExceeded (context-based timeouts)
 //   - any error implementing net.Error with Timeout() == true (covers both
 //     "net/http: timeout awaiting response headers" and the http.Client's
 //     own "Client.Timeout exceeded while awaiting headers")
+//   - an HTTP 502, 503 or 504 from a proxy in front of Command (a 504 typically arrives when the proxy's own
+//     timeout, often shorter than the client's, expires on a slow enrollment that Command then finishes),
+//     recognised from the go client's typed error or, failing that, from its message
 //   - a couple of well-known substrings as a fallback for wrapped errors that
 //     don't preserve the net.Error interface across error-wrapping boundaries
 func isTimeoutShapedError(err error) bool {
@@ -1958,10 +1987,32 @@ func isTimeoutShapedError(err error) bool {
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return true
 	}
+	var statusErr httpStatusCoder
+	if errors.As(err, &statusErr) && isGatewayStatus(statusErr.HTTPStatusCode()) {
+		return true
+	}
 	msg := err.Error()
-	return strings.Contains(msg, "timeout awaiting response headers") ||
+	return gatewayStatusMessagePattern.MatchString(msg) ||
+		strings.Contains(msg, "timeout awaiting response headers") ||
 		strings.Contains(msg, "Client.Timeout exceeded") ||
 		strings.Contains(msg, "context deadline exceeded")
+}
+
+// timeoutShapedCreateNote returns the sentence to append to a create error whose cause is timeout-shaped (see
+// isTimeoutShapedError), or "" for any other error. A create call that timed out, or that a proxy answered with
+// 502/503/504, may still have been completed by Command, so re-applying can create a duplicate. what names the
+// object ("the certificate", "the certificate store").
+func timeoutShapedCreateNote(err error, what string) string {
+	if !isTimeoutShapedError(err) {
+		return ""
+	}
+	return fmt.Sprintf(
+		" This looks like a timeout (a client-side timeout, or a 502, 503 or 504 from a proxy or gateway in "+
+			"front of Command), so %s may have been created on the server despite the error. Check Keyfactor "+
+			"Command before applying again, which may create a duplicate, and use `terraform import` to adopt it "+
+			"if it exists.",
+		what,
+	)
 }
 
 // parseCommandTimestamp parses a Keyfactor Command timestamp. Command

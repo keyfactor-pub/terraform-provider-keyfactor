@@ -61,10 +61,21 @@ var (
 type orphanSearchError struct {
 	kind error
 	msg  string
+	// cause is the error behind an errOrphanSearchFailed that did not come from the search call itself (for
+	// example a candidate whose public key could not be read, see orphanRecoveryCriteria.PublicKeyCheck). It
+	// lets locateOrphanedCertificate retry such a failure when it is timeout-shaped, as it does a failed search.
+	cause error
 }
 
 func (e *orphanSearchError) Error() string { return e.msg }
 func (e *orphanSearchError) Unwrap() error { return e.kind }
+
+// retryableSearchFailure reports whether err is an errOrphanSearchFailed whose cause is timeout-shaped.
+func retryableSearchFailure(err error) bool {
+	var typed *orphanSearchError
+	return errors.Is(err, errOrphanSearchFailed) && errors.As(err, &typed) && typed.cause != nil &&
+		isTimeoutShapedError(typed.cause)
+}
 
 // orphanSearchPolicy says how long, and how often, locateOrphanedCertificate searches. The zero value
 // searches once. Now, Sleep and Rand exist so tests run without waiting.
@@ -238,9 +249,13 @@ func locateOrphanedCertificate(
 				return match, stats, nil
 			}
 			attemptErr = matchErr
-			retryable = errors.Is(matchErr, errOrphanNoMatch)
+			// A candidate whose key could not be checked because of a timeout is worth another attempt, like a
+			// search that timed out; any other failure to check ends the search (nothing is adopted unchecked).
+			retryable = errors.Is(matchErr, errOrphanNoMatch) || retryableSearchFailure(matchErr)
 			if errors.Is(matchErr, errOrphanAmbiguous) {
 				outcome = "ambiguous"
+			} else if errors.Is(matchErr, errOrphanSearchFailed) {
+				outcome = "search_error"
 			}
 		}
 		stats.Elapsed = policy.now().Sub(start)
@@ -318,10 +333,10 @@ func locateOrphanedCertificate(
 // finishOrphanSearchError returns err with the search's duration and attempt count appended, matching the same
 // sentinel err matched.
 func finishOrphanSearchError(err error, stats orphanSearchStats, reason string) error {
-	var kind error
+	var kind, cause error
 	var typed *orphanSearchError
 	if errors.As(err, &typed) {
-		kind = typed.kind
+		kind, cause = typed.kind, typed.cause
 	}
-	return &orphanSearchError{kind: kind, msg: err.Error() + " " + stats.describe(reason)}
+	return &orphanSearchError{kind: kind, cause: cause, msg: err.Error() + " " + stats.describe(reason)}
 }

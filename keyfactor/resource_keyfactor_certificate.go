@@ -3171,41 +3171,16 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 				PFXArgs.Subject.SubjectCommonName, err.Error(),
 			),
 		)
-		// Resolve the template's numeric ID so the orphan-recovery discriminator
-		// can compare IDs instead of names: Command's certificate record
-		// (TemplateName) always carries the template's DISPLAY name, while
-		// PFXArgs.Template -- the schema's documented, common configuration --
-		// carries the SHORT name. Comparing those two strings directly almost
-		// never matches, which silently defeated recovery for the mainstream
-		// case. A lookup failure here is not fatal: findOrphanedCertificateMatch
-		// falls back to a case-insensitive name comparison when no ID could be
-		// resolved.
-		var expectedTemplateId int
-		if PFXArgs.Template != "" {
-			resolvedId, resolveErr := resolveTemplateIDByName(ctx, r.p.client, PFXArgs.Template)
-			if resolveErr != nil {
-				tflog.Warn(
-					ctx, fmt.Sprintf(
-						"Could not resolve template '%s' to an ID for orphan-recovery matching; falling back to "+
-							"a name comparison: %s",
-						PFXArgs.Template, resolveErr.Error(),
-					),
-				)
-			} else {
-				expectedTemplateId = resolvedId
-			}
-		}
-		orphanCriteria := orphanRecoveryCriteria{
-			CommonName:           PFXArgs.Subject.SubjectCommonName,
-			Subject:              PFXArgs.Subject,
-			SANs:                 PFXArgs.SANs,
-			Template:             PFXArgs.Template,
-			TemplateId:           expectedTemplateId,
-			CertificateAuthority: PFXArgs.CertificateAuthority,
-			Identity:             orphanRecoveryIdentityForClient(r.p.client),
-			EnrollStartTime:      enrollStartTime,
-			EnrollmentPatternId:  PFXArgs.EnrollmentPatternId,
-		}
+		orphanCriteria := newOrphanRecoveryCriteria(
+			ctx, r.p.client, orphanRecoveryRequest{
+				Subject:              PFXArgs.Subject,
+				SANs:                 PFXArgs.SANs,
+				Template:             PFXArgs.Template,
+				CertificateAuthority: PFXArgs.CertificateAuthority,
+				EnrollmentPatternId:  PFXArgs.EnrollmentPatternId,
+				EnrollStartTime:      enrollStartTime,
+			},
+		)
 		recovered, recoverDiags := recoverOrphanedPFXEnrollment(
 			ctx, r.p.client, r.p.sdkClient, orphanCriteria, collectionIdInt, lookupPassword, certificateFormat,
 		)
@@ -3984,7 +3959,23 @@ func (r resourceCommandCertificate) enrollCSR(
 			"args": CSRArgs,
 		},
 	)
+	enrollStartTime := time.Now().UTC()
 	enrollResponse, err := r.p.client.EnrollCSR(CSRArgs)
+	if err != nil && isTimeoutShapedError(err) {
+		// The request timed out (client-side, or a 502/503/504 from a proxy in front of Command), but Command may
+		// have issued the certificate anyway; failing here would make the next apply enroll the same CSR again.
+		// Look for that certificate and adopt it when exactly one satisfies every discriminator and carries the
+		// CSR's public key (see recoverOrphanedCSREnrollment). The adopted response then takes the same path to
+		// state as a normal one.
+		recovered, recoverDiags := recoverTimedOutCSREnrollment(
+			ctx, r.p.client, r.p.sdkClient, CSRArgs, int(plan.CollectionId.Value), enrollStartTime,
+		)
+		diags.Append(recoverDiags...)
+		if recovered != nil {
+			enrollResponse = recovered
+			err = nil
+		}
+	}
 	if err != nil {
 		diags.AddError(
 			ERR_SUMMARY_CERTIFICATE_RESOURCE_CREATE,

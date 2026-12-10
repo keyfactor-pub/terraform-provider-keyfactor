@@ -163,8 +163,8 @@ func TestIntKeyfactorCertificateDeployResource(t *testing.T) {
 	// For K8S store types, require credentials and use namespace/name path format
 	var storePath string
 	if strings.HasPrefix(strings.ToLower(storeType), "k8s") {
-		if k8sStoreCredentials() == "" {
-			t.Skip("Skipping K8S deployment test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD")
+		if !k8sCredentialsAvailable() {
+			t.Skip("Skipping K8S deployment test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD, or KEYFACTOR_K8S_IN_CLUSTER_AUTH=1 for a lab with in-cluster pod identity")
 		}
 		storePath = fmt.Sprintf("default/tf-int-test-deploy-%d", time.Now().UnixNano())
 	} else {
@@ -176,7 +176,10 @@ func TestIntKeyfactorCertificateDeployResource(t *testing.T) {
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
 	var certConfig string
 	if enrollmentPattern != "" {
-		certConfig = testAccCertPFXConfigEnrollmentPattern(enrollmentPattern, ca, cn)
+		// The CA comes from the pattern (Command v25.5+) and the friendly name is left alone: on kfclab a discovered
+		// CA of another tenant than the pattern's is refused ("configuration tenant is mismatched"), and the AnyCA
+		// gateways reject a custom friendly name. The certificate is only the fixture of the deployment here.
+		certConfig = testAccCertPFXConfigEnrollmentPatternNoCA(enrollmentPattern, cn)
 	} else {
 		templateName := discoverTemplate(t, client)
 		certConfig = testAccCertPFXConfig(templateName, ca, cn)
@@ -214,8 +217,8 @@ func TestIntKeyfactorCertificateDeployResource_WithInventory(t *testing.T) {
 
 	var storePath string
 	if strings.HasPrefix(strings.ToLower(storeType), "k8s") {
-		if k8sStoreCredentials() == "" {
-			t.Skip("Skipping K8S deployment test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD")
+		if !k8sCredentialsAvailable() {
+			t.Skip("Skipping K8S deployment test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD, or KEYFACTOR_K8S_IN_CLUSTER_AUTH=1 for a lab with in-cluster pod identity")
 		}
 		storePath = fmt.Sprintf("default/tf-int-test-deploy-inv-%d", time.Now().UnixNano())
 	} else {
@@ -233,7 +236,10 @@ func TestIntKeyfactorCertificateDeployResource_WithInventory(t *testing.T) {
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
 	var certConfig string
 	if enrollmentPattern != "" {
-		certConfig = testAccCertPFXConfigEnrollmentPattern(enrollmentPattern, ca, cn)
+		// The CA comes from the pattern (Command v25.5+) and the friendly name is left alone: on kfclab a discovered
+		// CA of another tenant than the pattern's is refused ("configuration tenant is mismatched"), and the AnyCA
+		// gateways reject a custom friendly name. The certificate is only the fixture of the deployment here.
+		certConfig = testAccCertPFXConfigEnrollmentPatternNoCA(enrollmentPattern, cn)
 	} else {
 		templateName := discoverTemplate(t, client)
 		certConfig = testAccCertPFXConfig(templateName, ca, cn)
@@ -268,8 +274,8 @@ func TestIntKeyfactorCertificateDeployResource_BothPaths(t *testing.T) {
 	// so step 1 exercises the no-schedule warning path without needing an orchestrator.
 	// K8STLSSecr always gets a server-side daily schedule, so it can't test this path.
 	storeType := "K8SPKCS12"
-	if k8sStoreCredentials() == "" {
-		t.Skip("Skipping K8SPKCS12 BothPaths deploy test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD")
+	if !k8sCredentialsAvailable() {
+		t.Skip("Skipping K8SPKCS12 BothPaths deploy test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD, or KEYFACTOR_K8S_IN_CLUSTER_AUTH=1 for a lab with in-cluster pod identity")
 	}
 
 	// Verify the agent supports K8SPKCS12 by checking its capabilities.
@@ -299,7 +305,10 @@ func TestIntKeyfactorCertificateDeployResource_BothPaths(t *testing.T) {
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
 	var certConfig string
 	if enrollmentPattern != "" {
-		certConfig = testAccCertPFXConfigEnrollmentPattern(enrollmentPattern, ca, cn)
+		// The CA comes from the pattern (Command v25.5+) and the friendly name is left alone: on kfclab a discovered
+		// CA of another tenant than the pattern's is refused ("configuration tenant is mismatched"), and the AnyCA
+		// gateways reject a custom friendly name. The certificate is only the fixture of the deployment here.
+		certConfig = testAccCertPFXConfigEnrollmentPatternNoCA(enrollmentPattern, cn)
 	} else {
 		templateName := discoverTemplate(t, client)
 		certConfig = testAccCertPFXConfig(templateName, ca, cn)

@@ -2552,16 +2552,13 @@ resource "keyfactor_certificate_store" "test" {
   agent_identifier   = "%s"
   store_type         = "%s"
   server_username    = "kubeconfig"
-  server_password    = <<EOT
-%s
-EOT
-  server_use_ssl     = true
+%s  server_use_ssl     = true
   inventory_schedule = "Daily at 12:00:00"
 %s  properties = {
     KubeSecretType = "%s"
 %s  }
 }
-`, clientMachine, storePath, agentID, storeType, creds, storePasswordLine, kubeSecretType, certDataFieldLine)
+`, clientMachine, storePath, agentID, storeType, k8sServerPasswordAttr(creds), storePasswordLine, kubeSecretType, certDataFieldLine)
 	}
 	return fmt.Sprintf(`
 resource "keyfactor_certificate_store" "test" {

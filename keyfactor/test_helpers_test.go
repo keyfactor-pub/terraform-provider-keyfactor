@@ -2497,6 +2497,35 @@ resource "keyfactor_certificate_store" "test" {
 `, clientMachine, storePath, agentID, storeType)
 }
 
+// testAccCertStorePath returns a unique store path for storeType, in the path format the store types'
+// tests already use (see testAccCertStoreConfig, which is the other place that knows the difference).
+// name is a short, test-specific label that ends up in the path.
+func testAccCertStorePath(storeType, name string) string {
+	if strings.HasPrefix(strings.ToLower(storeType), "k8s") {
+		return fmt.Sprintf("default/%s-%d", name, time.Now().UnixNano())
+	}
+	return fmt.Sprintf("/%s-%d", name, time.Now().UnixNano())
+}
+
+// testAccCertStoreCredentialsAvailable reports whether testAccCertStoreConfig can build a store for
+// storeType that the lab's orchestrator can reach: a kubeconfig was supplied or the lab uses in-cluster pod
+// identity for the K8S store types (see k8sCredentialsAvailable); any other store type needs nothing here.
+func testAccCertStoreCredentialsAvailable(storeType string) bool {
+	if strings.HasPrefix(strings.ToLower(storeType), "k8s") {
+		return k8sCredentialsAvailable()
+	}
+	return true
+}
+
+// testAccCertStoreConfigWithSchedule is testAccCertStoreConfig with inventory_schedule set to schedule
+// (for example "1m" or "Daily at 12:00:00"). It adds one line to the generated resource, so it follows
+// whatever testAccCertStoreConfig generates for the store type.
+func testAccCertStoreConfigWithSchedule(storeType, clientMachine, agentID, storePath, schedule string) string {
+	const header = "resource \"keyfactor_certificate_store\" \"test\" {\n"
+	cfg := testAccCertStoreConfig(storeType, clientMachine, agentID, storePath)
+	return strings.Replace(cfg, header, header+fmt.Sprintf("  inventory_schedule = %q\n", schedule), 1)
+}
+
 func testAccCertStoreConfigWithInventory(storeType, clientMachine, agentID, storePath string) string {
 	stLower := strings.ToLower(storeType)
 	if strings.HasPrefix(stLower, "k8s") {

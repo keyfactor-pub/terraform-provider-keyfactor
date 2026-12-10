@@ -316,7 +316,7 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 					"Not set (the default): the wait is bounded by `deployment_timeout` (default `\"" + defaultDeploymentTimeoutString + "\"`). " +
 					"`0` skips the wait and the verification entirely (fire-and-forget): the job is submitted, the deployment is recorded with `deployment_status = \"pending\"` and a warning says verification was skipped, and a destroy submits the removal job and drops the deployment from state without waiting for it. " +
 					"A value greater than `0` waits up to that many seconds; if the wait expires, create and update record the deployment with `deployment_status = \"pending\"` and a warning (as with `deployment_timeout`), and destroy proceeds with a warning instead of failing, so the deployment is dropped from state although the removal is not confirmed. " +
-					"`fail_on_job_failure` applies only while create or update follows the job, so it has no effect with `0` or when this wait ends before the job has failed: the deployment is recorded with `deployment_status = \"pending\"`, and a job that Command later reports as finally failed is never an error. A later refresh may record it as `deployment_status = \"failed\"` with a warning that names the job and its message.",
+					"`fail_on_job_failure` applies only while create or update follows the job, so it has no effect with `0` or when this wait ends before the job has failed: the deployment is recorded with `deployment_status = \"pending\"`, and a job that Command later reports as finally failed is never an error. The next refresh that finds the job finally failed (and the certificate not listed for the store) records it as `deployment_status = \"failed\"` with a warning that names the job and its message.",
 			},
 			"inventory_confirmed": {
 				Type:     types.BoolType,
@@ -338,7 +338,7 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 					"On create nothing is recorded in state (the next apply checks the store first, adopts the certificate if it landed, or submits the job again); on update the previous state is kept. " +
 					"If `false` or not set (the default), the deployment is recorded in state with `deployment_status = \"failed\"` and a warning that names the job and its message, so the failure is visible without blocking the apply; a Command admin may retry the job. " +
 					"A job that failed but that Command will retry is not a failure: it stays `pending`. " +
-					"It applies only while create or update follows the job. When the wait is skipped (`max_inventory_wait = 0`) or ends before the job has failed (`deployment_timeout`, or a bounded `max_inventory_wait`, expires), the deployment is recorded with `deployment_status = \"pending\"` and a job that fails afterwards is never an error; a later refresh may record it as `deployment_status = \"failed\"` with a warning. " +
+					"It applies only while create or update follows the job. When the wait is skipped (`max_inventory_wait = 0`) or ends before the job has failed (`deployment_timeout`, or a bounded `max_inventory_wait`, expires), the deployment is recorded with `deployment_status = \"pending\"` and a job that fails afterwards is never an error; the next refresh that finds the job finally failed (and the certificate not listed for the store) records it as `deployment_status = \"failed\"` with a warning. " +
 					"This setting does not apply to destroy: a removal job that fails always makes destroy fail and keeps the deployment in state.",
 			},
 			"deployment_status": {
@@ -346,7 +346,7 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 				Computed: true,
 				Description: "Whether the deployment is confirmed in the store: `confirmed` (the certificate was seen in the store, by its locations or the store inventory), " +
 					"`pending` (the job was submitted but is not confirmed yet: it is queued or being retried, the wait ended first, or it succeeded but the entry is not listed) or " +
-					"`failed` (Command reports the deployment job as finally failed). A refresh moves a `pending` or `failed` deployment to `confirmed` as soon as the certificate is listed. " +
+					"`failed` (Command reports the deployment job as finally failed). A refresh moves a `pending` or `failed` deployment to `confirmed` as soon as the certificate is listed, and a `pending` one to `failed` when its job has finally failed and the certificate is not listed. " +
 					"Job success alone never confirms a deployment, because some orchestrators report success for an entry they do not keep.",
 			},
 			"last_job_id": {
@@ -358,7 +358,8 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 			"last_job_history_id": {
 				Type:     types.Int64Type,
 				Computed: true,
-				Description: "The job history record ID that a refresh measures store inventory freshness against: the record of the deployment job once it has completed. " +
+				Description: "The job history record ID that a refresh measures store inventory freshness against: the record of the deployment job, set once the job has completed (it succeeded or finally failed). " +
+					"It is not set while the job is queued, running or being retried, for example after `max_inventory_wait = 0` or a wait that ended first; the next refresh that finds the job completed sets it. " +
 					"A certificate that is not listed for its store is reported as removed only if a successful inventory job of the store with a newer record ID also lacks it. " +
 					"For a deployment created by an earlier provider version it is set by the first refresh after the upgrade.",
 			},

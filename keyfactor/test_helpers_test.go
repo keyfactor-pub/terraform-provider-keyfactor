@@ -1996,6 +1996,10 @@ func testCheckCertPEMKeyType(resourceName, attrName, keyType, curve string) sdkr
 	}
 }
 
+// rootFirstP7BLeafCN is the common name of the leaf certificate in the committed
+// certificate_resource_csr_rootfirst cassette (and of the CSR the test sends).
+const rootFirstP7BLeafCN = "tf-unit-csr-p7bbug.example.com"
+
 // generateRootFirstP7BCassette writes a fully synthetic VCR cassette for a CSR
 // certificate resource test where the Certificates/Download endpoint returns a
 // root-first P7B (CA cert first, end-entity second).
@@ -2005,12 +2009,16 @@ func testCheckCertPEMKeyType(resourceName, attrName, keyType, curve string) sdkr
 // CA. testCheckCertPEMIsLeaf will FAIL against the buggy code and PASS after
 // the fix.
 //
-// Returns the leaf CN so callers can configure the Terraform resource correctly.
+// Returns the leaf CN (always rootFirstP7BLeafCN) so callers can configure the Terraform resource correctly.
+//
+// The cassette is generated with fresh keys, so every run writes a different file. A normal test run therefore does NOT
+// call this: it replays the committed cassette, which carries the same leaf CN. Regenerate it on purpose with
+// REGENERATE_SYNTHETIC_CASSETTES=1 (make testunit-regenerate-synthetic) and commit the result.
 func generateRootFirstP7BCassette(t *testing.T, cassettePath string) string {
 	t.Helper()
 
 	const certID = 9999
-	const leafCN = "tf-unit-csr-p7bbug.example.com"
+	const leafCN = rootFirstP7BLeafCN
 
 	// Generate CA and leaf certs.
 	caKey, err := rsa.GenerateKey(rand.Reader, 2048)

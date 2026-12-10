@@ -1871,9 +1871,13 @@ func TestUnitKeyfactorCertificateResource_CSR_RootFirstChain(t *testing.T) {
 	cassetteName := "certificate_resource_csr_rootfirst"
 	cassettePath := filepath.Join("testdata", "cassettes", cassetteName)
 
-	// Always regenerate the synthetic cassette : it is built from Go crypto,
-	// not recorded from a real lab.
-	leafCN := generateRootFirstP7BCassette(t, cassettePath)
+	// The cassette is synthetic (built from Go crypto, not recorded from a lab) and is COMMITTED: the test replays it.
+	// Writing it on every run rewrote a tracked file with fresh keys each time, so it is regenerated only on request
+	// (REGENERATE_SYNTHETIC_CASSETTES=1, make testunit-regenerate-synthetic); the leaf CN is the same either way.
+	leafCN := rootFirstP7BLeafCN
+	if os.Getenv("REGENERATE_SYNTHETIC_CASSETTES") == "1" {
+		leafCN = generateRootFirstP7BCassette(t, cassettePath)
+	}
 	csr := generateSimpleCSR(t, leafCN)
 
 	factories, cleanup := newVCRProviderFactories(t, cassetteName)

@@ -70,8 +70,9 @@ type deploymentTracking struct {
 	// JobID is the last management job submitted (or adopted after 0xA011000D) for the deployment.
 	JobID string
 	// HistoryID is the JobHistory row id Read measures inventory freshness against: the add job's own
-	// row once it exists, or, for a deployment created before job tracking, the newest successful
-	// inventory row at the first refresh after the upgrade.
+	// row once the job has COMPLETED (succeeded or finally failed; zero while it is queued, running or being
+	// retried, see storeJobWait.tracking), or, for a deployment created before job tracking or one that adopted
+	// a certificate that was already in the store, the newest successful inventory row at the first refresh.
 	HistoryID int64
 }
 
@@ -363,9 +364,16 @@ func (w *storeJobWait) run(ctx context.Context, timeout time.Duration, policy wa
 }
 
 // tracking is the job-tracking state to record after the wait.
+//
+// The history row is recorded only once the job has completed (it succeeded or finally failed): that row is the
+// freshness baseline of Read, and a recorded row also tells Read that the job has been dealt with. A wait that ends
+// while the job is queued, running or being retried (a bounded wait that expired, or Ctrl-C) records no row, so the
+// next refresh looks at the job again (evaluateDeploymentOnRead does that while no row is recorded) and records its
+// outcome: a later final failure becomes deployment_status "failed", and a later success is confirmed through the
+// store contents as usual. Recording the row of a job that is still running would hide that outcome for good.
 func (w *storeJobWait) tracking(status string) deploymentTracking {
 	t := deploymentTracking{Status: status, JobID: w.jobID}
-	if w.Row != nil {
+	if w.Row != nil && (w.Phase == jobPhaseSucceeded || w.Phase == jobPhaseFailed) {
 		t.HistoryID = w.Row.JobHistoryId
 	}
 	return t

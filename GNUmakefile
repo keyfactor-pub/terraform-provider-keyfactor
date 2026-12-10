@@ -422,15 +422,18 @@ KEYFACTOR_K8S_CREDENTIALS_FILE ?= $(HOME)/GolandProjects/terraform-keyfactor-pro
 # The retired int25-4-1 lab ran the suite in ~117m.
 INT_TIMEOUT ?= 480m
 
+# The env files of the labs (kfclab) assign plain variables without `export`, so the targets below source them with
+# `set -a` for the variables to reach `go test` (a bare `.` leaves them unexported and every test skips with
+# "KEYFACTOR_HOSTNAME must be set").
 testint:
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) TF_ACC=1 go test ./keyfactor/ -run "TestInt" -v $(TESTARGS) -timeout $(INT_TIMEOUT)
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) TF_ACC=1 go test ./keyfactor/ -run "TestInt" -v $(TESTARGS) -timeout $(INT_TIMEOUT)
 
 testint-check:
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) TF_ACC=1 go test ./keyfactor/ -run "TestInt" -v -count=1 -timeout $(INT_TIMEOUT)
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) TF_ACC=1 go test ./keyfactor/ -run "TestInt" -v -count=1 -timeout $(INT_TIMEOUT)
 
 testint-run:
 	@if [ -z "$(TEST_NAME)" ]; then echo "Usage: make testint-run TEST_NAME=TestIntFoo"; exit 1; fi
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) TF_ACC=1 go test ./keyfactor/ -run "$(TEST_NAME)" -v -count=1 -timeout $(INT_TIMEOUT)
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) TF_ACC=1 go test ./keyfactor/ -run "$(TEST_NAME)" -v -count=1 -timeout $(INT_TIMEOUT)
 
 testint-debug:
 	@if [ -z "$(TEST_NAME)" ]; then echo "Usage: make testint-debug TEST_NAME=TestIntFoo"; exit 1; fi

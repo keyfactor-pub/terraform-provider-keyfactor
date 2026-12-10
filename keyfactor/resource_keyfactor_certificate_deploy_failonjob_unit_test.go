@@ -136,3 +136,42 @@ func TestUnitDeploymentCreate_FailOnJobFailureWithSkippedOrExpiredWaitDoesNotErr
 		})
 	}
 }
+
+// "A removal job that fails always makes destroy fail" holds only for a removal job that destroy FOLLOWS. With
+// max_inventory_wait = 0 destroy submits the job and follows nothing, and a bounded max_inventory_wait that expires
+// before the job has failed drops the deployment with a warning: in both a removal job that fails afterwards is not
+// reported, and the deployment leaves state. (The followed case is
+// TestUnitDeploymentDelete_DefiniteFailureAlwaysErrorsAndKeepsState.)
+func TestUnitDeploymentDelete_RemovalJobThatDestroyDoesNotFollowIsNotReported(t *testing.T) {
+	tests := []struct {
+		name     string
+		maxWait  int64
+		followed bool
+		warning  string
+	}{
+		{"max_inventory_wait = 0 follows nothing", 0, false, "verification was skipped"},
+		{"a bounded max_inventory_wait that expires first", 1, true, "was not confirmed within 1 seconds"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &jobFake{}
+			f.listCertificate()                                            // the certificate is still in the store when the wait ends
+			f.onSubmit = func(f *jobFake, kind, id string) { f.queue(id) } // the removal job has not run yet
+			st := deleteState()
+			st.MaxInventoryWait = types.Int64{Value: tc.maxWait}
+			st.DeploymentTimeout = types.String{Value: "30m"} // replaced by max_inventory_wait, never reached
+
+			resp := deleteWith(t, context.Background(), f.server(t), st)
+
+			require.False(t, resp.Diagnostics.HasError(), "destroy must not fail on a removal job it does not follow: %v", resp.Diagnostics)
+			assert.True(t, resp.State.Raw.IsNull(), "the deployment leaves state although the removal is not confirmed")
+			assert.Contains(t, allWarnings(t, resp), tc.warning)
+			assert.Equal(t, 1, f.postCount("Remove"))
+			if tc.followed {
+				assert.NotZero(t, f.polls, "the bounded wait followed the job until it expired")
+			} else {
+				assert.Zero(t, f.polls, "max_inventory_wait = 0 does not follow the removal job")
+			}
+		})
+	}
+}

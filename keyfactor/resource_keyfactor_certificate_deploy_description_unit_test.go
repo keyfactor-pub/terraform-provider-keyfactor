@@ -29,10 +29,23 @@ func TestUnitDeploymentDescription_FailOnJobFailureAppliesOnlyToAFollowedJob(t *
 	// What fail_on_job_failure does govern is still said.
 	assert.Contains(t, schema.Attributes["fail_on_job_failure"].Description, "makes create or update fail with an error")
 
-	// last_job_history_id is recorded once the job has completed, and the description says so.
+	// last_job_history_id is recorded once the job has completed, and the description says so. A deployment with no job
+	// (created by an earlier provider version, or one that adopted a certificate already in the store) gets it from the
+	// first refresh.
 	hist := schema.Attributes["last_job_history_id"].Description
 	assert.Contains(t, hist, "set once the job has completed")
 	assert.Contains(t, hist, "not set while the job is queued, running or being retried")
+	assert.Contains(t, hist, "adopted a certificate that was already in the store")
+	assert.Contains(t, hist, "newest successful inventory job of the store")
+
+	// fail_on_job_failure does not claim that a failed removal job always fails destroy: destroy fails on the removal job
+	// only when it follows it. With max_inventory_wait = 0 it does not, and a bounded wait that expires drops the
+	// deployment with a warning (see Delete).
+	fail := schema.Attributes["fail_on_job_failure"].Description
+	assert.Contains(t, fail, "A removal job that destroy follows and that fails always makes destroy fail")
+	assert.Contains(t, fail, "destroy does not follow the removal job with `max_inventory_wait = 0`")
+	assert.Contains(t, fail, "drops the deployment from state with a warning")
+	assert.NotContains(t, fail, "a removal job that fails always makes destroy fail and keeps the deployment in state.")
 
 	// The resource description repeats the rule where it mentions the error.
 	md := schema.MarkdownDescription

@@ -339,7 +339,7 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 					"If `false` or not set (the default), the deployment is recorded in state with `deployment_status = \"failed\"` and a warning that names the job and its message, so the failure is visible without blocking the apply; a Command admin may retry the job. " +
 					"A job that failed but that Command will retry is not a failure: it stays `pending`. " +
 					"It applies only while create or update follows the job. When the wait is skipped (`max_inventory_wait = 0`) or ends before the job has failed (`deployment_timeout`, or a bounded `max_inventory_wait`, expires), the deployment is recorded with `deployment_status = \"pending\"` and a job that fails afterwards is never an error; the next refresh that finds the job finally failed (and the certificate not listed for the store) records it as `deployment_status = \"failed\"` with a warning. " +
-					"This setting does not apply to destroy: a removal job that fails always makes destroy fail and keeps the deployment in state.",
+					"This setting does not apply to destroy. A removal job that destroy follows and that fails always makes destroy fail and keeps the deployment in state; but destroy does not follow the removal job with `max_inventory_wait = 0`, and a bounded `max_inventory_wait` that expires before the job has failed drops the deployment from state with a warning, so a removal job that fails after that is not reported.",
 			},
 			"deployment_status": {
 				Type:     types.StringType,
@@ -361,7 +361,7 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 				Description: "The job history record ID that a refresh measures store inventory freshness against: the record of the deployment job, set once the job has completed (it succeeded or finally failed). " +
 					"It is not set while the job is queued, running or being retried, for example after `max_inventory_wait = 0` or a wait that ended first; the next refresh that finds the job completed sets it. " +
 					"A certificate that is not listed for its store is reported as removed only if a successful inventory job of the store with a newer record ID also lacks it. " +
-					"For a deployment created by an earlier provider version it is set by the first refresh after the upgrade.",
+					"For a deployment created by an earlier provider version, and for one that adopted a certificate that was already in the store (no job was submitted), it is set by the first refresh to the newest successful inventory job of the store.",
 			},
 		},
 		Description: "Used to schedule a certificate deployment(" +

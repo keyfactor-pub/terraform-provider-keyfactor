@@ -95,6 +95,10 @@ type mgmtProbe struct {
 	storeID string
 	results map[string]string
 	order   []string
+	// alias is the entry alias the store type needs for an Add, if any (PROBE_ALIAS).
+	alias string
+	// directStores are the stores created with the API, deleted at the end.
+	directStores []string
 }
 
 func (p *mgmtProbe) set(key, value string) {
@@ -322,4 +326,311 @@ func (p *mgmtProbe) probeRemove() {
 	}
 	listed, _, err := deployIntListed(p.lab.client, p.certID, p.storeID)
 	p.set("cleanup.certificate_still_listed", fmt.Sprintf("%v (read error: %v)", listed, err))
+}
+
+// ---------------------------------------------------------------------------
+// TestProbe_StoreScheduleCause: what gives a store an inventory schedule?
+// ---------------------------------------------------------------------------
+
+// TestProbe_StoreScheduleCause separates the possible causes of a store's inventory schedule: the store type, the
+// request that creates the store (the provider's, or the API's with and without an InventorySchedule field), and the
+// Schedule field of our Add and Remove requests (a non-immediate ExactlyOnce schedule, then Immediate). It runs only
+// with PROBE_STORE_SCHEDULE_CAUSE=1 (make api-probe-store-schedule-cause KEYFACTOR_ENV_FILE=<env file>), and removes
+// everything it creates. The store type is the one discoverStoreTypeForAgent picks (KEYFACTOR_CERTIFICATE_STORE_TYPE
+// pins it); PROBE_ALIAS gives the entry alias the store type needs, if any (K8SPKCS12 wants "pfx/<name>").
+//
+// Parts, each recorded as "PROBE key=value" lines:
+//
+//	create.provider.*   the store the provider created with inventory_schedule unset: is there a schedule?
+//	create.direct_*.*   stores created with POST /CertificateStores with no InventorySchedule field, with
+//	                    "InventorySchedule":{} (what the provider sends) and with "InventorySchedule":null
+//	clear.*             the provider's inventory_schedule = "" takes the schedule off; does it stay off?
+//	add_exactly_once, remove_exactly_once, add_immediate, remove_immediate
+//	                    each starts from a store with no schedule: the request's HTTP answer, whether a schedule was
+//	                    assigned at the request and after the job, and whether an inventory ran after the job
+func TestProbe_StoreScheduleCause(t *testing.T) {
+	if os.Getenv("PROBE_STORE_SCHEDULE_CAUSE") != "1" {
+		t.Skip("investigation probe: run it with make api-probe-store-schedule-cause KEYFACTOR_ENV_FILE=<env file>")
+	}
+	lab := newDeployIntLab(t, "probe")
+	unset := lab.certConfig + "\n" + lab.storeConfig("")
+	clearSchedule := lab.certConfig + "\n" + testAccCertStoreConfigWithSchedule(lab.storeType, lab.clientMachine, lab.agentID, lab.storePath, "")
+
+	p := &mgmtProbe{t: t, lab: lab, results: map[string]string{}, alias: os.Getenv("PROBE_ALIAS")}
+	defer p.report()
+	defer p.deleteDirectStores()
+
+	probeStep := func(label string, run func()) resource.TestStep {
+		return resource.TestStep{
+			PreConfig: func() {
+				p.set("lab.store_type", lab.storeType)
+				before := p.snapshot(label + ": at the start of the step (after the previous apply and refresh)")
+				p.set(label+".start_schedule", fmt.Sprintf("%v (%s)", before.ScheduleSet, before.Schedule))
+				run()
+			},
+			// The request may give the store a schedule; this apply takes it off again (and the plan after it is empty).
+			Config: clearSchedule,
+		}
+	}
+	in := func(day time.Duration) *api.InventorySchedule {
+		return &api.InventorySchedule{ExactlyOnce: &api.InventoryOnce{Time: time.Now().UTC().Add(day).Format("2006-01-02T15:04:05Z")}}
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: unset,
+				Check: func(s *terraform.State) error {
+					var err error
+					if p.certID, p.storeID, err = probeIDs(s); err != nil {
+						return err
+					}
+					p.set("lab.store_type", lab.storeType)
+					first := p.snapshot("create.provider: store created by the provider, inventory_schedule unset")
+					p.set("create.provider.schedule", fmt.Sprintf("%v (%s)", first.ScheduleSet, first.Schedule))
+					p.set("create.provider.scheduled_jobs", fmt.Sprint(len(first.ScheduledJobs)))
+					p.set("create.provider.store_inventory_job_id", fmt.Sprintf("%q", first.StoreJobID))
+					p.createDirectStores()
+					return nil
+				},
+			},
+			{
+				// The provider's inventory_schedule = "" (an empty schedule sent on update).
+				Config: clearSchedule,
+				Check: func(*terraform.State) error {
+					after := p.snapshot("clear: after inventory_schedule = \"\"")
+					p.set("clear.schedule", fmt.Sprintf("%v (%s)", after.ScheduleSet, after.Schedule))
+					p.set("clear.scheduled_jobs", fmt.Sprint(len(after.ScheduledJobs)))
+					return nil
+				},
+			},
+			probeStep("add_exactly_once", func() {
+				p.mgmt("add_exactly_once", "CertificateStores/Certificates/Add", p.addRequestWith(in(2*time.Minute)))
+			}),
+			probeStep("remove_exactly_once", func() {
+				p.mgmt("remove_exactly_once", "CertificateStores/Certificates/Remove", p.removeRequestWith(in(2*time.Minute)))
+			}),
+			probeStep("add_immediate", func() {
+				p.mgmt("add_immediate", "CertificateStores/Certificates/Add", p.addRequestWith(&api.InventorySchedule{Immediate: boolToPointer(true)}))
+			}),
+			probeStep("remove_immediate", func() {
+				p.mgmt("remove_immediate", "CertificateStores/Certificates/Remove", p.removeRequestWith(&api.InventorySchedule{Immediate: boolToPointer(true)}))
+				if listed, _, err := deployIntListed(lab.client, p.certID, p.storeID); err != nil || listed {
+					p.t.Logf("cleanup: the certificate is still listed (%v, %v): removing it", listed, err)
+					p.mgmt("cleanup_remove", "CertificateStores/Certificates/Remove", p.removeRequestWith(&api.InventorySchedule{Immediate: boolToPointer(true)}))
+				}
+			}),
+			{
+				// After the last apply: the schedule is off, and the provider's refresh did not put one back.
+				Config: clearSchedule,
+				Check: func(*terraform.State) error {
+					after := p.snapshot("final: after the last apply and refresh")
+					p.set("final.schedule", fmt.Sprintf("%v (%s)", after.ScheduleSet, after.Schedule))
+					listed, _, err := deployIntListed(lab.client, p.certID, p.storeID)
+					p.set("final.certificate_still_listed", fmt.Sprintf("%v (read error: %v)", listed, err))
+					return nil
+				},
+			},
+		},
+	})
+}
+
+// TestProbe_StoreCreateCause is the first part of TestProbe_StoreScheduleCause on its own: a store created by the
+// provider with inventory_schedule unset, then stores created with POST /CertificateStores with no InventorySchedule
+// field, with {} and with null. Run it with PROBE_STORE_CREATE_CAUSE=1 (make api-probe-store-create-cause).
+func TestProbe_StoreCreateCause(t *testing.T) {
+	if os.Getenv("PROBE_STORE_CREATE_CAUSE") != "1" {
+		t.Skip("investigation probe: run it with make api-probe-store-create-cause KEYFACTOR_ENV_FILE=<env file>")
+	}
+	lab := newDeployIntLab(t, "probe")
+	p := &mgmtProbe{t: t, lab: lab, results: map[string]string{}}
+	defer p.report()
+	defer p.deleteDirectStores()
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{{
+			Config: lab.storeConfig(""),
+			Check: func(s *terraform.State) error {
+				store, ok := s.RootModule().Resources[deployIntStore]
+				if !ok || store.Primary == nil {
+					return fmt.Errorf("the store is not in the state")
+				}
+				p.storeID = store.Primary.ID
+				p.set("lab.store_type", lab.storeType)
+				first := p.snapshot("create.provider: store created by the provider, inventory_schedule unset")
+				p.set("create.provider.schedule", fmt.Sprintf("%v (%s)", first.ScheduleSet, first.Schedule))
+				p.set("create.provider.scheduled_jobs", fmt.Sprint(len(first.ScheduledJobs)))
+				p.set("create.provider.store_inventory_job_id", fmt.Sprintf("%q", first.StoreJobID))
+				p.createDirectStores()
+				return nil
+			},
+		}},
+	})
+}
+
+// directStoreIDs are the stores the probe created with the API, to be deleted at the end.
+func (p *mgmtProbe) addRequestWith(schedule *api.InventorySchedule) *api.AddCertificateToStore {
+	return &api.AddCertificateToStore{
+		CertificateId:     p.certID,
+		CertificateStores: &[]api.CertificateStore{{CertificateStoreId: p.storeID, Alias: p.alias, IncludePrivateKey: true}},
+		InventorySchedule: schedule,
+	}
+}
+
+func (p *mgmtProbe) removeRequestWith(schedule *api.InventorySchedule) *api.RemoveCertificateFromStore {
+	alias := p.alias
+	if listed, a, err := deployIntListed(p.lab.client, p.certID, p.storeID); err == nil && listed && a != "" {
+		alias = a
+	}
+	return &api.RemoveCertificateFromStore{
+		CertificateStores: &[]api.CertificateStore{{CertificateStoreId: p.storeID, Alias: alias}},
+		InventorySchedule: schedule,
+	}
+}
+
+// mgmt sends a management request on a store that has no schedule and records, for it: the answer, the schedule at the
+// request and after the job, the scheduled jobs, and whether an inventory ran after the job.
+func (p *mgmtProbe) mgmt(key, endpoint string, payload interface{}) {
+	before := p.snapshot(key + ": before")
+	p.set(key+".schedule_before", fmt.Sprintf("%v (%s)", before.ScheduleSet, before.Schedule))
+	status, body := p.send(key, endpoint, payload)
+	atRequest := p.snapshot(key + ": right after the request")
+	p.set(key+".schedule_at_request", fmt.Sprintf("%v (%s)", atRequest.ScheduleSet, atRequest.Schedule))
+	p.set(key+".scheduled_jobs_at_request", fmt.Sprintf("%d %v", len(atRequest.ScheduledJobs), atRequest.ScheduledJobs))
+	p.follow(key, jobIDs(status, body), before)
+}
+
+// createDirectStores creates stores with POST /CertificateStores through the go client, with the same request fields as the
+// provider (see the redacted TRACE log of the provider-created store) but for the InventorySchedule field: left out, and
+// {} (what the provider sends when inventory_schedule is unset). It records whether each has a schedule right after
+// creation and a minute later. (A JSON null cannot be sent through the go client; it omits a nil schedule.)
+//
+// The property set is the one testAccCertStoreConfig gives a K8S store; it is not store-type neutral, which is fine for a
+// probe that only ever runs against the K8S store types of kfclab.
+func (p *mgmtProbe) createDirectStores() {
+	t, c := p.t, p.lab.client
+	src, err := c.GetCertificateStoreByID(p.storeID)
+	if err != nil {
+		t.Logf("create.direct: cannot read the provider's store: %v", err)
+		return
+	}
+	props := map[string]interface{}{"KubeSecretType": "tls", "ServerUseSsl": "true", "ServerUsername": "kubeconfig"}
+	var password *api.UpdateStorePasswordConfig
+	if strings.EqualFold(p.lab.storeType, "k8spkcs12") {
+		props["KubeSecretType"] = "pkcs12"
+		props["CertificateDataFieldName"] = "pfx"
+		password = createPasswordConfig("Tftest123456")
+	}
+	variants := []struct {
+		name     string
+		schedule *api.InventorySchedule
+	}{
+		{"omit", nil},
+		{"empty_object", &api.InventorySchedule{}},
+	}
+	for _, v := range variants {
+		key := "create.direct_" + v.name
+		f, no := false, false
+		empty := ""
+		created, err := c.CreateStore(&api.CreateStoreFctArgs{
+			ClientMachine:         src.ClientMachine,
+			StorePath:             testAccCertStorePath(p.lab.storeType, "tf-int-test-deploy-probe-direct-"+v.name),
+			CertStoreType:         src.CertStoreType,
+			Approved:              &f,
+			CreateIfMissing:       &no,
+			Properties:            props,
+			AgentId:               p.lab.agentID,
+			AgentAssigned:         &f,
+			ContainerName:         &empty,
+			InventorySchedule:     v.schedule,
+			SetNewPasswordAllowed: &f,
+			Password:              password,
+		})
+		if err != nil {
+			t.Logf("%s: CreateStore (InventorySchedule field: %s) failed: %v", key, v.name, err)
+			p.set(key+".error", err.Error())
+			continue
+		}
+		t.Logf("%s: CreateStore (InventorySchedule field: %s) -> store %s", key, v.name, created.Id)
+		p.directStores = append(p.directStores, created.Id)
+		sched, what, rerr := deployIntScheduleSet(c, created.Id)
+		p.set(key+".schedule", fmt.Sprintf("%v (%s, read error: %v)", sched, what, rerr))
+		p.set(key+".store_inventory_job_id", fmt.Sprintf("%q", created.CertStoreInventoryJobId))
+	}
+	// Variants the go client cannot send (it omits a nil pointer and always serializes a set one): an explicit JSON
+	// null, and an empty schedule that says Immediate is false. The same fields as above, posted as raw JSON.
+	propsJSON, _ := json.Marshal(props)
+	rawVariants := []struct {
+		name     string
+		schedule interface{}
+	}{
+		{"null", nil},
+		{"immediate_false", map[string]interface{}{"Immediate": false}},
+	}
+	for _, v := range rawVariants {
+		key := "create.direct_" + v.name
+		body := map[string]interface{}{
+			"AgentAssigned":         false,
+			"AgentId":               p.lab.agentID,
+			"Approved":              false,
+			"CertStoreType":         src.CertStoreType,
+			"ClientMachine":         src.ClientMachine,
+			"ContainerName":         "",
+			"CreateIfMissing":       false,
+			"InventorySchedule":     v.schedule,
+			"Properties":            string(propsJSON),
+			"SetNewPasswordAllowed": false,
+			"StorePath":             testAccCertStorePath(p.lab.storeType, "tf-int-test-deploy-probe-direct-"+v.name),
+		}
+		if password != nil {
+			body["Password"] = password
+		}
+		raw, status, err := commandHTTPDo(c, "POST", "CertificateStores", body)
+		text := strings.TrimSpace(string(raw))
+		if len(text) > 300 {
+			text = text[:300] + "..."
+		}
+		t.Logf("%s: POST CertificateStores (InventorySchedule: %s) -> HTTP %d %v", key, v.name, status, err)
+		p.set(key+".status", fmt.Sprint(status))
+		var created struct{ Id string }
+		if status < 200 || status > 299 || json.Unmarshal(raw, &created) != nil || created.Id == "" {
+			p.set(key+".body", text)
+			continue
+		}
+		p.directStores = append(p.directStores, created.Id)
+		sched, what, rerr := deployIntScheduleSet(c, created.Id)
+		p.set(key+".schedule", fmt.Sprintf("%v (%s, read error: %v)", sched, what, rerr))
+	}
+	time.Sleep(60 * time.Second)
+	for i, id := range p.directStores {
+		sched, what, rerr := deployIntScheduleSet(c, id)
+		jobs := 0
+		if store, err := getStoreIdentity(c, id); err == nil {
+			if js, err := listScheduledJobs(c, func(j api.ScheduledJob) bool { return strings.EqualFold(j.Target, store.target()) }, false); err == nil {
+				jobs = len(js)
+			}
+		}
+		p.set(fmt.Sprintf("create.direct_store_%d.after_a_minute", i+1), fmt.Sprintf("schedule %v (%s, read error: %v), scheduled jobs %d", sched, what, rerr, jobs))
+	}
+}
+
+// deleteDirectStores deletes the stores created with the API and verifies they are gone (Command 26 can answer 204
+// to a delete without deleting, so it checks and deletes again).
+func (p *mgmtProbe) deleteDirectStores() {
+	t, c := p.t, p.lab.client
+	for _, id := range p.directStores {
+		gone := false
+		for attempt := 1; attempt <= 4 && !gone; attempt++ {
+			if err := c.DeleteCertificateStore(id); err != nil {
+				t.Logf("cleanup: delete of store %s (attempt %d): %v", id, attempt, err)
+			}
+			time.Sleep(5 * time.Second)
+			if _, err := c.GetCertificateStoreByID(id); err != nil {
+				gone = true
+			}
+		}
+		t.Logf("cleanup: store %s gone: %v", id, gone)
+		p.set("cleanup.direct_store_"+id+".gone", fmt.Sprint(gone))
+	}
 }

@@ -508,6 +508,48 @@ api-probe-mgmt-job-schedule:
 	KEYFACTOR_K8S_CREDENTIALS_FILE=$(DEPLOY_K8S_CREDENTIALS_FILE) KEYFACTOR_K8S_IN_CLUSTER_AUTH=$(if $(DEPLOY_K8S_CREDENTIALS_FILE),,1) PROBE_MGMT_JOB_SCHEDULE=1 TF_ACC=1 \
 	go test ./keyfactor/ -run '^TestProbe_MgmtJobSchedule$$' -v -count=1 -timeout 60m
 
+# Investigation probe (not a test): what gives a store an inventory schedule? Separates the store type, the request that
+# creates the store (the provider's, and the API's with no InventorySchedule field, with {} and with null) and the
+# Schedule field of our Add and Remove requests (a non-immediate ExactlyOnce schedule, then Immediate), each from a
+# store with no schedule; records "PROBE key=value" lines and removes everything it creates (stores created with the
+# API are deleted and checked to be gone).
+#   KEYFACTOR_ENV_FILE is REQUIRED: there is no default lab. The store type is the one the agent offers
+#   (KEYFACTOR_CERTIFICATE_STORE_TYPE pins it); PROBE_ALIAS=pfx/<name> gives the alias a store type such as K8SPKCS12 needs.
+#   PROBE_TF_LOG=TRACE shows the provider's requests (the go client logs every request body, redacted, at TRACE).
+#   make api-probe-store-schedule-cause KEYFACTOR_ENV_FILE=~/.env_kfclab_kind
+PROBE_TF_LOG ?=
+api-probe-store-schedule-cause:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-probe-store-schedule-cause: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && \
+	KEYFACTOR_K8S_CREDENTIALS_FILE=$(DEPLOY_K8S_CREDENTIALS_FILE) KEYFACTOR_K8S_IN_CLUSTER_AUTH=$(if $(DEPLOY_K8S_CREDENTIALS_FILE),,1) PROBE_STORE_SCHEDULE_CAUSE=1 TF_ACC=1 $(if $(PROBE_TF_LOG),TF_LOG=$(PROBE_TF_LOG)) \
+	go test ./keyfactor/ -run '^TestProbe_StoreScheduleCause$$' -v -count=1 -timeout 120m
+
+# The first part of the probe above on its own and much faster: a store created by the provider with inventory_schedule
+# unset, then stores created with POST /CertificateStores with no InventorySchedule field, with {} (what the provider
+# sends) and with null; records whether each has a schedule right after creation and a minute later, and deletes them.
+#   make api-probe-store-create-cause KEYFACTOR_ENV_FILE=~/.env_kfclab_kind PROBE_TF_LOG=TRACE
+api-probe-store-create-cause:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-probe-store-create-cause: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && \
+	KEYFACTOR_K8S_CREDENTIALS_FILE=$(DEPLOY_K8S_CREDENTIALS_FILE) KEYFACTOR_K8S_IN_CLUSTER_AUTH=$(if $(DEPLOY_K8S_CREDENTIALS_FILE),,1) PROBE_STORE_CREATE_CAUSE=1 TF_ACC=1 $(if $(PROBE_TF_LOG),TF_LOG=$(PROBE_TF_LOG)) \
+	go test ./keyfactor/ -run '^TestProbe_StoreCreateCause$$' -v -count=1 -timeout 30m
+
+# Read-only: the certificate stores of a lab that have NO inventory schedule (none of Interval, Daily, ExactlyOnce,
+# Immediate), with their store type, client machine, orchestrator agent and whether an agent is assigned. Nothing is
+# modified. Usage: make api-list-stores-without-schedule KEYFACTOR_ENV_FILE=<env file>
+api-list-stores-without-schedule:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-list-stores-without-schedule: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	@set -a && . $(KEYFACTOR_ENV_FILE) && set +a && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
+		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
+		| jq -r '.access_token') && \
+	B="https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}" && \
+	get() { curl -sk "$$B/$$1" -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" -H "Authorization: Bearer $$TOKEN"; } && \
+	TYPES=$$(get CertificateStoreTypes | jq -c '[.[] | {key: (.StoreType|tostring), value: .ShortName}] | from_entries') && \
+	AGENTS=$$(get Agents | jq -c '[.[] | {key: .AgentId, value: .ClientMachine}] | from_entries') && \
+	echo "host: $$KEYFACTOR_HOSTNAME" && \
+	get "CertificateStores?certificateStoreQuery.returnLimit=1000" | jq -c --argjson types "$$TYPES" --argjson agents "$$AGENTS" \
+		'[.[] | select((.InventorySchedule == null) or ((.InventorySchedule.Interval == null) and (.InventorySchedule.Daily == null) and (.InventorySchedule.ExactlyOnce == null) and ((.InventorySchedule.Immediate // false) == false))) | {Id, type: ($$types[(.CertStoreType|tostring)] // .CertStoreType), ClientMachine, Storepath, agent: (if .AgentId == null then null else ($$agents[.AgentId] // .AgentId) end), AgentAssigned}] | (.[] | .), ("count: " + (length|tostring))'
+
 # Run all PAM integration tests
 testint-pam:
 	. $(KEYFACTOR_ENV_FILE) && TF_ACC=1 go test ./keyfactor/ -run "TestInt.*PAM" -v -count=1 -timeout 120m
@@ -1472,7 +1514,7 @@ api-get-cert-store:
 		-H "x-keyfactor-api-version: 1" \
 		-H "Authorization: Bearer $$TOKEN" | jq .
 
-.PHONY: release-harness release-harness-dev build release install test testacc testunit testunit-record testunit-record-one testunit-record-csr testunit-record-cert-import testunit-record-keytypes testunit-record-keytypes-pfx testunit-record-keytypes-csr testunit-record-application testunit-record-pam-provider testunit-record-pam-provider-type testunit-record-security-identity testunit-record-security-role testunit-record-cert-store-type testunit-record-cert-store-types testunit-record-cert-store-ds-guid testunit-record-agent-ds testunit-record-permission-set testunit-record-oauth-claim testunit-record-oauth-role testunit-record-oauth-role-ds testunit-record-oauth-role-claim-assoc testunit-record-enrollment-pattern testunit-record-application-schedules testunit-record-cert-authority testunit-record-cert-template testunit-record-cert-deploy testunit-record-template-role-binding testunit-record-template-role-binding-import testunit-record-cert-store-import testunit-record-oauth-role-import testunit-record-oauth-role-claim-assoc-import testunit-record-oauth-role-claim-assoc-multi testunit-record-oauth-role-nil testunit-record-oauth-claim-nil testunit-record-all testunit-check testunit-regenerate-synthetic testunit-ca testint testint-check testint-run testint-debug testint-debug-run testint-deploy-regression api-probe-mgmt-job-schedule testint-pam testint-ca testint-template testint-keytypes-pfx testint-keytypes-csr testint-oauth-access-token testint-ca-snapshot testint-ca-diff testall lint check vet fmtcheck fmt tag setversion vendor vendor-dev showlines api-list-applications api-list-cas api-get-ca api-list-cas-short api-update-ca api-ca-schema-diff api-ca-gap-fields api-get-application api-create-application api-update-application api-delete-application api-options-application api-list-pam-providers api-get-pam-provider api-delete-pam-provider api-list-pam-provider-types api-get-pam-provider-type api-delete-pam-provider-type api-list-templates api-get-template api-update-template api-list-certs api-get-cert api-download-cert api-inspect-cert-download api-recover-cert api-recover-cert-pfx api-inspect-cert-recover-pfx api-recover-cert-pem api-list-enrollment-patterns api-get-enrollment-pattern api-enroll-pfx-rsa api-enroll-pfx-rsa-2048 api-enroll-pfx-rsa-3072 api-enroll-pfx-rsa-4096 api-enroll-pfx-rsa-8192 api-enroll-pfx-ecc-p256 api-enroll-pfx-ecc-p384 api-enroll-pfx-ecc-p521 api-enroll-pfx-ecc-p256-both api-enroll-pfx-ecc-p384-both api-enroll-pfx-ecc-p521-both api-enroll-pfx-ecc-curve api-enroll-pfx-ecc-keylen api-enroll-pfx-ecc-nokey api-enroll-pfx-ed25519 api-enroll-pfx-ed448 api-enroll-pfx-ed25519-tmpl api-enroll-pfx-ed448-tmpl api-enroll-pfx-ed25519-both api-enroll-pfx-ed448-both api-enroll-pfx-ed25519-altkey api-enroll-pfx-ed448-altkey api-enroll-pfx-ed25519-255 api-enroll-pfx-ed25519-256 api-enroll-pfx-ed448-448 api-enroll-pfx-ed25519-v1 api-enroll-pfx-ed448-v1 api-check-cert-key api-list-agents
+.PHONY: release-harness release-harness-dev build release install test testacc testunit testunit-record testunit-record-one testunit-record-csr testunit-record-cert-import testunit-record-keytypes testunit-record-keytypes-pfx testunit-record-keytypes-csr testunit-record-application testunit-record-pam-provider testunit-record-pam-provider-type testunit-record-security-identity testunit-record-security-role testunit-record-cert-store-type testunit-record-cert-store-types testunit-record-cert-store-ds-guid testunit-record-agent-ds testunit-record-permission-set testunit-record-oauth-claim testunit-record-oauth-role testunit-record-oauth-role-ds testunit-record-oauth-role-claim-assoc testunit-record-enrollment-pattern testunit-record-application-schedules testunit-record-cert-authority testunit-record-cert-template testunit-record-cert-deploy testunit-record-template-role-binding testunit-record-template-role-binding-import testunit-record-cert-store-import testunit-record-oauth-role-import testunit-record-oauth-role-claim-assoc-import testunit-record-oauth-role-claim-assoc-multi testunit-record-oauth-role-nil testunit-record-oauth-claim-nil testunit-record-all testunit-check testunit-regenerate-synthetic testunit-ca testint testint-check testint-run testint-debug testint-debug-run testint-deploy-regression api-probe-mgmt-job-schedule api-probe-store-schedule-cause api-probe-store-create-cause api-list-stores-without-schedule testint-pam testint-ca testint-template testint-keytypes-pfx testint-keytypes-csr testint-oauth-access-token testint-ca-snapshot testint-ca-diff testall lint check vet fmtcheck fmt tag setversion vendor vendor-dev showlines api-list-applications api-list-cas api-get-ca api-list-cas-short api-update-ca api-ca-schema-diff api-ca-gap-fields api-get-application api-create-application api-update-application api-delete-application api-options-application api-list-pam-providers api-get-pam-provider api-delete-pam-provider api-list-pam-provider-types api-get-pam-provider-type api-delete-pam-provider-type api-list-templates api-get-template api-update-template api-list-certs api-get-cert api-download-cert api-inspect-cert-download api-recover-cert api-recover-cert-pfx api-inspect-cert-recover-pfx api-recover-cert-pem api-list-enrollment-patterns api-get-enrollment-pattern api-enroll-pfx-rsa api-enroll-pfx-rsa-2048 api-enroll-pfx-rsa-3072 api-enroll-pfx-rsa-4096 api-enroll-pfx-rsa-8192 api-enroll-pfx-ecc-p256 api-enroll-pfx-ecc-p384 api-enroll-pfx-ecc-p521 api-enroll-pfx-ecc-p256-both api-enroll-pfx-ecc-p384-both api-enroll-pfx-ecc-p521-both api-enroll-pfx-ecc-curve api-enroll-pfx-ecc-keylen api-enroll-pfx-ecc-nokey api-enroll-pfx-ed25519 api-enroll-pfx-ed448 api-enroll-pfx-ed25519-tmpl api-enroll-pfx-ed448-tmpl api-enroll-pfx-ed25519-both api-enroll-pfx-ed448-both api-enroll-pfx-ed25519-altkey api-enroll-pfx-ed448-altkey api-enroll-pfx-ed25519-255 api-enroll-pfx-ed25519-256 api-enroll-pfx-ed448-448 api-enroll-pfx-ed25519-v1 api-enroll-pfx-ed448-v1 api-check-cert-key api-list-agents
 .PHONY: tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate
 
 

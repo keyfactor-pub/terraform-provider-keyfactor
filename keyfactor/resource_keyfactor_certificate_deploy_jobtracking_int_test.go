@@ -107,11 +107,20 @@ func newDeployIntLab(t *testing.T, tag string) *deployIntLab {
 
 // storeConfig is the store with inventory_schedule = schedule (not written when schedule is empty).
 func (l *deployIntLab) storeConfig(schedule string) string {
-	if schedule == "" {
+	switch schedule {
+	case "":
 		return testAccCertStoreConfig(l.storeType, l.clientMachine, l.agentID, l.storePath)
+	case deployIntClearSchedule:
+		return testAccCertStoreConfigWithSchedule(l.storeType, l.clientMachine, l.agentID, l.storePath, "")
 	}
 	return testAccCertStoreConfigWithSchedule(l.storeType, l.clientMachine, l.agentID, l.storePath, schedule)
 }
+
+// deployIntClearSchedule, as the schedule of config or storeConfig, writes inventory_schedule = "": the provider's own
+// way to take the inventory schedule off a store (an empty schedule is sent on update). Command gives a store a daily
+// schedule when it is created through the API (v25) or when the first management request for it arrives (v26 and v25),
+// so a store has none only after this.
+const deployIntClearSchedule = "<none>"
 
 // config is the whole configuration: the certificate, the store (see storeConfig) and the deployment with the given
 // extra attribute lines.

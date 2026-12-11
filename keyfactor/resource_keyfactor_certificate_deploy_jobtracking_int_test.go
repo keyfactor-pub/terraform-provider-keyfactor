@@ -1,7 +1,6 @@
 package keyfactor
 
 import (
-	"context"
 	"fmt"
 	"regexp"
 	"sort"
@@ -567,36 +566,71 @@ func TestIntKeyfactorCertificateDeployment_DefaultFollowsJob(t *testing.T) {
 	})
 }
 
-// TestIntKeyfactorCertificateDeployment_ScheduleAddedLater: a deployment to a store that has no inventory
-// schedule of its own (the old "BothPaths" lifecycle, without hard-coding a store type), after which the store gets
-// one. Changing the store does not touch the deployment: nothing is submitted again and nothing is lost.
-func TestIntKeyfactorCertificateDeployment_ScheduleAddedLater(t *testing.T) {
+// TestIntKeyfactorCertificateDeployment_StoreScheduleChangesDoNotAffectDeployment: what the old "BothPaths"
+// lifecycle (a deployment to a store without an inventory schedule, which then gets one) can still mean. A store has no
+// schedule only after its schedule is taken off: Command gives a store created through the API a daily schedule (v25), and
+// the Add request that deploys the certificate gives one to a store that has none (v25 and v26). So the deployment is
+// created, the schedule is taken off, put back, and changed; none of this touches the deployment: nothing is submitted
+// again, nothing is recorded again, and the plan is empty each time.
+func TestIntKeyfactorCertificateDeployment_StoreScheduleChangesDoNotAffectDeployment(t *testing.T) {
 	lab := newDeployIntLab(t, "sched")
-	noSchedule := lab.config("", `deployment_timeout = "`+deployIntTimeout+`"`)
-	withSchedule := lab.config("30m", `deployment_timeout = "`+deployIntTimeout+`"`)
+	timeout := `deployment_timeout = "` + deployIntTimeout + `"`
+	deployed := lab.config("", timeout)
+	cleared := lab.config(deployIntClearSchedule, timeout)
+	added := lab.config("30m", timeout)
+	changed := lab.config("60m", timeout)
 
 	var created deployIntState
+	unchanged := func(wantSchedule string) resource.TestCheckFunc {
+		return resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(deployIntStore, "inventory_schedule", wantSchedule),
+			resource.TestCheckResourceAttr(deployIntResource, "deployment_status", "confirmed"),
+			resource.TestCheckResourceAttr(deployIntResource, "inventory_confirmed", "true"),
+			checkSameDeployment(&created),
+			func(*terraform.State) error {
+				row, err := deployIntJobRow(lab.client, created.JobID)
+				if err != nil || row == nil || row.JobHistoryId != created.HistoryID {
+					return fmt.Errorf("the deployment job's history row changed: %v (read error %v), want row %d", row, err, created.HistoryID)
+				}
+				return nil
+			},
+		)
+	}
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: noSchedule,
+				// Command gave the store a schedule when the certificate was added.
+				Config: deployed,
 				Check:  lab.checkConfirmed(&created),
 			},
 			{
-				Config: withSchedule,
+				// The schedule is taken off.
+				Config: cleared,
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(deployIntStore, "inventory_schedule", "30m"),
-					resource.TestCheckResourceAttr(deployIntResource, "deployment_status", "confirmed"),
-					resource.TestCheckResourceAttr(deployIntResource, "inventory_confirmed", "true"),
-					checkSameDeployment(&created),
+					unchanged(""),
+					func(*terraform.State) error {
+						set, what, err := deployIntScheduleSet(lab.client, created.StoreID)
+						if err != nil || set {
+							return fmt.Errorf("inventory_schedule = \"\" did not take the schedule off the store: %v (%s, read error %v)", set, what, err)
+						}
+						return nil
+					},
 				),
 			},
+			{Config: cleared, PlanOnly: true}, // ExpectEmptyPlan
 			{
-				// ExpectEmptyPlan.
-				Config:   withSchedule,
-				PlanOnly: true,
+				// A schedule is added.
+				Config: added,
+				Check:  unchanged("30m"),
 			},
+			{Config: added, PlanOnly: true},
+			{
+				// And changed.
+				Config: changed,
+				Check:  unchanged("60m"),
+			},
+			{Config: changed, PlanOnly: true},
 		},
 	})
 }
@@ -774,50 +808,97 @@ func TestIntKeyfactorCertificateDeployment_CombinedDriftRedeploys(t *testing.T) 
 	})
 }
 
-// TestIntKeyfactorCertificateDeployment_NoNewerInventoryIsNotDrift: the negative case. A certificate that Command no
-// longer lists for its store is NOT reported removed while no successful inventory job newer than last_job_history_id
-// has run; and the very same lab data, measured against the deployment's real (older) last_job_history_id, IS reported.
+// TestIntKeyfactorCertificateDeployment_NoNewerInventoryIsNotDrift: the negative case, end to end. A certificate
+// that is gone from its store is NOT reported removed while no inventory has run since: Command lists what the last
+// inventory saw, and only an inventory changes that. After an inventory the refresh reports the removal, the apply
+// redeploys, and the plan after it is empty (no redeploy loop).
 //
-// The case cannot be had by removing a certificate through Command and then refreshing, on these labs: every
-// management request makes Command inventory the store right away, and give the store a daily inventory schedule when
-// it has none (see logSchedule; clearing the schedule first changes nothing, the request sets it again), so the
-// inventory that shows the removal is always newer than the deployment's row. So the test takes the data from the
-// lab and the baseline from the question being asked:
+// Command inventories a store right after every management request, and gives the store a daily schedule when it has
+// none (see logSchedule), so the removal has to be made without that inventory:
 //
-//  1. a deployment is created and confirmed (last_job_history_id is the deployment job's row);
-//  2. the certificate is removed outside Terraform and the test waits until Command no longer lists it, after an
-//     inventory that ran after the removal job;
-//  3. evaluateDeploymentOnRead, the function Read decides with, is run against that live data (the certificate, the
-//     store's inventory and the orchestrator job history of Command) with three states:
-//     - last_job_history_id = the store's newest successful inventory row: no inventory is newer than it, so the
-//     deployment is kept with the "not been inventoried since" warning (the negative case);
-//     - the real last_job_history_id (older than that inventory): reported removed;
-//     - the real one, but not inventory_confirmed: kept (the other half of the rule);
-//  4. a real refresh, which uses the real last_job_history_id, drops the deployment from state (the plan creates it).
+//  1. a deployment is created and confirmed;
+//  2. the store's inventory_schedule is set to "": no schedule, no queued job (checked with Command);
+//  3. the certificate is removed through Command (Remove, Immediate) and, at once, the schedule is taken off again with
+//     a PUT of the store, which also drops the inventory job the request queued (an inventory job cannot be unscheduled
+//     on its own: POST /OrchestratorJobs/Unschedule refuses it). The request is built from the store's own attributes
+//     in the state, so it does not depend on the store type. The removal job completes, and for a few minutes no
+//     inventory runs; the test skips (saying so) if one does;
+//  4. refresh and plan: Command still lists the certificate (it lists what the last inventory saw), so the deployment is
+//     kept and the plan is empty;
+//  5. an inventory is triggered (POST /CertificateStores/Schedule, Immediate; it does not give the store a schedule);
+//     Command stops listing the certificate, and the refresh reports the deployment removed: the plan creates it;
+//  6. the apply redeploys (a new job); the next plan is empty.
 //
-// The deployment is gone from state after step 4, so the destroy at the end only removes the certificate and the store.
+// A refresh that finds the certificate absent from Command and no newer inventory (the "not been inventoried since"
+// warning of Read) cannot be reached this way, because Command only stops listing a certificate after an inventory,
+// and that inventory is newer than the deployment. That branch is covered by TestUnitDeploymentRead_NoNewerInventoryKeepsState.
 func TestIntKeyfactorCertificateDeployment_NoNewerInventoryIsNotDrift(t *testing.T) {
 	lab := newDeployIntLab(t, "nodrift")
-	cfg := lab.config("", `deployment_timeout = "`+deployIntTimeout+`"`)
+	timeout := `deployment_timeout = "` + deployIntTimeout + `"`
+	deployed := lab.config("", timeout)
+	cleared := lab.config(deployIntClearSchedule, timeout)
 
-	var first deployIntState
+	var first, redeployed deployIntState
+	var store map[string]string
+	var baseline int64
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: cfg,
-				Check:  lab.checkConfirmed(&first),
+				// 1.
+				Config: deployed,
+				Check: lab.checkConfirmed(&first, func(s *terraform.State) error {
+					var err error
+					store, err = deployIntStoreAttrs(s)
+					return err
+				}),
 			},
 			{
-				PreConfig: func() {
-					lab.logSchedule(t, first.StoreID, "after the deployment")
-					lab.removeAndAwaitInventory(t, first)
-					lab.logSchedule(t, first.StoreID, "after the removal")
-					lab.assertFreshnessRuleOnLiveData(t, first)
+				// 2. No schedule, no queued job.
+				Config: cleared,
+				Check: func(*terraform.State) error {
+					set, what, err := deployIntScheduleSet(lab.client, first.StoreID)
+					if err != nil || set {
+						return fmt.Errorf("inventory_schedule = \"\" did not take the schedule off the store: %v (%s, read error %v)", set, what, err)
+					}
+					if jobs := lab.storeScheduledJobs(first.StoreID); len(jobs) != 0 {
+						return fmt.Errorf("the store still has %d scheduled job(s) after its schedule was taken off: %v", len(jobs), jobs)
+					}
+					return nil
 				},
-				Config:             cfg,
+			},
+			{
+				// 3 and 4. The certificate is removed; nothing inventories the store; the deployment is kept.
+				PreConfig: func() { baseline = lab.removeWithoutInventory(t, first, store) },
+				Config:    cleared,
+				PlanOnly:  true,
+			},
+			{
+				// 5. An inventory: Command stops listing the certificate, the refresh reports the removal.
+				PreConfig:          func() { lab.triggerInventory(t, first, baseline) },
+				Config:             cleared,
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: true,
+			},
+			{
+				// 6. The apply redeploys. The store's schedule is left unset in the configuration from here: Command
+				// gives the store a schedule again when the certificate is added, and inventory_schedule = "" would
+				// then be drift.
+				Config: deployed,
+				Check: lab.checkConfirmed(&redeployed, func(*terraform.State) error {
+					if redeployed.JobID == first.JobID || redeployed.HistoryID <= first.HistoryID {
+						return fmt.Errorf("the deployment was not redeployed: job %s row %d, was job %s row %d", redeployed.JobID, redeployed.HistoryID, first.JobID, first.HistoryID)
+					}
+					if redeployed.CertID != first.CertID || redeployed.StoreID != first.StoreID {
+						return fmt.Errorf("the redeployment is of %d to %s, was %d to %s", redeployed.CertID, redeployed.StoreID, first.CertID, first.StoreID)
+					}
+					return nil
+				}),
+			},
+			{
+				// ExpectEmptyPlan: no redeployment loop.
+				Config:   deployed,
+				PlanOnly: true,
 			},
 		},
 	})
@@ -864,53 +945,138 @@ func (l *deployIntLab) awaitNewerInventory(t *testing.T, storeID string, row int
 	})
 }
 
-// assertFreshnessRuleOnLiveData runs the decision of Read (evaluateDeploymentOnRead) against what Command has for the
-// store right now, with three states of the deployment (see TestIntKeyfactorCertificateDeployment_NoNewerInventoryIsNotDrift).
-// The certificate is already gone from the store and Command no longer lists it.
-func (l *deployIntLab) assertFreshnessRuleOnLiveData(t *testing.T, st deployIntState) {
-	t.Helper()
-	ctx := context.Background()
-	newest, err := deployIntNewestInventoryRow(l.client, st.StoreID)
-	if err != nil || newest == 0 {
-		t.Fatalf("cannot read the newest successful inventory row of store %s (row %d): %v", st.StoreID, newest, err)
+// deployIntStoreAttrs reads the store resource's attributes from the state.
+func deployIntStoreAttrs(s *terraform.State) (map[string]string, error) {
+	rs, ok := s.RootModule().Resources[deployIntStore]
+	if !ok || rs.Primary == nil {
+		return nil, fmt.Errorf("%s is not in the state", deployIntStore)
 	}
-	if newest <= st.HistoryID {
-		t.Fatalf("the newest successful inventory row %d is not newer than the deployment's row %d: removeAndAwaitInventory should have waited for one", newest, st.HistoryID)
+	out := make(map[string]string, len(rs.Primary.Attributes))
+	for k, v := range rs.Primary.Attributes {
+		out[k] = v
 	}
-	cert, err := l.client.GetCertificateContext(&api.GetCertificateContextArgs{IncludeLocations: boolToPointer(true), Id: st.CertID})
+	return out, nil
+}
+
+// storeScheduledJobs are the scheduled (queued) jobs of the store.
+func (l *deployIntLab) storeScheduledJobs(storeID string) []string {
+	store, err := getStoreIdentity(l.client, storeID)
 	if err != nil {
-		t.Fatalf("cannot read certificate %d: %v", st.CertID, err)
+		return []string{"cannot read the store: " + err.Error()}
 	}
-	eval := func(baseline int64, confirmed bool) readVerdict {
-		t.Helper()
-		cur := deploymentTracking{Status: deploymentStatusConfirmed, JobID: st.JobID, HistoryID: baseline}
-		v, err := evaluateDeploymentOnRead(ctx, l.client, st.StoreID, st.Alias, cert, cur, confirmed)
-		if err != nil {
-			t.Fatalf("evaluating the deployment against the lab (baseline %d, confirmed %v): %v", baseline, confirmed, err)
+	jobs, err := listScheduledJobs(l.client, func(j api.ScheduledJob) bool { return strings.EqualFold(j.Target, store.target()) }, false)
+	if err != nil {
+		return []string{"cannot read the scheduled jobs: " + err.Error()}
+	}
+	var out []string
+	for _, j := range jobs {
+		out = append(out, j.JobType+" "+j.Id)
+	}
+	return out
+}
+
+// takeScheduleOff takes the inventory schedule off the store, and the inventory job queued for it, with a PUT of the
+// store, the way the provider's inventory_schedule = "" does: an empty schedule. The properties and credentials are the
+// ones the store resource has in the state (Command returns credentials masked and refuses them back), so the request does
+// not depend on the store type.
+func (l *deployIntLab) takeScheduleOff(storeID string, attrs map[string]string) error {
+	src, err := l.client.GetCertificateStoreByID(storeID)
+	if err != nil {
+		return fmt.Errorf("cannot read the store: %w", err)
+	}
+	props := map[string]interface{}{}
+	for k, v := range attrs {
+		if strings.HasPrefix(k, "properties.") && k != "properties.%" {
+			props[strings.TrimPrefix(k, "properties.")] = v
 		}
-		return v
 	}
+	for attr, prop := range map[string]string{"server_username": "ServerUsername", "server_password": "ServerPassword", "server_use_ssl": "ServerUseSsl"} {
+		if v := attrs[attr]; v != "" {
+			props[prop] = v
+		}
+	}
+	var password *api.UpdateStorePasswordConfig
+	if v := attrs["store_password"]; v != "" {
+		password = createPasswordConfig(v)
+	}
+	no, empty := false, ""
+	_, err = l.client.UpdateStore(&api.UpdateStoreFctArgs{
+		Id:                    storeID,
+		ClientMachine:         src.ClientMachine,
+		StorePath:             src.StorePath,
+		CertStoreType:         src.CertStoreType,
+		AgentId:               l.agentID,
+		Approved:              &no,
+		CreateIfMissing:       &no,
+		Properties:            props,
+		AgentAssigned:         &no,
+		ContainerName:         &empty,
+		InventorySchedule:     &api.InventorySchedule{},
+		SetNewPasswordAllowed: &no,
+		Password:              password,
+	})
+	return err
+}
 
-	// No inventory is newer than last_job_history_id: not reported removed.
-	v := eval(newest, true)
-	t.Logf("baseline = the newest inventory row (%d): removed=%v present=%v warning=%q", newest, v.Removed, v.Present, v.Warning)
-	if v.Present {
-		t.Fatalf("Command lists certificate %d for store %s, but it was removed and the test waited for Command to stop listing it", st.CertID, st.StoreID)
+// removeWithoutInventory removes the certificate through Command and keeps Command from inventorying the store: the
+// Remove request (Immediate, the provider's own) makes Command queue an inventory job and give the store a schedule, and
+// the PUT that follows at once takes both off. It waits for the removal job and then for a few minutes, and returns the
+// newest inventory row of the store. It skips, before the removal, when the store still has a schedule or a queued job, and
+// afterwards when an inventory ran anyway.
+func (l *deployIntLab) removeWithoutInventory(t *testing.T, st deployIntState, store map[string]string) int64 {
+	t.Helper()
+	baseline, err := deployIntNewestInventoryRow(l.client, st.StoreID)
+	if err != nil {
+		t.Fatalf("cannot read the inventory job history of store %s: %v", st.StoreID, err)
 	}
-	if v.Removed {
-		t.Errorf("reported removed although no successful inventory job is newer than last_job_history_id %d (the newest is %d)", newest, newest)
+	if set, what, err := deployIntScheduleSet(l.client, st.StoreID); err != nil || set {
+		t.Skipf("Skipping: the store has an inventory schedule (%s, read error %v) although it was taken off", what, err)
 	}
-	if !strings.Contains(v.Warning, "not been inventoried since") {
-		t.Errorf("want the warning that the store has not been inventoried since the deployment, got %q", v.Warning)
+	job := l.removeOutOfBand(t, st)
+	if err := l.takeScheduleOff(st.StoreID, store); err != nil {
+		t.Fatalf("the certificate was removed (job %s) but the schedule could not be taken off at once: %v", job, err)
 	}
+	removal := l.awaitJobCompleted(t, "the removal job", job, 10*time.Minute)
 
-	// The deployment's real last_job_history_id is older than that inventory: reported removed.
-	if v := eval(st.HistoryID, true); !v.Removed {
-		t.Errorf("not reported removed with last_job_history_id %d although an inventory job (row %d) that lacks the certificate ran after it: %+v", st.HistoryID, newest, v)
+	// Command only lists what the last inventory saw: with none since, it still lists the certificate.
+	time.Sleep(deployIntQuietPeriod)
+	after, err := deployIntNewestInventoryRow(l.client, st.StoreID)
+	if err != nil {
+		t.Fatalf("cannot read the inventory job history of store %s: %v", st.StoreID, err)
 	}
+	listed, _, lerr := deployIntListed(l.client, st.CertID, st.StoreID)
+	t.Logf("removal row %d completed; newest inventory row %d (baseline %d); Command lists the certificate: %v (read error %v); schedule jobs left: %v",
+		removal.JobHistoryId, after, baseline, listed, lerr, l.storeScheduledJobs(st.StoreID))
+	if after > baseline {
+		t.Skipf("Skipping: an inventory (row %d) ran after the removal (baseline row %d) although the schedule was taken off at once", after, baseline)
+	}
+	if lerr != nil || !listed {
+		t.Fatalf("Command no longer lists certificate %d for store %s without an inventory (listed=%v, read error %v)", st.CertID, st.StoreID, listed, lerr)
+	}
+	return baseline
+}
 
-	// The same, but inventory never confirmed the deployment: kept.
-	if v := eval(st.HistoryID, false); v.Removed || !strings.Contains(v.Warning, "inventory_confirmed") {
-		t.Errorf("an unconfirmed deployment must be kept with the inventory_confirmed warning, got %+v", v)
+// deployIntQuietPeriod is how long the test waits to see that no inventory runs.
+const deployIntQuietPeriod = 3 * time.Minute
+
+// triggerInventory has Command inventory the store now (POST /CertificateStores/Schedule, Immediate, which does not give
+// the store a schedule) and waits until an inventory newer than baseline has run and Command no longer lists the
+// certificate.
+func (l *deployIntLab) triggerInventory(t *testing.T, st deployIntState, baseline int64) {
+	t.Helper()
+	body, status, err := commandHTTPDo(l.client, "POST", "CertificateStores/Schedule", map[string]interface{}{
+		"StoreIds": []string{st.StoreID},
+		"Schedule": map[string]interface{}{"Immediate": true},
+	})
+	if err != nil || status < 200 || status > 299 {
+		t.Fatalf("POST CertificateStores/Schedule (Immediate) for store %s: HTTP %d %s (error %v)", st.StoreID, status, strings.TrimSpace(string(body)), err)
 	}
+	deployIntPoll(t, "an inventory after the removal, and Command to stop listing the certificate", 10*time.Minute, 15*time.Second, func() (bool, string) {
+		inv, ierr := deployIntNewestInventoryRow(l.client, st.StoreID)
+		listed, _, lerr := deployIntListed(l.client, st.CertID, st.StoreID)
+		if ierr != nil || lerr != nil {
+			return false, fmt.Sprintf("read errors: %v %v", ierr, lerr)
+		}
+		return inv > baseline && !listed, fmt.Sprintf("newest inventory row %d (baseline %d), listed=%v", inv, baseline, listed)
+	})
 }

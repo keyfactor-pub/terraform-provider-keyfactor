@@ -340,14 +340,22 @@ func (p *mgmtProbe) probeP3(base int64) {
 	p.set(key+".at_request.schedule", fmt.Sprintf("%v (%s)", at.ScheduleSet, at.Schedule))
 	p.set(key+".at_request.scheduled_jobs", fmt.Sprintf("%d %v", len(at.ScheduledJobs), at.ScheduledJobs))
 	p.watch(key+".wait", 200*time.Second, base)
+	// Unscheduling takes the management job ids only: Command refuses an inventory job ("An inventory schedule cannot be
+	// unscheduled from here") and with it the whole request, so the inventory job goes with the store's schedule instead.
 	var ids []string
 	for _, j := range p.storeScheduledJobs() {
-		ids = append(ids, j.Id)
+		if strings.Contains(strings.ToLower(j.JobType), "management") {
+			ids = append(ids, j.Id)
+		}
 	}
-	p.set(key+".cleanup_unschedule", p.unschedule(key+".cleanup", ids))
+	p.set(key+".cleanup_unschedule_management", p.unschedule(key+".cleanup", ids))
+	time.Sleep(10 * time.Second)
+	p.set(key+".scheduled_jobs_after_unschedule", fmt.Sprintf("%d %v", len(p.storeScheduledJobs()), p.storeScheduledJobs()))
+	p.set(key+".cleanup_clear_schedule", p.clearByUpdate())
 	time.Sleep(10 * time.Second)
 	left := p.storeScheduledJobs()
-	p.set(key+".scheduled_jobs_after_unschedule", fmt.Sprintf("%d", len(left)))
+	set, what, _ := deployIntScheduleSet(p.lab.client, p.storeID)
+	p.set(key+".scheduled_jobs_after_clear", fmt.Sprintf("%d %v; store schedule %v (%s)", len(left), left, set, what))
 }
 
 // ensureCertificateRemoved removes the certificate through Command, with an Immediate Remove, if it is still listed.

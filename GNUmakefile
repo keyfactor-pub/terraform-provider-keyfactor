@@ -565,6 +565,115 @@ api-list-stores-without-schedule:
 	get "CertificateStores?certificateStoreQuery.returnLimit=1000" | jq -c --argjson types "$$TYPES" --argjson agents "$$AGENTS" \
 		'[.[] | select((.InventorySchedule == null) or ((.InventorySchedule.Interval == null) and (.InventorySchedule.Daily == null) and (.InventorySchedule.ExactlyOnce == null) and ((.InventorySchedule.Immediate // false) == false))) | {Id, type: ($$types[(.CertStoreType|tostring)] // .CertStoreType), ClientMachine, Storepath, agent: (if .AgentId == null then null else ($$agents[.AgentId] // .AgentId) end), AgentAssigned}] | (.[] | .), ("count: " + (length|tostring))'
 
+# ---------------------------------------------------------------------------
+# Read-only orchestrator job lookups (GET requests only; nothing here creates, cancels, reschedules or deletes).
+# For "what state is this deployment job really in": the raw JobHistory rows of a job, the raw ScheduledJobs entries
+# (by job id, by store, by agent or target text) and a store's inventory. Every response goes through the redaction
+# filters below (key names and "password: x" style text in messages), and the job lookups print one compact JSON object
+# per row. KEYFACTOR_ENV_FILE is REQUIRED on every call: there is no default lab.
+#   make api-job-history     JOB_ID=<guid> KEYFACTOR_ENV_FILE=~/.env_kfclab_kind
+#   make api-job-history     STORE_ID=<guid> [JOB_TYPE=Inventory] KEYFACTOR_ENV_FILE=...   (that store's rows, newest first)
+#   make api-job-history     JOB_QUERY='JobType -eq "Inventory"' KEYFACTOR_ENV_FILE=...    (raw server-side filter)
+#   make api-scheduled-jobs  [JOB_ID=<guid>] [STORE_ID=<guid>] [JOB_TARGET=<text>] [JOB_AGENT=<text>] KEYFACTOR_ENV_FILE=...
+#   make api-store-inventory STORE_ID=<guid> KEYFACTOR_ENV_FILE=...
+#   make api-job-status-data JOB_HISTORY_ID=<n> KEYFACTOR_ENV_FILE=...
+# Page/scan bounds: JOB_ROWS_LIMIT (rows per page, default 1000), HISTORY_SCAN_PAGES (api-job-history STORE_ID, default 10).
+# ---------------------------------------------------------------------------
+JOB_ROWS_LIMIT ?= 1000
+HISTORY_SCAN_PAGES ?= 10
+JOB_MSG_MAX ?= 2000
+JOB_TYPE ?=
+JOB_QUERY ?=
+JOB_TARGET ?=
+JOB_AGENT ?=
+
+# Prelude shared by the targets above: refuses an implicit lab, sources the env file, gets a token (credentials and the
+# bearer header reach curl on stdin, never argv) and defines get PATH [curl args]: one GET (curl -G) of an API path with
+# parameters given as --data-urlencode. Body to stdout, "HTTP <code> <utc> <path>" to stderr.
+API_JOBS_SH = if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "$@: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi; \
+	set -a; . $(KEYFACTOR_ENV_FILE); set +a; \
+	TOKEN=$$(printf 'data = "grant_type=client_credentials&client_id=%s&client_secret=%s"\n' "$$KEYFACTOR_AUTH_CLIENT_ID" "$$KEYFACTOR_AUTH_CLIENT_SECRET" | curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" -K - | jq -r '.access_token // empty'); \
+	if [ -z "$$TOKEN" ]; then echo "$@: token fetch failed (Command OIDC client secret rotated? see probe-token-check)" >&2; exit 1; fi; \
+	B="https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}"; \
+	get() { _p="$$1"; shift; printf 'header = "Authorization: Bearer %s"\n' "$$TOKEN" | curl -sk -G -K - "$$B/$$_p" -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" -w "%{stderr}HTTP %{http_code} $$(date -u +%FT%TZ) $$_p\n" "$$@"; }
+
+# Second redaction pass, after PROBE_REDACT (key-name based): "Bearer <token>" and "<...secret|password|token|apikey|
+# passphrase|authorization|credential...>: <value>" / "=<value>" inside free text such as job messages, case-insensitively.
+define API_JOBS_REDACT
+walk(
+  if type=="string" then
+    gsub("bearer\\s+[A-Za-z0-9._~+/=-]+";"Bearer <redacted>";"i")
+    | gsub("(?<k>[a-z_]*(secret|password|passwd|token|apikey|api_key|passphrase|authorization|credential)[a-z_]*)(?<m>[\\\\\"]*\\s*[:=]\\s*[\\\\\"]*)(?<v>[^\\\\\"\\s,;}]+)";"\(.k)\(.m)<redacted>";"i")
+  else . end)
+endef
+export API_JOBS_REDACT
+
+# api-job-history: the raw JobHistory rows of one job (JOB_ID), of one store (STORE_ID, newest HISTORY_SCAN_PAGES pages
+# of JOB_ROWS_LIMIT rows by OperationEnd, matched on ClientMachine and StorePath here since the endpoint has no store
+# filter; JOB_TYPE narrows it server-side to Inventory/Management/...), or a raw QueryString (JOB_QUERY).
+api-job-history:
+	@if [ -z "$(JOB_ID)$(STORE_ID)$(JOB_QUERY)" ]; then echo "Usage: make api-job-history JOB_ID=<guid> | STORE_ID=<guid> [JOB_TYPE=Inventory] | JOB_QUERY='<query>' KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
+	@$(API_JOBS_SH); \
+	proj='if type=="array" then sort_by(.JobHistoryId)[] | {JobHistoryId, JobId, JobType, Status, Result, AgentMachine, ClientMachine, StorePath, OperationStart, OperationEnd, Message: ((.Message // "") | .[0:'$(JOB_MSG_MAX)']), Schedule, OrchestratorPool} else . end'; \
+	redact() { jq "$$PROBE_REDACT" | jq "$$API_JOBS_REDACT"; }; \
+	if [ -n "$(JOB_ID)" ]; then \
+	  case "$(JOB_ID)" in *[!0-9a-fA-F-]*) echo "JOB_ID must be a GUID" >&2; exit 1;; esac; \
+	  get OrchestratorJobs/JobHistory --data-urlencode 'QueryString=JobId -eq "$(JOB_ID)"' --data-urlencode "ReturnLimit=$(JOB_ROWS_LIMIT)" | redact | jq -c "$$proj"; \
+	elif [ -n "$(JOB_QUERY)" ]; then \
+	  get OrchestratorJobs/JobHistory --data-urlencode 'QueryString=$(JOB_QUERY)' --data-urlencode "ReturnLimit=$(JOB_ROWS_LIMIT)" | redact | jq -c "$$proj"; \
+	else \
+	  S=$$(get CertificateStores/$(STORE_ID)) || exit 1; \
+	  CM=$$(printf %s "$$S" | jq -r '.ClientMachine // empty'); SP=$$(printf %s "$$S" | jq -r '.Storepath // .StorePath // empty'); \
+	  if [ -z "$$CM" ]; then echo "store $(STORE_ID) not found" >&2; exit 1; fi; echo "store: $$CM - $$SP" >&2; \
+	  P=1; while [ $$P -le $(HISTORY_SCAN_PAGES) ]; do \
+	    R=$$(get OrchestratorJobs/JobHistory $(if $(JOB_TYPE),--data-urlencode 'QueryString=JobType -eq "$(JOB_TYPE)"') --data-urlencode SortField=OperationEnd --data-urlencode SortAscending=1 --data-urlencode "ReturnLimit=$(JOB_ROWS_LIMIT)" --data-urlencode "PageReturned=$$P"); \
+	    printf %s "$$R" | jq -c --arg cm "$$CM" --arg sp "$$SP" 'if type=="array" then .[] | select((.ClientMachine|ascii_downcase)==($$cm|ascii_downcase) and (.StorePath|ascii_downcase)==($$sp|ascii_downcase)) else . end' | redact | jq -c "$$proj"; \
+	    [ "$$(printf %s "$$R" | jq 'if type=="array" then length else 0 end')" -lt $(JOB_ROWS_LIMIT) ] && break; P=$$((P+1)); \
+	  done; \
+	fi
+
+# api-scheduled-jobs: the raw ScheduledJobs entries (jobs Command has queued that have not completed), every page of
+# JOB_ROWS_LIMIT scanned, then filtered here: JOB_ID (exact, case-insensitive), STORE_ID (Target == "<ClientMachine> -
+# <Storepath>" of that store), JOB_TARGET (text in Target or ClientMachine), JOB_AGENT (text anywhere in the row's
+# OrchestratorPool). With no filter every entry is listed. The total number of queued jobs goes to stderr.
+api-scheduled-jobs:
+	@$(API_JOBS_SH); \
+	redact() { jq "$$PROBE_REDACT" | jq "$$API_JOBS_REDACT"; }; \
+	TGT="$(JOB_TARGET)"; \
+	if [ -n "$(STORE_ID)" ]; then \
+	  S=$$(get CertificateStores/$(STORE_ID)) || exit 1; \
+	  CM=$$(printf %s "$$S" | jq -r '.ClientMachine // empty'); SP=$$(printf %s "$$S" | jq -r '.Storepath // .StorePath // empty'); \
+	  if [ -z "$$CM" ]; then echo "store $(STORE_ID) not found" >&2; exit 1; fi; TGT="$$CM - $$SP"; echo "store target: $$TGT" >&2; \
+	fi; \
+	ALL='[]'; P=1; PREV=""; \
+	while [ $$P -le 20 ]; do \
+	  R=$$(get OrchestratorJobs/ScheduledJobs --data-urlencode "ReturnLimit=$(JOB_ROWS_LIMIT)" --data-urlencode "PageReturned=$$P"); \
+	  if ! printf %s "$$R" | jq -e 'type=="array"' >/dev/null 2>&1; then printf %s "$$R" | redact | jq -c .; exit 1; fi; \
+	  FIRST=$$(printf %s "$$R" | jq -r '.[0].Id // empty'); [ -n "$$FIRST" ] && [ "$$FIRST" = "$$PREV" ] && break; PREV="$$FIRST"; \
+	  ALL=$$(printf '%s\n%s' "$$ALL" "$$R" | jq -s 'add'); \
+	  [ "$$(printf %s "$$R" | jq length)" -lt $(JOB_ROWS_LIMIT) ] && break; P=$$((P+1)); \
+	done; \
+	echo "scheduled jobs queued in Command: $$(printf %s "$$ALL" | jq length)" >&2; \
+	printf %s "$$ALL" | jq -c --arg j "$(JOB_ID)" --arg t "$$TGT" --arg a "$(JOB_AGENT)" --argjson exact $(if $(STORE_ID),true,false) \
+	  '.[] | select(($$j=="" or (.Id|ascii_downcase)==($$j|ascii_downcase)) and ($$t=="" or (if $$exact then ((.Target//"")|ascii_downcase)==($$t|ascii_downcase) else (((.Target//"")+" "+(.ClientMachine//""))|ascii_downcase|contains($$t|ascii_downcase)) end)) and ($$a=="" or ((.OrchestratorPool//{})|tojson|ascii_downcase|contains($$a|ascii_downcase))))' | redact | jq -c '{Id, JobType, Target, ClientMachine, Requested, Schedule, OrchestratorPool}'
+
+# api-store-inventory: the store's own record (client machine, path, store type, agent, inventory schedule, inventory
+# job id) and what Command has in its inventory: one line per entry (alias) with the certificates in it. Parameter
+# VALUES are never printed, only their names.
+api-store-inventory:
+	@if [ -z "$(STORE_ID)" ]; then echo "Usage: make api-store-inventory STORE_ID=<guid> KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
+	@$(API_JOBS_SH); \
+	redact() { jq "$$PROBE_REDACT" | jq "$$API_JOBS_REDACT"; }; \
+	get CertificateStores/$(STORE_ID) | redact | jq -c '{store: {Id, ClientMachine, Storepath, CertStoreType, AgentId, AgentAssigned, InventorySchedule, CertStoreInventoryJobId}}'; \
+	get CertificateStores/$(STORE_ID)/Inventory --data-urlencode "ReturnLimit=$(JOB_ROWS_LIMIT)" | redact | jq -c 'if type=="array" then ("entries: \(length)"), (.[] | {Name, CertStoreId, ParameterNames: ((.Parameters // {}) | keys), Certificates: [(.Certificates // [])[] | {Id, Thumbprint, SerialNumber, IssuedDN, NotBefore, NotAfter, CertState}]}) else . end'
+
+# api-job-status-data: GET /OrchestratorJobs/JobStatus/Data for one JobHistory row (the per-run detail Command keeps).
+api-job-status-data:
+	@if [ -z "$(JOB_HISTORY_ID)" ]; then echo "Usage: make api-job-status-data JOB_HISTORY_ID=<n> KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
+	@$(API_JOBS_SH); \
+	get OrchestratorJobs/JobStatus/Data --data-urlencode "jobHistoryId=$(JOB_HISTORY_ID)" | jq "$$PROBE_REDACT" | jq "$$API_JOBS_REDACT"
+.PHONY: api-job-history api-scheduled-jobs api-store-inventory api-job-status-data
+
 # Run all PAM integration tests
 testint-pam:
 	. $(KEYFACTOR_ENV_FILE) && TF_ACC=1 go test ./keyfactor/ -run "TestInt.*PAM" -v -count=1 -timeout 120m

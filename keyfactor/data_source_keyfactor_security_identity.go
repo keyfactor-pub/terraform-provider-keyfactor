@@ -3,6 +3,8 @@ package keyfactor
 import (
 	"context"
 	"fmt"
+	"strings"
+
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -82,7 +84,9 @@ func (r dataSourceSecurityIdentity) Read(ctx context.Context, request tfsdk.Read
 
 	identityFound := false
 	for _, identity := range identities {
-		if accountName == identity.AccountName {
+		// Account names are case-insensitive (Active Directory), as the role
+		// helpers in the keyfactor_identity resource treat them.
+		if strings.EqualFold(accountName, identity.AccountName) {
 			identityFound = true
 			tflog.Info(ctx, fmt.Sprintf("Found identity with account name: %s", accountName))
 
@@ -106,9 +110,12 @@ func (r dataSourceSecurityIdentity) Read(ctx context.Context, request tfsdk.Read
 				validRolesInterface = append(validRolesInterface, kfRole.Id)
 			}
 
+			// account_name is a Required input: the result keeps the value the
+			// configuration gave, not Command's spelling of it, so a read does
+			// not rewrite a configured value.
 			state = SecurityIdentity{
 				ID:           types.Int64{Value: int64(identity.Id)},
-				AccountName:  types.String{Value: identity.AccountName},
+				AccountName:  state.AccountName,
 				IdentityType: types.String{Value: identity.IdentityType},
 				Roles:        types.List{Elems: validRoles, ElemType: types.StringType},
 				Valid:        types.Bool{Value: identity.Valid},

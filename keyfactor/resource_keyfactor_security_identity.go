@@ -119,7 +119,10 @@ func (r resourceSecurityIdentity) Read(
 		//	tflog.Info(ctx, fmt.Sprintf("Found identity with id: %s", identityId))
 		//	break
 		//}
-		if accountName == identity.AccountName {
+		// Account names are case-insensitive (Active Directory), as the role
+		// helpers below treat them, so DOMAIN\User and domain\user are the
+		// same identity.
+		if strings.EqualFold(accountName, identity.AccountName) {
 			identityFound = true
 			// accountName is logged %q-quoted (escaping embedded control
 			// characters like \r\n) rather than with %s, so an account name
@@ -138,9 +141,15 @@ func (r resourceSecurityIdentity) Read(
 			// ID), so Read doesn't itself manufacture a spurious diff by
 			// rewriting a user's declared casing/ID-form to Command's
 			// canonical name.
+			//
+			// account_name keeps the value already in state, which is what
+			// the configuration spells. Command may list the same identity
+			// under different casing; rewriting account_name to that would
+			// plan a replacement (account_name is RequiresReplace) against a
+			// configuration that did not change.
 			state = SecurityIdentity{
 				ID:           types.Int64{Value: int64(identity.Id)},
-				AccountName:  types.String{Value: identity.AccountName},
+				AccountName:  state.AccountName,
 				IdentityType: types.String{Value: identity.IdentityType},
 				Roles:        identityRolesResultForRead(state.Roles, identity.Roles),
 				Valid:        types.Bool{Value: identity.Valid},
@@ -762,7 +771,8 @@ func (r resourceSecurityIdentity) ImportState(
 
 	identityExists := false
 	for _, identity := range identities {
-		if accountName == identity.AccountName {
+		// Account names are case-insensitive (Active Directory); see Read.
+		if strings.EqualFold(accountName, identity.AccountName) {
 			// accountName is logged %q-quoted (escaping embedded control
 			// characters like \r\n) rather than with %s, so an account name
 			// crafted to contain a CRLF sequence can't forge fake log lines
@@ -774,9 +784,15 @@ func (r resourceSecurityIdentity) ImportState(
 			// name, ElemType String) types.List this loop used to build
 			// inline -- reuse it instead of maintaining a second copy of the
 			// same logic.
+			//
+			// account_name is the ID as given, not Command's spelling of it,
+			// for the reason Read keeps the account_name in state: the
+			// import command is written from the configuration, and the
+			// first plan must not replace the resource over a difference in
+			// case.
 			state = SecurityIdentity{
 				ID:           types.Int64{Value: int64(identity.Id)},
-				AccountName:  types.String{Value: identity.AccountName},
+				AccountName:  types.String{Value: accountName},
 				IdentityType: types.String{Value: identity.IdentityType},
 				Roles:        identityRolesCanonical(identity.Roles),
 				Valid:        types.Bool{Value: identity.Valid},

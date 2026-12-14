@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Keyfactor/keyfactor-go-client/v3/api"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -117,6 +118,45 @@ type dataSourceAgent struct {
 	p provider
 }
 
+// agentLastSeen reads an agent's LastSeen time. A LastSeen that is empty (the
+// agent has never contacted Command) or is not an RFC 3339 timestamp is the zero
+// time, so such an agent counts as the oldest.
+func agentLastSeen(ctx context.Context, a api.Agent) time.Time {
+	if a.LastSeen == "" {
+		return time.Time{}
+	}
+	seen, err := time.Parse(time.RFC3339, a.LastSeen)
+	if err != nil {
+		tflog.Warn(ctx, fmt.Sprintf("Error parsing LastSeen time %q for agent '%s', treating it as never seen", a.LastSeen, a.AgentId))
+		return time.Time{}
+	}
+	return seen
+}
+
+// selectNewestApprovedAgent returns the approved agent (Status 2) with the most
+// recent LastSeen, and false when none of the agents is approved. An agent whose
+// LastSeen is empty or unparseable counts as the oldest; of equally recent
+// agents the first listed wins, so the choice is stable.
+func selectNewestApprovedAgent(ctx context.Context, agents []api.Agent) (api.Agent, bool) {
+	var newest api.Agent
+	var newestSeen time.Time
+	found := false
+	for _, a := range agents {
+		// 1 = New
+		// 2 = Approved
+		// 3 = Disapproved
+		if a.Status != 2 {
+			tflog.Debug(ctx, fmt.Sprintf("Agent '%s' is not approved. Skipping.", a.AgentId))
+			continue
+		}
+		seen := agentLastSeen(ctx, a)
+		if !found || seen.After(newestSeen) {
+			newest, newestSeen, found = a, seen, true
+		}
+	}
+	return newest, found
+}
+
 func (r dataSourceAgent) Read(
 	ctx context.Context,
 	request tfsdk.ReadDataSourceRequest,
@@ -161,38 +201,28 @@ func (r dataSourceAgent) Read(
 
 	agent := agents[0]
 	if len(agents) > 1 {
+		// Several agents match: choose among the approved ones only, so a
+		// store never gets handed an unapproved orchestrator.
+		selected, found := selectNewestApprovedAgent(ctx, agents)
+		if !found {
+			response.Diagnostics.AddError(
+				"Approved Agent Not Found",
+				fmt.Sprintf(
+					"Multiple agents were found with identifier '%s', but none of them is approved. Please review your agents on the Keyfactor Command Portal by going to Orchestrators > Management, and ensure the one you're looking for is approved.",
+					agentIdentifier,
+				),
+			)
+			return
+		}
+		agent = selected
 		response.Diagnostics.AddWarning(
 			"Multiple Agents Found",
 			fmt.Sprintf(
-				"Multiple agents found with identifier '%s'. Returning the most recently seen agent.",
+				"Multiple agents found with identifier '%s'. Using the approved agent that was seen most recently: '%s'.",
 				agentIdentifier,
+				agent.AgentId,
 			),
 		)
-		//iterate through agents and find the most recently seen
-		for _, a := range agents {
-			// 1 = New
-			// 2 = Approved
-			// 3 = Disapproved
-			if a.Status != 2 {
-				tflog.Debug(ctx, fmt.Sprintf("Agent '%s' is not approved. Skipping.", a.AgentId))
-				continue
-			}
-
-			aLastSeen, tErr := time.Parse(time.RFC3339, a.LastSeen)
-			if tErr != nil {
-				tflog.Warn(ctx, fmt.Sprintf("Error parsing LastSeen time for agent '%s'", a.AgentId))
-				continue
-			}
-
-			currentAgentLastSeen, tErr2 := time.Parse(time.RFC3339, agent.LastSeen)
-			if tErr2 != nil {
-				tflog.Warn(ctx, fmt.Sprintf("Error parsing LastSeen time for agent '%s'", agent.AgentId))
-				continue
-			}
-			if aLastSeen.After(currentAgentLastSeen) {
-				agent = a
-			}
-		}
 	}
 
 	var cababilityValues []attr.Value

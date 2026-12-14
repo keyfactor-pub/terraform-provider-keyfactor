@@ -2899,7 +2899,7 @@ func (r resourceCommandCertificate) HandlePendingCert(
 			break
 		}
 	}
-	// Look up certificate by certjficate request ID and return the most recently issued certificate
+	// Look up the certificate by its certificate request ID
 	certResponse, gErr := r.CertLookupByRequestID(
 		ctx,
 		enrollResponse.CertificateInformation.KeyfactorRequestID,

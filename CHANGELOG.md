@@ -195,6 +195,12 @@
 
 - fix: the `keyfactor_agent` data source, when `agent_identifier` matches several agents, now chooses only among the approved ones, the one seen most recently. It used to start from the first agent listed whatever its status, so an unapproved agent listed first was returned when it was newer than the approved one or had never been seen, and an approved agent that had never been seen was never replaced by one that had. An agent whose `last_seen` is empty or not a timestamp counts as the oldest. **behavior change:** when several agents match and none is approved, the data source now fails with "Approved Agent Not Found" instead of returning the first one. A lookup that matches a single agent is unchanged and returns it whatever its status. The "Multiple Agents Found" warning now names the agent that was chosen instead of claiming to return the most recently seen agent
 
+## PAM Providers
+
+### Fixes
+
+- fix: the `keyfactor_pam_provider` data source now reports `remote` and `area` as null when Command's response omits them, as the `keyfactor_pam_provider` resource does. It used to report `remote = false` and `area = 0`, values Command did not return. A value Command does return, including an explicit `false` or `0`, is reported as returned
+
 ## Chores
 
 - chore(deps): `keyfactor-go-client/v3` `v3.5.6-rc.1 → v3.7.0-rc.2`. It returns a typed HTTP error for every non-2xx response, where `v3.6.0` lost the status of a response whose body was not Command's JSON error document. It also reads and closes every 200 and 204 response body before returning it, so a caller that does not close the body no longer leaks its connection; the 502, 503 and 504 handling and the `Delete` retry on any 5xx depend on it. `v3.7.0-rc.2` also adds `GetJobHistory` and `GetScheduledJobs`, which `keyfactor_certificate_deployment` uses to follow the Command job, and a `CommandError` with Command's error codes, reached with `errors.As` through the `HTTPError`

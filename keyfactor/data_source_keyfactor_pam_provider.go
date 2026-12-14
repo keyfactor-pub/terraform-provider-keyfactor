@@ -83,8 +83,12 @@ func pamProviderResponseToDataSource(identifier string, resp *v1.PAMProviderResp
 		Identifier: types.String{Value: identifier},
 		ID:         types.Int64{Value: int64(resp.GetId())},
 		Name:       types.String{Value: resp.GetName()},
-		Remote:     types.Bool{Value: resp.GetRemote()},
-		Area:       types.Int64{Value: int64(resp.GetArea())},
+		// remote and area are optional in Command's response. The getters
+		// return false / 0 for an omitted field, which is a value Command did
+		// not return; map the pointers so an omitted field is null, as the
+		// keyfactor_pam_provider resource does.
+		Remote: boolPtrToTfBool(resp.Remote),
+		Area:   int32PtrToTfInt64(resp.Area),
 	}
 	if resp.ProviderType != nil {
 		ds.ProviderTypeID = types.String{Value: resp.ProviderType.GetId()}

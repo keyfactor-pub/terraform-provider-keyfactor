@@ -73,7 +73,7 @@ func (r resourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Schema
 			"properties": {
 				Type:        types.MapType{ElemType: types.StringType},
 				Optional:    true,
-				Description: "Certificate properties specific to certificate store type configured as key-value pairs. NOTE: Special properties `ServerUsername` and `ServerPassword` are required for some store types and should not be declared in this attribute and have their own dedicated values. See store type documentation for more information.",
+				Description: "Certificate properties specific to certificate store type configured as key-value pairs. NOTE: Special properties `ServerUsername` and `ServerPassword` are required for some store types and should not be declared in this attribute and have their own dedicated values. A property that the store type defines with type `Secret` is sent to Command as a secret value; the string is not interpreted, and a Command PAM provider reference is not supported in it. See store type documentation for more information.",
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"agent_identifier": {
@@ -131,13 +131,13 @@ func (r resourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Schema
 			"server_username": {
 				Type:        types.StringType,
 				Optional:    true,
-				Description: "The username to access the host of the certificate store. In Keyfactor Command this is the `ServerUsername` field found in the store type `Properties`. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
+				Description: "The username to access the host of the certificate store. In Keyfactor Command this is the `ServerUsername` field found in the store type `Properties`. It is sent to Command as a secret value; the string is not interpreted, and a Command PAM provider reference is not supported in it. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
 			},
 			"server_password": {
 				Type:        types.StringType,
 				Optional:    true,
 				Sensitive:   true,
-				Description: "The password to access the host of the certificate store. In Keyfactor Command this is the `ServerPassword` field found in the store type `Properties`. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
+				Description: "The password to access the host of the certificate store. In Keyfactor Command this is the `ServerPassword` field found in the store type `Properties`. It is sent to Command as a secret value; the string is not interpreted, and a Command PAM provider reference is not supported in it. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
 			},
 			"server_use_ssl": {
 				Type:        types.BoolType,
@@ -309,19 +309,10 @@ func (r resourceCertificateStore) Create(
 			)
 			return
 		}
-	} else {
-		properties = make(map[string]string)
 	}
-	//Add Special Properties to properties map
-	if !plan.ServerUsername.IsNull() {
-		properties["ServerUsername"] = plan.ServerUsername.Value
-	}
-	if !plan.ServerPassword.IsNull() {
-		properties["ServerPassword"] = plan.ServerPassword.Value
-	}
-	if !plan.ServerUseSsl.IsNull() {
-		properties["ServerUseSsl"] = strconv.FormatBool(plan.ServerUseSsl.Value)
-	}
+	// Secret properties (the store type's Secret-typed properties and the server_username / server_password
+	// attributes) are sent as {"value":{"SecretValue":"..."}}, see buildStoreProperties (GH-158).
+	propsInterface := buildStoreProperties(plan, properties, csType)
 
 	schedule, err := createInventorySchedule(plan.InventorySchedule.Value) // TODO: Implement inventory schedule
 	if err != nil {
@@ -351,12 +342,6 @@ func (r resourceCertificateStore) Create(
 	//if plan.CreateIfMissing.IsNull() {
 	//	plan.CreateIfMissing = types.Bool{Value: false}
 	//}
-	//convert properties to map[string]interface{} for api call
-	propsInterface := make(map[string]interface{})
-	for k, v := range properties {
-		propsInterface[k] = v
-	}
-
 	newStoreArgs := &api.CreateStoreFctArgs{
 		ContainerId:           intToPointer(containerId),
 		ClientMachine:         plan.ClientMachine.Value,
@@ -693,7 +678,6 @@ func (r resourceCertificateStore) Update(
 	}
 	tflog.Debug(ctx, fmt.Sprintf("Agent: %s", agentId))
 
-	properties := make(map[string]interface{})
 	var existingProperties map[string]string
 	if plan.Properties.Elems != nil {
 		propConvErr := plan.Properties.ElementsAs(ctx, &existingProperties, false)
@@ -705,20 +689,10 @@ func (r resourceCertificateStore) Update(
 			return
 		}
 	}
-	//add existing properties to properties map
-	for k, v := range existingProperties {
-		properties[k] = v
-	}
-	//Add Special Properties to properties map
-	if !plan.ServerUsername.IsNull() {
-		properties["ServerUsername"] = plan.ServerUsername.Value
-	}
-	if !plan.ServerPassword.IsNull() {
-		properties["ServerPassword"] = plan.ServerPassword.Value
-	}
-	if !plan.ServerUseSsl.IsNull() {
-		properties["ServerUseSsl"] = strconv.FormatBool(plan.ServerUseSsl.Value)
-	}
+	// Secret properties (the store type's Secret-typed properties and the server_username / server_password
+	// attributes) are sent as {"value":{"SecretValue":"..."}}, see buildStoreProperties (GH-158). Create calls
+	// the same helper.
+	properties := buildStoreProperties(plan, existingProperties, csType)
 
 	propertiesStr, psErr := mapToEscapedJSONString(properties)
 	if psErr != nil {
@@ -1231,45 +1205,72 @@ func parseInventorySchedule(schedule *api.InventorySchedule) string {
 	return ""
 }
 
-func buildPropertiesInterface(properties *map[string]string) map[string]interface{} {
-	// Create temporary array of interfaces
-	// When updating a property in Keyfactor, API expects {"key": {"value": "key-value"}} - Build this interface
-	propertiesInterface := make(map[string]interface{})
+// storeTypePropertyTypeSecret is the Type Command gives a certificate store type property that holds a secret
+// (GET /CertificateStoreTypes returns "Type":"Secret" for it, e.g. ServerUsername and ServerPassword on a store
+// type that needs a server).
+const storeTypePropertyTypeSecret = "Secret"
 
-	creds := CertificateStoreCredential{
-		ServerUsername: struct {
-			Value struct {
-				SecretValue string `json:"SecretValue"`
-			} `json:"value"`
-		}{},
-		ServerPassword: struct {
-			Value struct {
-				SecretValue string `json:"SecretValue"`
-			} `json:"value"`
-		}{},
-		ServerUseSsl: struct {
-			Value string `json:"value"`
-		}{},
+// storeSecretProperty is the form in which Command takes the value of a Secret property in the Properties of
+// POST/PUT /CertificateStores: {"value":{"SecretValue":"<the string>"}}. The string is an opaque secret; it is
+// sent as is, never parsed. A bare string there is rejected by Command 25.1.1 when it is a JSON document, such
+// as a jsonencode()d PAM reference (GH-158).
+type storeSecretProperty struct {
+	Value storeSecretPropertyValue `json:"value"`
+}
+
+type storeSecretPropertyValue struct {
+	SecretValue string `json:"SecretValue"`
+}
+
+func newStoreSecretProperty(secret string) storeSecretProperty {
+	return storeSecretProperty{Value: storeSecretPropertyValue{SecretValue: secret}}
+}
+
+// secretStorePropertyNames returns the names of the properties of the store type whose definition has Type
+// "Secret". It is data-driven on purpose: no store type is special-cased, the store type says which of its
+// properties hold secrets.
+func secretStorePropertyNames(csType *api.CertificateStoreType) map[string]bool {
+	names := map[string]bool{}
+	if csType == nil || csType.Properties == nil {
+		return names
 	}
-
-	for key, value := range *properties {
-		if key == "ServerUsername" || key == "ServerPassword" || key == "Password" {
-			if key == "ServerUsername" {
-				creds.ServerUsername.Value.SecretValue = value
-				// add to propertiesInterface as JSON string
-				//jsonBytes, _ := json.Marshal(creds.ServerUsername)
-				propertiesInterface[key] = creds.ServerUsername
-			}
-			if key == "ServerPassword" || key == "Password" {
-				creds.ServerPassword.Value.SecretValue = value
-				//jsonBytes, _ := json.Marshal(creds.ServerPassword)
-				propertiesInterface[key] = creds.ServerPassword
-			}
-		} else {
-			propertiesInterface[key] = value // Create {"<key>": {"value": "key-value"}} interface
+	for _, def := range *csType.Properties {
+		if strings.EqualFold(def.Type, storeTypePropertyTypeSecret) {
+			names[def.Name] = true
 		}
 	}
-	return propertiesInterface
+	return names
+}
+
+// buildStoreProperties returns the Properties of a store create or update request. configured is the properties
+// attribute; entries whose store type property definition has Type "Secret" are sent as a storeSecretProperty,
+// the rest as the string they are. The dedicated attributes are added on top (they win over the same key in
+// properties): server_username and server_password are always sent as a storeSecretProperty, server_use_ssl as the
+// string "true" or "false". Create and Update both call this so that they cannot diverge.
+func buildStoreProperties(
+	plan CertificateStore,
+	configured map[string]string,
+	csType *api.CertificateStoreType,
+) map[string]interface{} {
+	secretNames := secretStorePropertyNames(csType)
+	properties := make(map[string]interface{}, len(configured)+3)
+	for k, v := range configured {
+		if secretNames[k] {
+			properties[k] = newStoreSecretProperty(v)
+		} else {
+			properties[k] = v
+		}
+	}
+	if !plan.ServerUsername.IsNull() {
+		properties["ServerUsername"] = newStoreSecretProperty(plan.ServerUsername.Value)
+	}
+	if !plan.ServerPassword.IsNull() {
+		properties["ServerPassword"] = newStoreSecretProperty(plan.ServerPassword.Value)
+	}
+	if !plan.ServerUseSsl.IsNull() {
+		properties["ServerUseSsl"] = strconv.FormatBool(plan.ServerUseSsl.Value)
+	}
+	return properties
 }
 
 func mapToEscapedJSONString(m map[string]interface{}) (string, error) {

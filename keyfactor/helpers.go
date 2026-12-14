@@ -1805,6 +1805,12 @@ func redactUpdateStoreFctArgsForLogging(args *api.UpdateStoreFctArgs) (*api.Upda
 	if len(args.Properties) > 0 {
 		redactedProperties := make(map[string]interface{}, len(args.Properties))
 		for k, v := range args.Properties {
+			// A Secret property (see buildStoreProperties, GH-158) is redacted by what it is, not by its name,
+			// so that a store type's own Secret properties set through `properties` are covered too.
+			if _, isSecret := v.(storeSecretProperty); isSecret {
+				redactedProperties[k] = redactedSecretLogPlaceholder
+				continue
+			}
 			redactedProperties[k] = v
 		}
 		if _, ok := redactedProperties["ServerUsername"]; ok {

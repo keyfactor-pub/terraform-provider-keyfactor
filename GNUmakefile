@@ -165,12 +165,6 @@ testacc:
 testunit:
 	go test ./keyfactor/ -run "TestUnit" -v $(TESTARGS) -timeout 30m
 
-# GH-158 reproduction: a ServerPassword that is a JSON document (a jsonencode()d PAM reference) goes to Command as a bare
-# string in Properties since 2.8.0; 2.7.1's Update wrapped it as {"value":{"SecretValue":...}}. Runs the real Create and
-# Update against an in-process fake Command (no network, no lab) and FAILS until the fix; it is not part of testunit.
-testunit-repro-gh158:
-	GH158_REPRO=1 go test ./keyfactor/ -run '^TestRepro_GH158_' -v -count=1 -timeout 5m
-
 testunit-record:
 	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnit" -v -count=1 $(TESTARGS) -timeout 30m
 
@@ -372,6 +366,27 @@ testunit-repro-f9:
 	mv keyfactor/data_source_keyfactor_certificate_collection.go.bak keyfactor/data_source_keyfactor_certificate_collection.go
 	@echo "==> Re-running test on fixed code (expected to PASS)"
 	go test ./keyfactor/ -run "TestUnitCertificateCollectionDataSourceIdNameCaseInsensitiveMatchSucceeds" -v -count=1 -timeout 5m
+
+## testunit-repro-gh158: Reproduce GH-158 (keyfactor_certificate_store sending a Secret
+## property, such as a jsonencode()d ServerPassword, to Command as a bare string instead of
+## {"value":{"SecretValue":"..."}}, which Command 25.1.1 rejects) by temporarily patching
+## buildStoreProperties back to sending every value bare, confirming the regression tests
+## FAIL, then restoring the fix. The tests run the real Create and Update against an
+## in-process fake Command: no network, no lab. A scoped sed patch is used because the
+## regression (commit 7612b90) predates the helper the fix introduced.
+testunit-repro-gh158:
+	@echo "==> Reproducing GH-158: patching buildStoreProperties back to bare strings (buggy)"
+	sed -i.bak \
+	  -e 's/secretNames := secretStorePropertyNames(csType)/secretNames := map[string]bool{}/' \
+	  -e 's/properties\["ServerUsername"\] = newStoreSecretProperty(plan.ServerUsername.Value)/properties["ServerUsername"] = plan.ServerUsername.Value/' \
+	  -e 's/properties\["ServerPassword"\] = newStoreSecretProperty(plan.ServerPassword.Value)/properties["ServerPassword"] = plan.ServerPassword.Value/' \
+	  keyfactor/resource_keyfactor_certificate_store.go
+	@echo "==> Running the GH-158 regression tests (expected to FAIL on buggy code)"
+	-go test ./keyfactor/ -run "TestUnitCertificateStore_GH158|TestUnitCertificateStore_SecretProperties_WireShape" -v -count=1 -timeout 5m
+	@echo "==> Restoring fixed resource_keyfactor_certificate_store.go"
+	mv keyfactor/resource_keyfactor_certificate_store.go.bak keyfactor/resource_keyfactor_certificate_store.go
+	@echo "==> Re-running tests on fixed code (expected to PASS)"
+	go test ./keyfactor/ -run "TestUnitCertificateStore_GH158|TestUnitCertificateStore_SecretProperties_WireShape" -v -count=1 -timeout 5m
 
 # Re-record ALL unit test cassettes (requires lab connection and Command v25+ for enrollment-pattern).
 # This is the primary target to run when the Command API changes break existing cassettes.

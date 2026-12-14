@@ -165,6 +165,12 @@ testacc:
 testunit:
 	go test ./keyfactor/ -run "TestUnit" -v $(TESTARGS) -timeout 30m
 
+# GH-158 reproduction: a ServerPassword that is a JSON document (a jsonencode()d PAM reference) goes to Command as a bare
+# string in Properties since 2.8.0; 2.7.1's Update wrapped it as {"value":{"SecretValue":...}}. Runs the real Create and
+# Update against an in-process fake Command (no network, no lab) and FAILS until the fix; it is not part of testunit.
+testunit-repro-gh158:
+	GH158_REPRO=1 go test ./keyfactor/ -run '^TestRepro_GH158_' -v -count=1 -timeout 5m
+
 testunit-record:
 	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnit" -v -count=1 $(TESTARGS) -timeout 30m
 

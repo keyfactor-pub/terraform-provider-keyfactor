@@ -102,18 +102,25 @@ func (r resourceSecurityIdentity) Read(
 	identities, err := r.p.client.GetSecurityIdentities()
 
 	if err != nil {
+		// A failure to list identities says nothing about whether this one
+		// still exists: report it and keep the state. Falling through would
+		// reach the not-found removal below and drop the identity from state
+		// on a transient error.
 		response.Diagnostics.AddError(
 			"Error listing identities from Keyfactor.",
 			"Error reading identities: "+err.Error(),
 		)
+		return
 	}
 
+	identityFound := false
 	for _, identity := range identities {
 		//if int64(identity.Id) == identityId {
 		//	tflog.Info(ctx, fmt.Sprintf("Found identity with id: %s", identityId))
 		//	break
 		//}
 		if accountName == identity.AccountName {
+			identityFound = true
 			// accountName is logged %q-quoted (escaping embedded control
 			// characters like \r\n) rather than with %s, so an account name
 			// crafted to contain a CRLF sequence can't forge fake log lines
@@ -141,6 +148,15 @@ func (r resourceSecurityIdentity) Read(
 			break
 		}
 
+	}
+
+	if !identityFound {
+		// No identity matches the account name any more (deleted in Command,
+		// or renamed): remove it from state so the next plan recreates it,
+		// instead of writing the prior state back and never noticing.
+		tflog.Info(ctx, fmt.Sprintf("Security identity %q not found on Keyfactor Command, removing from state", accountName))
+		response.State.RemoveResource(ctx)
+		return
 	}
 
 	diags = response.State.Set(ctx, &state)
@@ -734,10 +750,14 @@ func (r resourceSecurityIdentity) ImportState(
 	identities, err := r.p.client.GetSecurityIdentities()
 
 	if err != nil {
+		// Report the list failure alone: carrying on would add an "Unable to
+		// find identity" error on top of it, blaming a missing identity for
+		// what was a failed lookup.
 		response.Diagnostics.AddError(
 			"Error listing identities from Keyfactor.",
 			"Error reading identities: "+err.Error(),
 		)
+		return
 	}
 
 	identityExists := false

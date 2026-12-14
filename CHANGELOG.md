@@ -114,6 +114,8 @@
 - security: role-lookup debug logging no longer lets an embedded newline in a declared role forge additional log lines
 - fix: the warning for a numeric `roles` entry no longer says the role "was not found by name". It says the value was looked up as a role ID first, names the role it resolved to, and notes that a role literally named like the number is not used while a role with that ID exists
 - fix: `keyfactor_identity` `Delete` is now retried with the same bounded retry as `keyfactor_application` (see Applications) when Command answers with a server error, since identities can be destroyed in parallel in the same way
+- fix: `keyfactor_identity` `Read` now removes the identity from state when no identity in Command matches its `account_name` (deleted or renamed outside Terraform), so the next plan recreates it. It used to write the prior state back, so a missing identity was never noticed. **behavior change:** a configuration whose plan was clean while the identity was missing now plans to create it again. `Read` and `ImportState` also now stop at a failure to list identities and report only that error; `ImportState` used to add a second "Unable to find identity" error on top of it, and a list failure must not be read as "the identity is gone"
+- fix: the `keyfactor_identity` data source now fails with "Security identity not found." when no identity matches `account_name`. It used to return a result with `id`, `identity_type`, `valid` and `roles` all null and no error. **behavior change:** a configuration that read a missing identity without noticing now fails at plan time
 
 ## Security Roles
 

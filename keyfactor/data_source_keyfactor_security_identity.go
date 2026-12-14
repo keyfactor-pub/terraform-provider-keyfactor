@@ -80,8 +80,10 @@ func (r dataSourceSecurityIdentity) Read(ctx context.Context, request tfsdk.Read
 		return
 	}
 
+	identityFound := false
 	for _, identity := range identities {
 		if accountName == identity.AccountName {
+			identityFound = true
 			tflog.Info(ctx, fmt.Sprintf("Found identity with account name: %s", accountName))
 
 			var validRoles []attr.Value
@@ -114,6 +116,14 @@ func (r dataSourceSecurityIdentity) Read(ctx context.Context, request tfsdk.Read
 			break
 		}
 
+	}
+
+	if !identityFound {
+		response.Diagnostics.AddError(
+			"Security identity not found.",
+			fmt.Sprintf("No security identity with account name %q was found in Keyfactor Command.", accountName),
+		)
+		return
 	}
 
 	diags = response.State.Set(ctx, &state)

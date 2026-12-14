@@ -45,6 +45,7 @@
 - fix: explicit empty lists (`allowed_requesters`, `template_regexes`, `template_defaults`, `enrollment_fields`, `metadata_fields`) now clear correctly instead of silently refilling or getting stuck in a permanent diff
 - fix: `Update` no longer re-grants a role that `keyfactor_template_role_binding` already revoked earlier in the same apply
 - fix: on the `keyfactor_certificate_template` data source, `template_policy` and every attribute nested beneath it (`key_info` and its `rsa`, `ecdsa`, `ed25519` and `ed448` attributes) are now declared output-only in the schema, and the `template_policy` description says so. The nested attributes were declared optional, so the generated documentation listed them as arguments you can set. They never were: the data source does not read a configured value, and Terraform already rejected any configuration that sets `template_policy` on it ("Invalid Configuration for Read-Only Attribute"). No working configuration changes; a configuration that sets `template_policy` on the data source has never validated, and the argument should be removed. Terraform now also reports an error for each nested attribute you set
+- fix: the `keyfactor_certificate_template` data source, looked up by name (`common_name`, `template_name` or `display_name`), now reads the template list page by page instead of only Command's default first page of 50, so a template beyond the first 50 is found instead of reported as not found. `/Templates` cannot filter by name, so the match is still made by the provider, on the same three fields and still ignoring case. A lookup by ID is unchanged. If Command ignores the paging parameter, or the list is not exhausted after 1000 pages of 100, the lookup now fails saying so instead of reporting the template missing
 
 ## Certificates
 
@@ -189,6 +190,7 @@
 - fix: `enforce_unique_dn`/`new_end_entity_on_renew_and_reissue` conflicts and HTTPS CA requirements are now caught at plan time instead of failing on apply
 - fix: `allowed_enrollment_types`/`use_allowed_requesters`/`allowed_requesters` are no longer rejected just because `standalone = false`
 - docs: `explicit_password`, `auth_certificate`, `auth_certificate_password`, and `client_secret` now note that removing them from config clears the credential on the next apply
+- fix: the `keyfactor_certificate_authority` data source, looked up by name, now reads the certificate authority list page by page instead of only Command's default first page of 50, so a certificate authority beyond the first 50 is found instead of reported as not found. The name is still matched by the provider, ignoring case. A lookup by ID is unchanged. If Command ignores the paging parameter, or the list is not exhausted after 1000 pages of 100, the lookup now fails saying so instead of reporting the certificate authority missing
 
 ## Agents
 
@@ -201,6 +203,7 @@
 ### Fixes
 
 - fix: the `keyfactor_pam_provider` data source now reports `remote` and `area` as null when Command's response omits them, as the `keyfactor_pam_provider` resource does. It used to report `remote = false` and `area = 0`, values Command did not return. A value Command does return, including an explicit `false` or `0`, is reported as returned
+- fix: the `keyfactor_pam_provider` data source, looked up by name, now reads the PAM provider list page by page instead of only Command's default first page of 50, so a PAM provider beyond the first 50 is found instead of reported as not found. The name is still matched exactly, including its case. A lookup by ID is unchanged. If Command ignores the paging parameter, or the list is not exhausted after 1000 pages of 100, the lookup now fails saying so instead of reporting the PAM provider missing
 
 ## Chores
 

@@ -314,9 +314,10 @@ func TestIntKeyfactorCertificateDeployResource_BothPaths(t *testing.T) {
 		certConfig = testAccCertPFXConfig(templateName, ca, cn)
 	}
 
-	// 10-min timeout: step 1 should be fast (no-schedule path), step 2 needs orchestrator.
-	timer := time.AfterFunc(10*time.Minute, func() {
-		t.Errorf("TestIntKeyfactorCertificateDeployResource_BothPaths: timed out after 10 minutes (step 2 requires a live orchestrator)")
+	// 30-min timeout: step 1 should be fast (no-schedule path), step 2 needs orchestrator. The test needs about 15
+	// minutes on the slow v25 lab, so 10 minutes was too short.
+	timer := time.AfterFunc(30*time.Minute, func() {
+		t.Errorf("TestIntKeyfactorCertificateDeployResource_BothPaths: timed out after 30 minutes (step 2 requires a live orchestrator)")
 	})
 	defer timer.Stop()
 
@@ -344,7 +345,7 @@ func TestIntKeyfactorCertificateDeployResource_BothPaths(t *testing.T) {
 			},
 			{
 				// Step 2: Add inventory_schedule : provider now polls validateDeployment.
-				// Requires orchestrator online; times out at 10 minutes via AfterFunc above.
+				// Requires orchestrator online; times out at 30 minutes via AfterFunc above.
 				Config: certConfig + "\n" + storeConfigWithSchedule + "\n" + deployConfig,
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "id"),

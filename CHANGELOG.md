@@ -159,6 +159,7 @@
 - fix: `entry_parameters = []` (and `properties = []`) no longer reads back as `null`. Fixes [#192](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/192)
 - fix: boolean fields explicitly set to `false` (`local_store`, `server_required`, `power_shell`, `blueprint_allowed`) are now actually sent to Command instead of silently dropped
 - fix: `keyfactor_certificate_store_type` `Delete` is now retried with the same bounded retry as `keyfactor_application` (see Applications) when Command answers with a server error, since store types can be destroyed in parallel in the same way
+- fix: `properties = []` and `entry_parameters = []` on an existing `keyfactor_certificate_store_type` are now sent to Command as empty lists on `Update`, so removing every property or entry parameter clears them. They were omitted from the request, so the existing definitions were left in place. An attribute that is not set in config is still omitted and leaves the definitions untouched
 
 ## Provider Configuration
 
@@ -177,6 +178,7 @@
 - fix: `keyfactor_oauth_security_role_claim_association` `Read`/`Create`/`Delete` no longer crash the provider on a transport-level API failure (DNS, connection, or TLS errors). This now surfaces as a normal Terraform diagnostic
 - fix: `keyfactor_oauth_security_role_claim_association` `Create` and `Delete` no longer lose a claim when another apply changes the same role at the same time. Command replaces a role's whole claim list in one call and has no concurrency check, so each operation now re-reads the role, changes only its own claim and verifies the result, retrying with backoff (up to 8 attempts, honouring `Retry-After` on HTTP 429). That narrows, but does not eliminate, the lost-update window, so avoid running more than one `terraform apply` at the same time against the same role.
 - fix: `Create`/`Delete` no longer panic when the associated role's name, description, or permission set is null on the server
+- fix: `keyfactor_oauth_security_role` `Update` and `keyfactor_oauth_security_role_claim_association` `Create`/`Delete` no longer crash the provider when Command returns one of the role's claims without a `Provider` sub-object (for example, Command 25.5.1 with Authentik OIDC). Because those operations re-send the role's whole claim list, such a claim goes out with an empty provider authentication scheme, which can clear a provider association Command had but omitted from its response, so the provider now adds a warning naming the claim (ID, type and value) and asks you to check its provider association in Command after applying
 
 ## Name and Value Lookups
 
@@ -211,6 +213,7 @@
 
 - fix: the `keyfactor_pam_provider` data source now reports `remote` and `area` as null when Command's response omits them, as the `keyfactor_pam_provider` resource does. It used to report `remote = false` and `area = 0`, values Command did not return. A value Command does return, including an explicit `false` or `0`, is reported as returned
 - fix: the `keyfactor_pam_provider` data source, looked up by name, now reads the PAM provider list page by page instead of only Command's default first page of 50, so a PAM provider beyond the first 50 is found instead of reported as not found. The name is still matched exactly, including its case. A lookup by ID is unchanged. If Command ignores the paging parameter, or the list is not exhausted after 1000 pages of 100, the lookup now fails saying so instead of reporting the PAM provider missing
+- fix: `keyfactor_pam_provider_type` `parameters[].data_type` now reads as null when Command's response omits it, instead of `0`, a real data type value Command did not return. A value Command does return, including `0`, is reported as returned
 
 ## Chores
 

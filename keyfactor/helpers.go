@@ -365,7 +365,7 @@ func mapOAuthSecurityClaim(
 		if *providerAuthScheme == "Active Directory" {
 
 			localClaimValue := strings.ToLower(local.ClaimValue.Value)
-			remoteClaimValue := strings.ToLower(*claimValue)
+			remoteClaimValue := strings.ToLower(derefOrEmpty(claimValue))
 
 			// If value from remote == local (case insensitive), great.
 			// Otherwise, do some comparison on username value (without domain)
@@ -446,7 +446,13 @@ func mapOAuthSecurityClaimsFromRole(
 ) (*[]kfv2.SecurityRoleClaimDefinitionsRoleClaimDefinitionRequest, bool) {
 	claims := []kfv2.SecurityRoleClaimDefinitionsRoleClaimDefinitionRequest{}
 	for _, claim := range remoteState.Claims {
-		tflog.Debug(ctx, fmt.Sprintf("Claim ID: %d", *claim.Id))
+		// claim.Id is optional in the response: it is only needed to skip the claim being removed and to name
+		// a claim in messages, so a claim without one is kept and reported as -1.
+		claimId := int32(-1)
+		if claim.Id != nil {
+			claimId = *claim.Id
+		}
+		tflog.Debug(ctx, fmt.Sprintf("Claim ID: %d", claimId))
 
 		// Skip adding claim to claims array -- delete the claim from the security role
 		if claim.Id != nil && deletedClaimId != nil && *claim.Id == *deletedClaimId {
@@ -476,18 +482,8 @@ func mapOAuthSecurityClaimsFromRole(
 		if claim.Provider != nil {
 			providerAuthScheme = claim.Provider.AuthenticationScheme.Get()
 		} else {
-			claimId := int32(-1)
-			if claim.Id != nil {
-				claimId = *claim.Id
-			}
-			claimType := ""
-			if v := claim.ClaimType.Get(); v != nil {
-				claimType = *v
-			}
-			claimValue := ""
-			if v := claim.ClaimValue.Get(); v != nil {
-				claimValue = *v
-			}
+			claimType := derefOrEmpty(claim.ClaimType.Get())
+			claimValue := derefOrEmpty(claim.ClaimValue.Get())
 			diagnostics.AddWarning(
 				"OAuth security claim missing provider association",
 				fmt.Sprintf(
@@ -503,7 +499,35 @@ func mapOAuthSecurityClaimsFromRole(
 			)
 		}
 
-		claimTypeEnum, err := kfv2.ParseCSSCMSCoreEnumsClaimType(*claim.ClaimType.Get())
+		// ClaimType and ClaimValue identify the claim and the request cannot say "none" for either. Rewriting
+		// the claim with a blank would turn it into a different claim in the full-replace PUT, and leaving it
+		// out would remove it from the role, so stop and say which claim Command returned incomplete.
+		claimTypeStr := claim.ClaimType.Get()
+		if claimTypeStr == nil {
+			diagnostics.AddError(
+				"OAuth security role claim is incomplete.",
+				fmt.Sprintf(
+					"Keyfactor Command returned claim ID %d on the security role with no claim type, so the role's claims cannot "+
+						"be safely rewritten (the update replaces all of them). Nothing was changed. Check the claim in Keyfactor Command.",
+					claimId,
+				),
+			)
+			return nil, false
+		}
+		claimValueStr := claim.ClaimValue.Get()
+		if claimValueStr == nil {
+			diagnostics.AddError(
+				"OAuth security role claim is incomplete.",
+				fmt.Sprintf(
+					"Keyfactor Command returned claim ID %d on the security role with no claim value, so the role's claims cannot "+
+						"be safely rewritten (the update replaces all of them). Nothing was changed. Check the claim in Keyfactor Command.",
+					claimId,
+				),
+			)
+			return nil, false
+		}
+
+		claimTypeEnum, err := kfv2.ParseCSSCMSCoreEnumsClaimType(*claimTypeStr)
 
 		// This shouldn't happen since the claim type is coming from the API
 		// But just in case
@@ -517,9 +541,10 @@ func mapOAuthSecurityClaimsFromRole(
 
 		temp := kfv2.SecurityRoleClaimDefinitionsRoleClaimDefinitionRequest{
 			ClaimType:                    *claimTypeEnum,
-			ClaimValue:                   *claim.ClaimValue.Get(),
+			ClaimValue:                   *claimValueStr,
 			ProviderAuthenticationScheme: derefOrEmpty(providerAuthScheme),
-			Description:                  *claim.Description.Get(),
+			// Description is optional in Command; the request has a plain string for it, "" for none.
+			Description: derefOrEmpty(claim.Description.Get()),
 		}
 		claims = append(claims, temp)
 	}

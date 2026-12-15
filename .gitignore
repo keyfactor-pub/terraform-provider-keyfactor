@@ -33,6 +33,11 @@ terraform/_state_archive_*/
 # (full terraform output; owner-only), per-run result lines, plan files and key material
 terraform/.provider-bin/
 terraform/.terraformrc.dev
+# PROVIDER_MODE=release: the fetched, verified GitHub releases (zip mirror, CLI config, release.json), the generated
+# exact-version override each demo gets for the length of its lifecycle, and the marker that run leaves behind
+terraform/.provider-release/
+terraform/**/zz_release_provider_override.tf
+terraform/**/.harness-release-provider
 terraform/.harness-logs/
 # the lab each demo's local state was created against (harness/state-lab-guard.sh), and its temp file
 terraform/**/.harness-lab

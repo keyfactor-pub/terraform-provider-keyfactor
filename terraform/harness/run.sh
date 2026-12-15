@@ -7,7 +7,12 @@
 # `make harness-run` (terraform/GNUmakefile); see harness/README.md.
 #
 # Environment (all optional):
-#   HARNESS_MODE          PROVIDER_MODE to run with (dev|registry; default registry)
+#   HARNESS_MODE          PROVIDER_MODE to run with (dev|registry|release; default registry)
+#   HARNESS_PROVIDER_VERSION  PROVIDER_VERSION of a release-mode run (required when HARNESS_MODE=release; the
+#                         release under test, e.g. 2.10.0-rc.9). The summary records the provider mode, version, zip
+#                         sha256 and binary sha256 (from terraform/.provider-release/<version>/release.json), and the
+#                         classifier marks a run INVALID when the log does not prove that exact release was installed
+#   HARNESS_RELEASE_ROOT  where the fetched releases are (default terraform/.provider-release; a test seam)
 #   HARNESS_SUFFIX        SUFFIX in effect (recorded in the summary only; a
 #                         SUFFIX given on the make command line already
 #                         reaches the demo through MAKEFLAGS)
@@ -60,7 +65,7 @@
 #
 # Exit code: the lifecycle's own exit code; 130/143 when interrupted;
 # 3 for DRIFT under DRIFT_FAIL=1; 4 for INVALID (dev mode, but terraform
-# installed the registry provider) and 5 for a strict drift-check.sh failure
+# installed the registry provider; release mode, but the log does not prove the verified release was installed) and 5 for a strict drift-check.sh failure
 # (`DRIFT: N attrs ... mode=strict`, N > 0), both when the lifecycle itself exited 0; 6 when the lab
 # preflight failed (no env file named, identity keys missing, Command and kube on different hosts, the lab
 # does not answer); 7 when the demo's local Terraform state belongs to another lab or records none
@@ -75,6 +80,13 @@ MAKE_BIN=${HARNESS_MAKE:-make}
 . "$HERE/lib/awake.sh"
 harness_keep_awake $$
 mode=${HARNESS_MODE:-registry}
+provider_version=${HARNESS_PROVIDER_VERSION:-}
+release_root=${HARNESS_RELEASE_ROOT:-$TFDIR/.provider-release}
+# release mode runs against ONE named release; without its version nothing can be checked, so nothing starts
+if [ "$mode" = "release" ] && [ -z "$provider_version" ]; then
+  echo "HARNESS $demo: PROVIDER_MODE=release needs HARNESS_PROVIDER_VERSION (PROVIDER_VERSION=<x.y.z[-rc.n]>); not run, nothing was started." >&2
+  exit 2
+fi
 suffix=${HARNESS_SUFFIX:-_TF}
 verbose=${HARNESS_VERBOSE:-0}
 envfile=${KEYFACTOR_ENV_FILE:-}
@@ -154,7 +166,9 @@ mkfifo "$fifo"
 # tee ignores INT so a Ctrl-C still lets it flush the log (make gets the signal)
 if [ "$verbose" = "1" ]; then ( trap "" INT; exec tee "$log" < "$fifo" ) & else ( trap "" INT; exec tee "$log" < "$fifo" > /dev/null ) & fi
 teepid=$!
-"$MAKE_BIN" --no-print-directory -C "$TFDIR" "$demo-lifecycle" PROVIDER_MODE="$mode" > "$fifo" 2>&1 &
+mode_args=(PROVIDER_MODE="$mode")
+[ "$mode" != "release" ] || mode_args+=(PROVIDER_VERSION="$provider_version")
+"$MAKE_BIN" --no-print-directory -C "$TFDIR" "$demo-lifecycle" "${mode_args[@]}" > "$fifo" 2>&1 &
 pid=$!
 
 interrupted=0
@@ -190,8 +204,19 @@ git -C "$WORKTREE" diff --quiet HEAD 2>/dev/null || dirty=true
 provider_bin=${PROVIDER_BIN:-$TFDIR/.provider-bin}/terraform-provider-keyfactor
 prov_sha=""
 [ "$mode" = "dev" ] && [ -f "$provider_bin" ] && prov_sha=$(shasum -a 256 "$provider_bin" | cut -c1-12)
+# release mode: what was verified (release.json) and the dependency check of the release binary (deps-check.json),
+# recorded as the run's provider. Absent (the fetch never happened) is recorded as such; the classifier decides.
+relinfo='{}'
+if [ "$mode" = "release" ]; then
+  depsj=$(jq -c . "$release_root/$provider_version/deps-check.json" 2>/dev/null); [ -n "$depsj" ] || depsj=null
+  relinfo=$(jq -c --arg v "$provider_version" --argjson d "$depsj" '
+    {mode: "release", version: $v, tag: .tag, repo: .repo, zip_name: .zip_name, zip_sha256: .zip_sha256, binary_sha256: .binary_sha256,
+     sha256: (.binary_sha256[:12]), path: .mirror, signing_key_id: .signing_key_id, signing_fingerprint: .signing_fingerprint,
+     deps_check: $d}' "$release_root/$provider_version/release.json" 2>/dev/null)
+  [ -n "$relinfo" ] || relinfo=$(jq -nc --arg v "$provider_version" '{mode: "release", version: $v, unverified: true}')
+fi
 
-jq -n --argjson p "$parsed" --slurpfile lab "$labjson" \
+jq -n --argjson p "$parsed" --slurpfile lab "$labjson" --argjson relinfo "$relinfo" \
   --arg demo "$demo" --arg mode "$mode" --arg suffix "$suffix" \
   --arg worktree "$WORKTREE" --arg head "$head" --argjson dirty "$dirty" \
   --arg started "$started" --argjson dur "$dur" --argjson rc "$rc" \
@@ -200,7 +225,8 @@ jq -n --argjson p "$parsed" --slurpfile lab "$labjson" \
   --argjson sleep "$sleepjson" --arg awake "${HARNESS_AWAKE_MODE:-unavailable}" --arg awakepid "${HARNESS_AWAKE_PID:-}" \
   --argjson driftfail "$([ "${DRIFT_FAIL:-0}" = "1" ] && echo true || echo false)" '
   $p
-  | .provider |= (if (.path // "") == "" and $mode == "dev" then {path: $provbin, sha256: $provsha}
+  | .provider |= (if $mode == "release" then $relinfo
+                  elif (.path // "") == "" and $mode == "dev" then {path: $provbin, sha256: $provsha}
                   elif .sha256 == null and $provsha != "" then . + {sha256: $provsha} else . end)
   | . + {
       schema: "kf-harness-summary/v1",
@@ -241,6 +267,7 @@ status=$(jq -r .status "$sumfile")
 parser_status=$status
 logfile=$log
 exit_code=$rc
+release_version=$provider_version
 # shellcheck disable=SC1091
 . "$HERE/classify-log.sh"
 classified_status=$status
@@ -273,7 +300,7 @@ jq -c '{schema, demo, status, exit_code, started_utc, duration_s, mode, suffix, 
         lab: .lab.label, lab_command_host: .lab.command_host, lab_command_version: .lab.command_version,
         lab_kube_server: .lab.kube_server, lab_kube_context: .lab.kube_context,
         keep_awake: .keep_awake.mode, system_sleep: .system_sleep.result, system_sleep_events: .system_sleep.events,
-        provider_sha256: .provider.sha256, failed_step, failed_phase: .failed.phase,
+        provider_sha256: .provider.sha256, provider_version: .provider.version, provider_zip_sha256: .provider.zip_sha256, failed_step, failed_phase: .failed.phase,
         errors: [.errors[] | select(.cleanup | not) | .summary], plans,
         drift: (.drift | length), drift_allowed: (.drift_allowed | length),
         cleanup, log, summary}' "$sumfile" >> "$results_jsonl"

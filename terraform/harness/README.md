@@ -113,12 +113,157 @@ make harness-tighten-perms                   # chmod 600 leftover state/plan/sec
 DRIFT_FAIL=1 make <demo>-run                 # status DRIFT exits 3 (default: reported, exit 0)
 ```
 
+```bash
+# release mode: the demos against ONLY a GitHub release tag (see "Release mode" below)
+make harness PROVIDER_MODE=release PROVIDER_VERSION=2.10.0-rc.9 KEYFACTOR_ENV_FILE=~/.env_<lab>
+make <demo>-lifecycle PROVIDER_MODE=release PROVIDER_VERSION=2.10.0-rc.9 KEYFACTOR_ENV_FILE=~/.env_<lab>
+make release-provider-fetch PROVIDER_VERSION=2.10.0-rc.9          # download + verify + lay out the release (no lab needed)
+make release-provider-verify PROVIDER_VERSION=2.10.0-rc.9         # re-verify it offline
+make release-provider-deps-check PROVIDER_VERSION=2.10.0-rc.9     # its binary's dependencies vs the tag's go.mod/go.sum and commit
+make release-clean-all                                            # remove release-mode leftovers from every demo directory
+```
+
 (Every command that talks to a lab also needs `KEYFACTOR_ENV_FILE`; the short forms below leave it out for brevity.)
 
 `<demo>-run` exit code = the lifecycle's exit code (130/143 if interrupted, 3 for
 DRIFT with `DRIFT_FAIL=1`, 4 for INVALID and 5 for a strict drift-check.sh failure, both when the lifecycle itself
 exited 0), 6 when the lab preflight failed (see Which lab), 7 when the demo's local Terraform state belongs to another lab
 or records none (`LAB_STATE_MISMATCH`, see State belongs to a lab).
+
+## Release mode: run the demos against a GitHub release tag and nothing else
+
+`PROVIDER_MODE=registry` runs the demos against what the Terraform registry publishes (2.9.2 today, no 2.10.0
+RCs, and the demos' `version = "~> 2.9"` excludes pre-releases anyway). `PROVIDER_MODE=dev` runs a local build.
+`PROVIDER_MODE=release PROVIDER_VERSION=<x.y.z[-rc.n]>` runs **the provider from the GitHub release tag
+`v<PROVIDER_VERSION>`, taken from that release only**: nothing is built (`make build` refuses), no `vendor/`
+or `go.work` is consulted, and no `dev_overrides` is involved. Use it to test an RC exactly as published.
+
+```bash
+make -C terraform harness PROVIDER_MODE=release PROVIDER_VERSION=2.10.0-rc.9 KEYFACTOR_ENV_FILE=~/.env_<lab>
+```
+
+`PROVIDER_VERSION` is the version without the leading `v` (tag `v2.10.0-rc.9` is `2.10.0-rc.9`). It is required in
+this mode and an error in any other (a forgotten `PROVIDER_MODE=release` would run the registry's provider and
+report PASS); a leading `v`, build metadata or anything but letters, digits, `.` and `-` is refused before it is
+used in a path, URL or shell command. A misspelt `PROVIDER_MODE` is an error too.
+
+### What happens
+
+1. **Fetch and verify** (`make release-provider-fetch`; `make harness` does it once up front, a standalone
+   `<demo>-lifecycle` does it first unless a harness already did; `release-provider.sh fetch`). For the host's
+   os/arch it downloads `terraform-provider-keyfactor_<v>_<os>_<arch>.zip`, `..._SHA256SUMS` and
+   `..._SHA256SUMS.sig` from the release (curl; `gh release download` when curl cannot get them, for example a draft
+   release; `RELEASE_FETCH_TOOL=curl|gh|auto`), then, failing closed at each step:
+   - fetches the provider's signing key from the registry (the key listed for `keyfactor-pub/keyfactor`
+     `$RELEASE_KEY_VERSION`, default `2.9.2`) and imports it into a **throwaway `GNUPGHOME`** (your keyring is never
+     read or written; the directory is removed before the script returns);
+   - requires a GOOD signature of `SHA256SUMS` made by that key (the fingerprint's key id must be the registry's
+     `key_id`; expired, revoked, bad, unknown-key signatures all fail);
+   - requires `SHA256SUMS` to list the host's zip exactly once and the zip's sha256 to be that value;
+   - requires the zip to hold exactly one provider binary and no path that could escape its directory, and records
+     the binary's sha256.
+   Nothing is laid out unless all of it passes. A tag that was re-cut (a new zip behind the same tag) is detected
+   (the remote `SHA256SUMS` is compared on every fetch) and replaces the old files; an unchanged release is not
+   downloaded again.
+2. **Mirror and CLI config**: the zip becomes a packed filesystem mirror under
+   `terraform/.provider-release/<version>/mirror/registry.terraform.io/keyfactor-pub/keyfactor/` (gitignored) next to a
+   generated CLI config `terraformrc`: `filesystem_mirror` for `registry.terraform.io/keyfactor-pub/keyfactor` only
+   and `direct { exclude = [keyfactor] }`, so keyfactor can come from the verified mirror and from nowhere else;
+   other providers (tls, external, kubernetes) install normally. There is no `dev_overrides`. `release.json` beside
+   it records what was verified (version, tag, zip sha256, binary sha256, signing key id and fingerprint);
+   `download/` keeps `SHA256SUMS`, its signature and the key, so every later step re-verifies **offline**
+   (`make release-provider-verify`; each demo's `terraformrc` target does it, so a mirror changed after verification
+   stops the run).
+3. **The exact version, without editing the demos**: every demo declares `version = "~> 2.9"`. `harness/release-tf.sh`
+   is the `terraform` the demos call in this mode; before each call it writes
+   `zz_release_provider_override.tf` (gitignored) into the demo directory:
+   `terraform { required_providers { keyfactor = { source = "keyfactor-pub/keyfactor", version = "<exact>" } } }`.
+   Terraform's override files **replace** the committed constraint for that provider (checked with Terraform 1.17:
+   `Finding keyfactor-pub/keyfactor versions matching "2.10.0-rc.8"`; it does not intersect with `~> 2.9`), so the
+   committed `.tf` files stay untouched. The same covers the demos with no constraint or another one. Before
+   `terraform init` it also forgets a previous keyfactor install and lock entry, so a stale `.terraform` or a lock
+   file of another version (the lock files are gitignored, nothing is committed) cannot stand in for the release;
+   other providers' lock entries are kept.
+4. **After `terraform init`** (`tf_init_guard` in `demo-common.mk` runs `release-provider.sh assert`): the demo fails
+   unless the init log shows exactly `keyfactor-pub/keyfactor v<PROVIDER_VERSION>` installed, `terraform version -json`
+   selects that version, the lock file pins it, only that version is installed, **the installed binary is
+   byte-identical (sha256) to the binary in the verified zip**, and neither the init log nor `terraform version`
+   says `Provider development overrides are in effect` (the CLI config in force is the generated one; a
+   `dev_overrides` in `~/.terraformrc` is ignored by `TF_CLI_CONFIG_FILE` and reported as a NOTE only). Success prints
+   `HARNESS-RELEASE-PROVIDER: ok version=... zip_sha256=... binary_sha256=... installed=...`; a failure prints
+   `HARNESS-RELEASE-PROVIDER-INVALID: ...`.
+5. **Dependencies** (`release-provider.sh deps-check`, before any demo starts; see the next section): the release
+   binary, which CI built, must have been built from published modules: `scripts/verify-published-deps.sh` on the
+   binary unpacked from the verified zip, against the `go.mod`/`go.sum` and the commit of the release's tag
+   (fetched into a throwaway bare repo from github.com). `RELEASE_DEPS_CHECK=0` skips it, loudly (the skip is
+   announced and the summary says "not run").
+6. **The override file is removed** when the demo's lifecycle ends (success, failure or a failed init) and after
+   `<demo>-cleanup`; any later terraform call in that directory writes it again, so recovery by hand
+   (`make -C <demo> lab-destroy PROVIDER_MODE=release PROVIDER_VERSION=...`) works. A directory a release run touched
+   is cleaned (override, keyfactor lock entry and installed copy, marker `.harness-release-provider`) by the next run
+   in `registry` or `dev` mode, or by `make -C <demo> release-clean` / `make release-clean-all`.
+
+### What is recorded, and when a run is INVALID
+
+`summary.json` has `mode: release` and `provider` = `{mode, version, tag, repo, zip_name, zip_sha256, binary_sha256,
+signing_key_id, signing_fingerprint, deps_check}`; `harness-results.jsonl` adds `provider_version` and
+`provider_zip_sha256`; the printed summary says `provider: release v<ver> zip sha256:... binary sha256:...`; the end of
+`make harness` prints `Provider: release v<ver>, ONLY from the GitHub release tag (zip sha256 ..., binary sha256 ...,
+signed by key ...)` and the dependency-check result.
+
+The classifier (`classify-log.sh`) marks a release-mode run **INVALID** (exit 4 when the lifecycle exited 0, the
+lifecycle's own exit code otherwise), whatever else the log says, when it shows: the assertion's
+`HARNESS-RELEASE-PROVIDER-INVALID` line, terraform installing a keyfactor version other than `PROVIDER_VERSION`, or
+`Provider development overrides are in effect`; and, when the lifecycle exited 0, **no**
+`HARNESS-RELEASE-PROVIDER: ok version=<PROVIDER_VERSION>` line (a green lifecycle that never proved which provider
+it used is not a PASS). The state-lab guard (State belongs to a lab) is unchanged and applies in release mode.
+
+### Published dependencies: proof that nothing local was compiled in
+
+Earlier test sessions silently built against `vendor/`, which `./vendor_dev.sh` fills with symlinks to local checkouts
+of keyfactor-go-client, keyfactor-go-client-sdk and kfc-auth. Three things now check what a binary was built from, by
+reading the build information Go embeds in it (`go version -m`):
+
+- **`make verify-published-deps BINARY=<file> EXPECT_REV=<commit sha> [DEPS_GOMOD=...] [DEPS_GOSUM=...]
+  [ALLOW_MISSING_VCS=1] [REQUIRE_CLEAN=1]`** (`scripts/verify-published-deps.sh`; fails closed). It fails unless every
+  dependency has an `h1:` sum (a vendored build records none) and is at the version `go.mod` requires and in `go.sum`,
+  there is no `=>` (replace) line and no replace in `go.mod`, `-mod=vendor` appears nowhere, and the main module's
+  `vcs.revision` is `EXPECT_REV`. `vcs.modified=true` is a warning (the release pipeline's `go mod tidy` leaves the tree
+  dirty: the v2.10.0-rc.8 binary says so); `REQUIRE_CLEAN=1` makes it a failure. A `go test -c` binary carries no
+  `vcs.revision`; `ALLOW_MISSING_VCS=1` accepts that for such a binary only. For a release binary pass the **tag's**
+  `go.mod`/`go.sum` (`git show <tag>:go.mod`), not this checkout's; release mode does that itself.
+- **Release mode** runs it on the binary unpacked from the verified zip, against the tag's `go.mod`/`go.sum` and the
+  tag's commit (`release-provider.sh deps-check`), before any demo starts. The result is in
+  `terraform/.provider-release/<version>/deps-check.json` and `summary.json`.
+- **`make testint-rc TAG=v2.10.0-rc.9 KEYFACTOR_ENV_FILE=~/.env_<lab> [TEST_NAME=TestIntFoo] [INT_TIMEOUT=480m]`**
+  (`scripts/testint-rc.sh`) runs the integration tests of a tag from a **fresh clone at that tag**: HEAD is the tag's
+  commit and clean; no `vendor/`, no `go.work` in the clone or any ancestor directory, no `replace`; the Go
+  environment is pinned and scrubbed (`GOENV=off`, `GOWORK=off`, `GOFLAGS=-mod=mod` and nothing else,
+  `GOPROXY=https://proxy.golang.org,direct`, `GOSUMDB=sum.golang.org`, `GONOSUMDB`/`GONOSUMCHECK`/`GONOPROXY`/
+  `GOPRIVATE`/`GOINSECURE` empty, all checked with `go env`); `go mod download` and `go mod verify` pass;
+  `go test -c ./keyfactor/` and `go build .` leave `go.mod`/`go.sum` untouched; `verify-published-deps.sh` passes on
+  both binaries (the provider binary also proves the revision); only then it runs the test binary with `TF_ACC=1` and
+  the env file loaded the way `testint-run` does (`set -a; . <env file>; set +a`, plus `KEYFACTOR_K8S_CREDENTIALS_FILE`
+  when given). The log header records the test binary's `go version -m`. `--build-only` stops before the run (no env
+  file, no lab). It needs a lab, so name it: there is no default.
+
+### Limitations
+
+- Host os/arch only: the zip for the machine's os/arch is fetched (`RELEASE_OS`/`RELEASE_ARCH` are test seams); the
+  lock files hold the host's checksums only, as for any filesystem mirror.
+- The signing key is the one the registry lists for `keyfactor-pub/keyfactor` `$RELEASE_KEY_VERSION` (default
+  `2.9.2`). A release signed with another key fails closed; set `RELEASE_KEY_VERSION` to a registry version signed
+  with the new key.
+- The registry is the root of trust for the signing key (as it is for terraform's own provider installs).
+  `RELEASE_PIN_KEY_ID=<16 hex>` additionally requires that exact key id to be among the registry's.
+- `gpg` must be installed; inside a sandbox where no gpg-agent can start, `gpg --import` exits non-zero although the
+  key is imported. The script ignores the import's status and lets the verification decide (no key means no
+  verification: fail closed).
+- Side targets that carry their own `dev_overrides` CLI config and are not part of any demo's `lifecycle`
+  (`certificate_csr_demo`'s `expiry-check-*`, `k8s_orchestrator_demo`'s `lab-ipk-upgrade-*`, `deployment_overwrite_demo`,
+  `provider_tls_demo`) are dev-build checks and do not use release mode.
+- `make testint-rc` and `release-provider-deps-check` need `go` and `git` and network access to github.com (and, for
+  testint-rc, the Go module proxy).
 
 ## Keeping the machine awake
 
@@ -289,7 +434,20 @@ mode of an existing state file, so `run.sh` also chmods leftovers after each run
 
 ## Offline tests
 
-`make harness-test` (about 530 checks). Fixtures: `fixtures/green.log`, `fixtures/red.log` are real
+`make harness-test` (about 690 checks). The release-mode cases (`test-release.sh`, sourced by `test.sh`) fake the release's
+sources the way the other cases fake make, kubectl and the lab API: a fake `curl` serves a fixture release and the
+registry's key JSON (`RELEASE_CURL`), a fake `gh` (`RELEASE_GH`), a fake `gpg` that judges a fixture signature bound to
+the signed file's content (`RELEASE_GPG`), and a fake `terraform` that unpacks the mirror's zip the way terraform
+installs it, honours the override file's version, and can install another version, print the dev_overrides warning or
+tamper with the binary. They cover: the good path, a wrong checksum, a bad / wrong-key / expired signature, a
+tampered SHA256SUMS or mirror, missing or malformed `PROVIDER_VERSION`, the wrong version installed, a leaked
+dev_overrides, a changed binary, the override file's creation and removal, stale lock entries, the state-lab guard in
+release mode, the harness summary and classification, and `deps-check` (fake `go`, real `git` against a local tag
+repository). A last case signs with a REAL gpg and throwaway keys; it runs when a gpg-agent can start and prints
+`skip` otherwise. `scripts/published-deps-selftest.sh` (also `make verify-published-deps-selftest`) builds a throwaway
+module with a `file://` module proxy and shows `verify-published-deps.sh` and `testint-rc.sh` accept a clean build and
+reject a `-mod=vendor` build, a `replace`, another commit, a modified tree, a go.sum or go.mod that disagrees, a tag with
+`vendor/`, a `go.work` (in the clone or an ancestor) or a `replace`, and a bad `go.sum`. Fixtures: `fixtures/green.log`, `fixtures/red.log` are real
 recorded runs (sanitized); `fixtures/drift.log`, `fixtures/secrets.log` and the two `fixtures/kubeconfig-*.yaml`
 are synthetic and say so on line 1. The lab-targeting cases (no default lab, same-lab check, lookups by name,
 refusal to start on a missing, mixed or unreachable lab) inject the resolver, kubectl, the Command API, the HealthCheck

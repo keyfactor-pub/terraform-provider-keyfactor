@@ -56,13 +56,22 @@ PROVIDER_BUILD_ENV ?= GOWORK=off GOFLAGS=-mod=readonly
 
 PROVIDER_MODE ?= registry
 
+# PROVIDER_MODE=release (PROVIDER_VERSION, RELEASE_* below, the checks of PROVIDER_VERSION): release-mode.mk
+include ../release-mode.mk
+
 ifeq ($(PROVIDER_MODE),dev)
 # (re)generate the dev_overrides config at parse time so even a bare `make plan
 # PROVIDER_MODE=dev` or a demo that overrides init works; prints nothing.
 HARNESS_DEV_RC_GEN := $(shell $(HARNESS_DIR)/gen-terraformrc.sh "$(PROVIDER_BIN)" "$(TF_DEV_RC)")
 TF            := TF_CLI_CONFIG_FILE=$(TF_DEV_RC) terraform
 else
+ifeq ($(PROVIDER_MODE),release)
+# release: the verified GitHub release only (filesystem mirror + exact-version override); no dev_overrides, no build.
+# release-tf.sh writes the override file before every terraform call; see release-mode.mk.
+TF            := TF_CLI_CONFIG_FILE=$(RELEASE_RC) HARNESS_RELEASE_VERSION=$(PROVIDER_VERSION) $(RELEASE_TF)
+else
 TF            := TF_CLI_CONFIG_FILE=$(PROVIDER_ROOT)/terraform/.terraformrc.registry terraform
+endif
 endif
 # umask 077: terraform state, tf_state.json (`show -json`, plaintext sensitive values),
 # plan files etc. are created owner-only (they were 0644 before).
@@ -218,10 +227,15 @@ include ../kf-curl-auth.mk
 
 ## build: Compile the provider from this checkout (module mode, go.mod's pinned versions) and install it into THIS
 ## worktree's PROVIDER_BIN (terraform/.provider-bin, never ~/go/bin); prints the exact binary path + sha256 the dev-mode run will use
+## (PROVIDER_MODE=release never builds: the provider comes from a GitHub release, so this refuses)
 build:
+ifeq ($(PROVIDER_MODE),release)
+	@echo "FAIL: PROVIDER_MODE=release never builds the provider: it comes from the verified GitHub release v$(PROVIDER_VERSION) only." >&2; exit 1
+else
 	@echo "==> Building provider (module mode: $(PROVIDER_BUILD_ENV))..."
 	cd $(PROVIDER_ROOT) && $(PROVIDER_BUILD_ENV) GOBIN=$(PROVIDER_BIN) go install .
 	@echo "==> Provider binary: $(PROVIDER_BINARY) (sha256 $$(shasum -a 256 $(PROVIDER_BINARY) | cut -c1-12))"
+endif
 
 # ---------------------------------------------------------------------------
 # Dev provider CLI config (PROVIDER_MODE=dev)
@@ -237,9 +251,11 @@ build:
 # that installed the registry provider.
 # ---------------------------------------------------------------------------
 
-## terraformrc: PROVIDER_MODE=dev only -- fail unless PROVIDER_BIN holds the provider binary and the generated dev_overrides CLI config (TF_DEV_RC) points at it
+## terraformrc: PROVIDER_MODE=dev -- fail unless PROVIDER_BIN holds the provider binary and the generated dev_overrides CLI config (TF_DEV_RC) points at it.
+## PROVIDER_MODE=release -- fail unless the fetched release PROVIDER_VERSION still verifies (offline). Other modes: undo what a release-mode run left in this demo directory
 terraformrc:
 ifeq ($(PROVIDER_MODE),dev)
+	@$(RELEASE_SH) clean --demo "$(CURDIR)"
 	@test -x "$(PROVIDER_BINARY)" || { \
 	  echo "FAIL: PROVIDER_MODE=dev but there is no provider binary at $(PROVIDER_BINARY)."; \
 	  echo "      Run 'make build' (terraform/GNUmakefile's <demo>-lifecycle targets do that first), or"; \
@@ -251,7 +267,12 @@ ifeq ($(PROVIDER_MODE),dev)
 	  exit 1; }
 	@echo "==> dev provider: $(PROVIDER_BINARY) (dev_overrides in $(TF_DEV_RC))"
 else
-	@:
+ifeq ($(PROVIDER_MODE),release)
+	@$(RELEASE_SH) verify --version "$(PROVIDER_VERSION)" --root "$(RELEASE_ROOT)" --quiet
+	@grep -q dev_overrides "$(RELEASE_RC)" && { echo "FAIL: PROVIDER_MODE=release but the CLI config $(RELEASE_RC) has dev_overrides."; exit 1; } || true
+else
+	@$(RELEASE_SH) clean --demo "$(CURDIR)"
+endif
 endif
 
 # ---------------------------------------------------------------------------
@@ -270,6 +291,10 @@ TF_INIT_LOG := .tf-init.log
 #   * the absence of "Provider development overrides are in effect" means the dev_overrides
 #     were not loaded at all (terraform prints that warning on every command that loads
 #     the CLI config).
+# PROVIDER_MODE=release: `release-provider.sh assert` -- exactly the verified release was installed (the version
+# in the init log, `terraform version -json` and the lock file; the installed binary byte-identical to the one in
+# the verified zip), and no dev_overrides anywhere. It prints HARNESS-RELEASE-PROVIDER: ok ... (the harness
+# classifier requires that line) or HARNESS-RELEASE-PROVIDER-INVALID: ... (the classifier's INVALID) and fails.
 define tf_init_guard
 @if [ "$(PROVIDER_MODE)" = dev ]; then \
   if grep -qF 'Installing keyfactor-pub/keyfactor' $(TF_INIT_LOG); then \
@@ -282,6 +307,7 @@ define tf_init_guard
     exit 1; \
   fi; \
 fi
+$(if $(filter release,$(PROVIDER_MODE)),@$(RELEASE_SH) assert --version "$(PROVIDER_VERSION)" --root "$(RELEASE_ROOT)" --demo "$(CURDIR)" --init-log $(TF_INIT_LOG))
 endef
 
 # ---------------------------------------------------------------------------
@@ -338,7 +364,8 @@ post_import_check = @$(call drift_check_sh,$(if $(filter 1,$(POST_IMPORT_STRICT)
 post-import-check:
 	$(post_import_check)
 
-## init: Initialize the Terraform working directory (dev mode: fails first if the provider binary is missing, and fails if the registry provider was installed)
+## init: Initialize the Terraform working directory (dev mode: fails first if the provider binary is missing, and fails if the registry provider was installed;
+## release mode: installs keyfactor from the verified release mirror only, then fails unless exactly that release is installed)
 init: terraformrc
 	set -o pipefail; $(UNSET_BASIC) $(TF) init -no-color 2>&1 | tee $(TF_INIT_LOG)
 	$(tf_init_guard)
@@ -355,4 +382,8 @@ state-count:
 	 if [ $$rc -eq 0 ]; then printf '%s\n' "$$out" | grep -c . || true; \
 	 elif printf '%s' "$$out" | grep -q "No state file"; then echo 0; else echo unknown; fi
 
-.PHONY: build terraformrc init validate post-import-check state-count lab-preflight lab-env-check lab-env-refresh lab-state-scan lab-state-claim
+## release-clean: Undo what PROVIDER_MODE=release left in this demo directory (the exact-version override, the keyfactor lock entry and installed copy); a no-op when no release-mode run happened here
+release-clean:
+	@$(RELEASE_SH) clean --demo "$(CURDIR)"
+
+.PHONY: build terraformrc init validate post-import-check state-count lab-preflight lab-env-check lab-env-refresh lab-state-scan lab-state-claim release-clean

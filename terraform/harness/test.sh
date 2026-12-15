@@ -27,6 +27,11 @@
 # plan-batches.sh / `make harness-batches` and the refusal in with-lock.sh, lab-resolve.sh role, and
 # enrollment_pattern_demo's owner role (lab-update against a fake make).
 #
+# Release mode (test-release.sh, sourced at the end): PROVIDER_MODE=release against a fake release (curl, gh, gpg,
+# terraform): fetch / verify / the post-init assertions / the override file / the harness summary and INVALID
+# classification / deps-check, plus a REAL-gpg signature check when a gpg-agent can start. And the published-deps
+# selftest (scripts/published-deps-selftest.sh: verify-published-deps.sh and testint-rc.sh against throwaway modules).
+#
 # Fixtures (fixtures/): green.log and red.log are real recorded demo runs
 # (sanitized: paths/hosts rewritten, polling lines dropped); drift.log and
 # secrets.log are SYNTHETIC (hand-edited / hand-written, marked on line 1), and so
@@ -38,9 +43,11 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/kf-harness-test.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 pass=0
 fail=0
+skip=0
 
 ok()   { pass=$((pass + 1)); echo "ok   - $1"; }
 bad()  { fail=$((fail + 1)); echo "FAIL - $1"; [ -n "${2:-}" ] && echo "       $2"; }
+skp()  { skip=$((skip + 1)); echo "skip - $1"; }
 check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then ok "$d"; else bad "$d"; fi; }
 jqok() { local d=$1 f=$2 e=$3; if jq -e "$e" "$f" >/dev/null 2>&1; then ok "$d"; else bad "$d" "jq -e '$e' on $f"; fi; }
 nogrep() { local d=$1 pat=$2 f=$3; if grep -q -- "$pat" "$f"; then bad "$d" "found '$pat' in $f"; else ok "$d"; fi; }
@@ -681,7 +688,7 @@ echo "== state-lab-guard through make (demo-common.mk's LAB_ENV, lab-destroy, <d
 # directories without touching the repo, with a FAKE terraform on PATH that records what it was asked to do.
 TREE=$T/tree/terraform; mkdir -p "$TREE/certificate_collection_demo" "$TREE/zz_demo"
 cp -R "$HERE" "$TREE/harness"
-cp "$TFDIR/GNUmakefile" "$TFDIR/demo-common.mk" "$TFDIR/lab-env-guard.mk" "$TFDIR/kf-curl-auth.mk" "$TFDIR/lab-resolve.sh" "$TREE/"
+cp "$TFDIR/GNUmakefile" "$TFDIR/demo-common.mk" "$TFDIR/release-mode.mk" "$TFDIR/lab-env-guard.mk" "$TFDIR/kf-curl-auth.mk" "$TFDIR/lab-resolve.sh" "$TREE/"
 cp "$TFDIR/certificate_collection_demo/GNUmakefile" "$TREE/certificate_collection_demo/"
 DM=$TREE/certificate_collection_demo
 mkdir -p "$T/tfbin"
@@ -1144,6 +1151,30 @@ lu FAKEAPPLY_BOOM=1
 lu FAKEAPPLY_REJECT=InstanceAdmin OWNER_ROLE_ALT=
 { [ $lurc -eq 0 ] && [ "$(sed -n 1,2p "$T/apply.log" | tr '\n' ';')" = "apply owner=Administrator;plan owner=Administrator;" ] && ! grep -q WARNING "$T/lu.out"; } && ok "lab-update: OWNER_ROLE_ALT= (empty) skips the owner change without trying another role" || bad "lab-update: empty ALT rc=$lurc: $(tr '\n' ';' < "$T/apply.log")"
 
+# PROVIDER_MODE=release (fetch/verify/assert against fakes, the make wiring, classification, deps-check)
+# shellcheck disable=SC1091
+. "$HERE/test-release.sh"
+
+# the published-deps checks (verify-published-deps.sh, testint-rc.sh) against throwaway modules built the right and the wrong ways
+echo "== verify-published-deps.sh / testint-rc.sh (scripts/published-deps-selftest.sh: throwaway modules, a file:// proxy, no network)"
+PD_SELFTEST=$(dirname "$TFDIR")/scripts/published-deps-selftest.sh
+if [ -x "$PD_SELFTEST" ]; then
+  "$PD_SELFTEST" > "$T/pdself.out" 2>&1; pdrc=$?
+  while IFS= read -r l; do
+    case $l in
+      "ok   - "*)   pass=$((pass + 1)) ;;
+      "FAIL - "*)   fail=$((fail + 1)) ;;
+      "skip - "*)   skip=$((skip + 1)) ;;
+    esac
+  done < "$T/pdself.out"
+  grep -E '^(ok|FAIL|skip) ' "$T/pdself.out" | sed 's/^/  | /' | grep -E 'FAIL|skip' || true
+  echo "  published-deps-selftest: $(grep -c '^ok   - ' "$T/pdself.out") ok, $(grep -c '^FAIL - ' "$T/pdself.out") failed, $(grep -c '^skip - ' "$T/pdself.out") skipped (exit $pdrc)"
+  [ "$pdrc" -eq 0 ] || grep -q '^FAIL - ' "$T/pdself.out" || bad "published-deps-selftest exited $pdrc without a FAIL line: $(tail -3 "$T/pdself.out")"
+else
+  bad "scripts/published-deps-selftest.sh is missing"
+fi
+
 echo
+[ "$skip" -eq 0 ] || echo "skipped: $skip (see the skip lines above)"
 echo "passed: $pass  failed: $fail"
 [ "$fail" -eq 0 ]

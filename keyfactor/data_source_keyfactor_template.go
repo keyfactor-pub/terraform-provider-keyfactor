@@ -3,9 +3,11 @@ package keyfactor
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
+	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -318,47 +320,50 @@ func (d dataSourceCertificateTemplate) Read(ctx context.Context, request tfsdk.R
 		return
 	}
 
-	// Search by name (CommonName or TemplateName match)
-	listReq := templateAPI.NewGetTemplatesRequest(ctx)
-	allTemplates, httpResp, err := listReq.Execute()
+	// Search by name (CommonName, TemplateName or DisplayName match). GET /Templates cannot filter by
+	// name, so the list is read page by page (it is 50 templates a page by default) and matched here.
+	t, found, listResp, err := findInPagedList(ctx, "certificate templates",
+		func(page, pageSize int32) ([]v1.TemplatesTemplateCollectionRetrievalResponse, *http.Response, error) {
+			return templateAPI.NewGetTemplatesRequest(ctx).PageReturned(page).ReturnLimit(pageSize).Execute()
+		},
+		func(t v1.TemplatesTemplateCollectionRetrievalResponse) int32 { return t.GetId() },
+		func(t v1.TemplatesTemplateCollectionRetrievalResponse) bool {
+			return strings.EqualFold(t.GetCommonName(), identifier) ||
+				strings.EqualFold(t.GetTemplateName(), identifier) ||
+				strings.EqualFold(t.GetDisplayName(), identifier)
+		})
 	if err != nil {
-		body := readHTTPResponseBody(httpResp)
+		body := readHTTPResponseBody(listResp)
 		response.Diagnostics.AddError(
 			"Error listing certificate templates.",
 			fmt.Sprintf("Could not list templates: %s. Details: %s", err.Error(), body),
 		)
 		return
 	}
-
-	for _, t := range allTemplates {
-		if strings.EqualFold(t.GetCommonName(), identifier) ||
-			strings.EqualFold(t.GetTemplateName(), identifier) ||
-			strings.EqualFold(t.GetDisplayName(), identifier) {
-
-			// Fetch full details by ID
-			detailReq := templateAPI.NewGetTemplatesByIdRequest(ctx, t.GetId())
-			resp, httpResp, err := detailReq.Execute()
-			if err != nil {
-				body := readHTTPResponseBody(httpResp)
-				response.Diagnostics.AddError(
-					"Error reading certificate template.",
-					fmt.Sprintf("Could not read template %d: %s. Details: %s", t.GetId(), err.Error(), body),
-				)
-				return
-			}
-			rs := templateResponseToState(resp)
-			state := templateResourceToDataSource(rs, config.Identifier)
-			diags = response.State.Set(ctx, &state)
-			response.Diagnostics.Append(diags...)
-			LogFunctionExit(ctx, "dataSourceCertificateTemplate.Read")
-			return
-		}
+	if !found {
+		response.Diagnostics.AddError(
+			"Certificate template not found.",
+			fmt.Sprintf("No template with identifier %q was found.", identifier),
+		)
+		return
 	}
 
-	response.Diagnostics.AddError(
-		"Certificate template not found.",
-		fmt.Sprintf("No template with identifier %q was found.", identifier),
-	)
+	// Fetch full details by ID
+	detailReq := templateAPI.NewGetTemplatesByIdRequest(ctx, t.GetId())
+	resp, httpResp, err := detailReq.Execute()
+	if err != nil {
+		body := readHTTPResponseBody(httpResp)
+		response.Diagnostics.AddError(
+			"Error reading certificate template.",
+			fmt.Sprintf("Could not read template %d: %s. Details: %s", t.GetId(), err.Error(), body),
+		)
+		return
+	}
+	rs := templateResponseToState(resp)
+	state := templateResourceToDataSource(rs, config.Identifier)
+	diags = response.State.Set(ctx, &state)
+	response.Diagnostics.Append(diags...)
+	LogFunctionExit(ctx, "dataSourceCertificateTemplate.Read")
 }
 
 func templateResourceToDataSource(rs KeyfactorCertificateTemplateState, identifier types.String) KeyfactorCertificateTemplateDataSource {

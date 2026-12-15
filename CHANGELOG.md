@@ -45,6 +45,7 @@
 - fix: explicit empty lists (`allowed_requesters`, `template_regexes`, `template_defaults`, `enrollment_fields`, `metadata_fields`) now clear correctly instead of silently refilling or getting stuck in a permanent diff
 - fix: `Update` no longer re-grants a role that `keyfactor_template_role_binding` already revoked earlier in the same apply
 - fix: on the `keyfactor_certificate_template` data source, `template_policy` and every attribute nested beneath it (`key_info` and its `rsa`, `ecdsa`, `ed25519` and `ed448` attributes) are now declared output-only in the schema, and the `template_policy` description says so. The nested attributes were declared optional, so the generated documentation listed them as arguments you can set. They never were: the data source does not read a configured value, and Terraform already rejected any configuration that sets `template_policy` on it ("Invalid Configuration for Read-Only Attribute"). No working configuration changes; a configuration that sets `template_policy` on the data source has never validated, and the argument should be removed. Terraform now also reports an error for each nested attribute you set
+- fix: the `keyfactor_certificate_template` data source, looked up by name (`common_name`, `template_name` or `display_name`), now reads the template list page by page instead of only Command's default first page of 50, so a template beyond the first 50 is found instead of reported as not found. `/Templates` cannot filter by name, so the match is still made by the provider, on the same three fields and still ignoring case. A lookup by ID is unchanged. If Command ignores the paging parameter, or the list is not exhausted after 1000 pages of 100, the lookup now fails saying so instead of reporting the template missing
 
 ## Certificates
 
@@ -116,6 +117,9 @@
 - security: role-lookup debug logging no longer lets an embedded newline in a declared role forge additional log lines
 - fix: the warning for a numeric `roles` entry no longer says the role "was not found by name". It says the value was looked up as a role ID first, names the role it resolved to, and notes that a role literally named like the number is not used while a role with that ID exists
 - fix: `keyfactor_identity` `Delete` is now retried with the same bounded retry as `keyfactor_application` (see Applications) when Command answers with a server error, since identities can be destroyed in parallel in the same way
+- fix: `keyfactor_identity` `Read` now removes the identity from state when no identity in Command matches its `account_name` (deleted or renamed outside Terraform), so the next plan recreates it. It used to write the prior state back, so a missing identity was never noticed. **behavior change:** a configuration whose plan was clean while the identity was missing now plans to create it again. `Read` and `ImportState` also now stop at a failure to list identities and report only that error; `ImportState` used to add a second "Unable to find identity" error on top of it, and a list failure must not be read as "the identity is gone"
+- fix: `keyfactor_identity` now matches `account_name` without regard to case, in `Read`, `ImportState` and the data source. Active Directory account names are case-insensitive, and the resource's role handling already treated them so, but `Read` and `ImportState` compared them exactly, so an identity that Command lists with different casing (`DOMAIN\User` for `domain\user`) would have read as missing. When `Read` finds the identity under different casing it keeps the `account_name` already in state, so the plan does not show a replacement over a difference in case, and an imported identity keeps the casing of the import ID
+- fix: the `keyfactor_identity` data source now fails with "Security identity not found." when no identity matches `account_name` (matched without regard to case; the result keeps the `account_name` as configured). It used to return a result with `id`, `identity_type`, `valid` and `roles` all null and no error. **behavior change:** a configuration that read a missing identity without noticing now fails at plan time
 
 ## Security Roles
 
@@ -188,6 +192,20 @@
 - fix: `enforce_unique_dn`/`new_end_entity_on_renew_and_reissue` conflicts and HTTPS CA requirements are now caught at plan time instead of failing on apply
 - fix: `allowed_enrollment_types`/`use_allowed_requesters`/`allowed_requesters` are no longer rejected just because `standalone = false`
 - docs: `explicit_password`, `auth_certificate`, `auth_certificate_password`, and `client_secret` now note that removing them from config clears the credential on the next apply
+- fix: the `keyfactor_certificate_authority` data source, looked up by name, now reads the certificate authority list page by page instead of only Command's default first page of 50, so a certificate authority beyond the first 50 is found instead of reported as not found. The name is still matched by the provider, ignoring case. A lookup by ID is unchanged. If Command ignores the paging parameter, or the list is not exhausted after 1000 pages of 100, the lookup now fails saying so instead of reporting the certificate authority missing
+
+## Agents
+
+### Fixes
+
+- fix: the `keyfactor_agent` data source, when `agent_identifier` matches several agents, now chooses only among the approved ones, the one seen most recently. It used to start from the first agent listed whatever its status, so an unapproved agent listed first was returned when it was newer than the approved one or had never been seen, and an approved agent that had never been seen was never replaced by one that had. An agent whose `last_seen` is empty or not a timestamp counts as the oldest. **behavior change:** when several agents match and none is approved, the data source now fails with "Approved Agent Not Found" instead of returning the first one. A lookup that matches a single agent is unchanged and returns it whatever its status. The "Multiple Agents Found" warning now names the agent that was chosen instead of claiming to return the most recently seen agent
+
+## PAM Providers
+
+### Fixes
+
+- fix: the `keyfactor_pam_provider` data source now reports `remote` and `area` as null when Command's response omits them, as the `keyfactor_pam_provider` resource does. It used to report `remote = false` and `area = 0`, values Command did not return. A value Command does return, including an explicit `false` or `0`, is reported as returned
+- fix: the `keyfactor_pam_provider` data source, looked up by name, now reads the PAM provider list page by page instead of only Command's default first page of 50, so a PAM provider beyond the first 50 is found instead of reported as not found. The name is still matched exactly, including its case. A lookup by ID is unchanged. If Command ignores the paging parameter, or the list is not exhausted after 1000 pages of 100, the lookup now fails saying so instead of reporting the PAM provider missing
 
 ## Chores
 

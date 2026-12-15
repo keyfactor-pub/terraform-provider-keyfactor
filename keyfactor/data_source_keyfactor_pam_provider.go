@@ -3,6 +3,7 @@ package keyfactor
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strconv"
 
 	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
@@ -83,8 +84,12 @@ func pamProviderResponseToDataSource(identifier string, resp *v1.PAMProviderResp
 		Identifier: types.String{Value: identifier},
 		ID:         types.Int64{Value: int64(resp.GetId())},
 		Name:       types.String{Value: resp.GetName()},
-		Remote:     types.Bool{Value: resp.GetRemote()},
-		Area:       types.Int64{Value: int64(resp.GetArea())},
+		// remote and area are optional in Command's response. The getters
+		// return false / 0 for an omitted field, which is a value Command did
+		// not return; map the pointers so an omitted field is null, as the
+		// keyfactor_pam_provider resource does.
+		Remote: boolPtrToTfBool(resp.Remote),
+		Area:   int32PtrToTfInt64(resp.Area),
 	}
 	if resp.ProviderType != nil {
 		ds.ProviderTypeID = types.String{Value: resp.ProviderType.GetId()}
@@ -127,31 +132,32 @@ func (d dataSourcePAMProvider) Read(ctx context.Context, request tfsdk.ReadDataS
 		return
 	}
 
-	// Name lookup: list all providers and find by name.
-	listReq := pamAPI.NewGetPamProvidersRequest(ctx)
-	allProviders, httpResp, err := listReq.Execute()
+	// Name lookup: list the providers page by page (50 a page by default) and find by name.
+	prov, found, listResp, err := findInPagedList(ctx, "PAM providers",
+		func(page, pageSize int32) ([]v1.PAMProviderResponseLegacy, *http.Response, error) {
+			return pamAPI.NewGetPamProvidersRequest(ctx).PageReturned(page).ReturnLimit(pageSize).Execute()
+		},
+		func(p v1.PAMProviderResponseLegacy) int32 { return p.GetId() },
+		func(p v1.PAMProviderResponseLegacy) bool { return p.GetName() == identifier })
 	if err != nil {
-		body := readHTTPResponseBody(httpResp)
+		body := readHTTPResponseBody(listResp)
 		response.Diagnostics.AddError(
 			"Error listing PAM providers.",
 			fmt.Sprintf("Could not list PAM providers: %s. Details: %s", err.Error(), body),
 		)
 		return
 	}
-
-	for _, prov := range allProviders {
-		if prov.GetName() == identifier {
-			result := pamProviderResponseToDataSource(identifier, &prov)
-			diags = response.State.Set(ctx, &result)
-			response.Diagnostics.Append(diags...)
-			LogFunctionExit(ctx, "dataSourcePAMProvider.Read")
-			return
-		}
+	if !found {
+		response.Diagnostics.AddError(
+			"PAM provider not found.",
+			fmt.Sprintf("No PAM provider matching %q was found in Keyfactor Command.", identifier),
+		)
+		LogFunctionExit(ctx, "dataSourcePAMProvider.Read")
+		return
 	}
 
-	response.Diagnostics.AddError(
-		"PAM provider not found.",
-		fmt.Sprintf("No PAM provider matching %q was found in Keyfactor Command.", identifier),
-	)
+	result := pamProviderResponseToDataSource(identifier, &prov)
+	diags = response.State.Set(ctx, &result)
+	response.Diagnostics.Append(diags...)
 	LogFunctionExit(ctx, "dataSourcePAMProvider.Read")
 }

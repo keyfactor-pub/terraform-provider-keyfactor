@@ -470,6 +470,36 @@ testint-run:
 	@if [ -z "$(TEST_NAME)" ]; then echo "Usage: make testint-run TEST_NAME=TestIntFoo"; exit 1; fi
 	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && $(K8S_CREDS_ENV) TF_ACC=1 go test ./keyfactor/ -run "$(TEST_NAME)" -v -count=1 -timeout $(INT_TIMEOUT)
 
+# ---------------------------------------------------------------------------
+# Proof that a binary was built from PUBLISHED modules (no vendor/, no replace, no go.work)
+#
+# Earlier test sessions silently built against vendor/, which ./vendor_dev.sh fills with symlinks to local checkouts of
+# keyfactor-go-client, keyfactor-go-client-sdk and kfc-auth. A green run then says nothing about the tag. These targets
+# read what Go embeds in a binary (`go version -m`) and fail CLOSED (scripts/verify-published-deps.sh has the rules).
+#
+#   make verify-published-deps BINARY=<file> EXPECT_REV=<commit sha> [DEPS_GOMOD=go.mod] [DEPS_GOSUM=go.sum] [ALLOW_MISSING_VCS=1] [REQUIRE_CLEAN=1]
+#       every dependency has an h1: sum and is the version go.mod/go.sum name, no replace, no -mod=vendor, and the
+#       binary's vcs.revision is EXPECT_REV. ALLOW_MISSING_VCS=1 is for `go test -c` binaries, which carry no commit.
+#       For a release binary pass the tag's go.mod/go.sum (git show <tag>:go.mod > ...), not this checkout's.
+#   make verify-published-deps-selftest
+#       builds a throwaway module the right and the wrong ways (vendored, replace, wrong commit, ...) and shows the
+#       checks accept the first and reject the rest; also covers testint-rc's guards. Offline; part of `make -C terraform harness-test`.
+#   make testint-rc TAG=<tag> KEYFACTOR_ENV_FILE=~/.env_<lab> [TEST_NAME=TestIntFoo] [INT_TIMEOUT=480m]
+#       the integration tests of a release tag from a fresh clone at that tag with a pinned, scrubbed Go environment,
+#       published modules only (scripts/testint-rc.sh lists every guard). Needs a lab: never run without naming it.
+# ---------------------------------------------------------------------------
+verify-published-deps:
+	@$(if $(filter file undefined default,$(origin BINARY)),echo "verify-published-deps: BINARY=<path to the binary> is required (the Makefile's own BINARY variable is not used)" >&2; exit 2;)
+	@$(if $(strip $(EXPECT_REV)),,echo "verify-published-deps: EXPECT_REV=<commit sha the binary must be built from> is required" >&2; exit 2;)
+	@$(CURDIR)/scripts/verify-published-deps.sh --binary "$(BINARY)" --expect-rev "$(EXPECT_REV)" --gomod "$(or $(DEPS_GOMOD),$(CURDIR)/go.mod)" --gosum "$(or $(DEPS_GOSUM),$(CURDIR)/go.sum)" $(if $(filter 1,$(ALLOW_MISSING_VCS)),--allow-missing-vcs) $(if $(filter 1,$(REQUIRE_CLEAN)),--require-clean)
+
+verify-published-deps-selftest:
+	@$(CURDIR)/scripts/published-deps-selftest.sh
+
+testint-rc:
+	@$(if $(strip $(TAG)),,echo "Usage: make testint-rc TAG=v2.10.0-rc.N KEYFACTOR_ENV_FILE=~/.env_<lab> [TEST_NAME=TestIntFoo] [INT_TIMEOUT=480m]" >&2; exit 2;)
+	$(K8S_CREDS_ENV) $(CURDIR)/scripts/testint-rc.sh --tag "$(TAG)" --env-file "$(KEYFACTOR_ENV_FILE)" --test-name "$(or $(TEST_NAME),TestInt)" --timeout "$(INT_TIMEOUT)"
+
 testint-debug:
 	@if [ -z "$(TEST_NAME)" ]; then echo "Usage: make testint-debug TEST_NAME=TestIntFoo"; exit 1; fi
 	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) TF_LOG=DEBUG TF_ACC=1 go test ./keyfactor/ -run "$(TEST_NAME)" -v -count=1 -timeout 120m 2>&1 | tee /tmp/tf-debug.log
@@ -2059,3 +2089,5 @@ probe-k8s-secrets:
 probe-redact-selftest:
 	@printf '%s' '{"Pkcs12Blob":"AAAABBBB","Password":{"SecretValue":"hunter2"},"access_token":"abc","HasPrivateKey":true,"PrivateKeyAllowed":"Optional","Properties":"{\"KubeSecretType\":\"opaque\",\"ServerPassword\":\"pw1\"}","Note":"-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----","Alias":"a","KeyType":"RSA"}' | jq -c "$$PROBE_REDACT"
 .PHONY: probe-redact-selftest
+
+.PHONY: verify-published-deps verify-published-deps-selftest testint-rc

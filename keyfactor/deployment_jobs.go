@@ -179,21 +179,35 @@ func findScheduledManagementJobs(conn *api.Client, store storeIdentity) ([]api.S
 }
 
 // jobPhase is where a management job is, as far as Command's job lists say.
+//
+// Command keeps listing a job in ScheduledJobs long after its JobHistory row says Completed (hours to days,
+// on Command 25.5.1 and 26.2.2). A listed job is therefore final when its newest row is Completed AND that
+// row ended after the listing was requested (see listingIsLeftoverOf); a job whose listing cannot be shown to
+// be a leftover (a timestamp is missing or unparseable, or it was requested again after the row ended, as a
+// retried job is) is still queued, as it always was.
 type jobPhase int
 
 const (
-	// jobPhaseQueued: still listed in ScheduledJobs, or not listed and without a history row yet.
+	// jobPhaseQueued: no history row yet (listed or not), or a row that is not final (in process, or a status
+	// this code does not know) while Command still lists the job, or a Completed row of an earlier attempt
+	// while Command lists the job from a later request, or a Completed row that the listing cannot be shown
+	// to be a leftover of.
 	jobPhaseQueued jobPhase = iota
 	// jobPhaseRunning: a history row exists and the job is in process (or in a state this code does not
-	// know, which is treated as not final).
+	// know, which is treated as not final), and Command no longer lists it.
 	jobPhaseRunning
 	// jobPhaseRetrying: the last attempt failed but Command will run the job again (CompletedWillRetry).
 	jobPhaseRetrying
-	// jobPhaseSucceeded: the job completed with Success or Warning.
+	// jobPhaseSucceeded: the newest row is Completed with Success or Warning, and the job is not listed or
+	// the listing is a leftover of that row.
 	jobPhaseSucceeded
-	// jobPhaseFailed: the job completed with Failure and will not be retried. The only final failure.
+	// jobPhaseFailed: the newest row is Completed with Failure, which Command does not retry, and the job is
+	// not listed or the listing is a leftover of that row. The only final failure.
 	jobPhaseFailed
 )
+
+// final reports whether the job has finished, as opposed to queued, running or being retried.
+func (p jobPhase) final() bool { return p == jobPhaseSucceeded || p == jobPhaseFailed }
 
 type jobObservation struct {
 	Phase jobPhase
@@ -201,41 +215,150 @@ type jobObservation struct {
 	Row *api.JobHistoryEntry
 }
 
-// observeJob reads where the job is: ScheduledJobs (is it still queued?) and its JobHistory rows.
+// parseJobTimestamp parses a timestamp of a ScheduledJobs or JobHistory row. Command writes RFC 3339 with
+// a zone (for example "2026-12-14T20:22:02.1230000Z" for Requested and "2026-12-14T20:26:00Z" for
+// OperationEnd). A value that is empty, is not RFC 3339, or has no zone (so no instant can be told) is not
+// parsed: callers then keep the behavior they had before timestamps were compared.
+func parseJobTimestamp(s string) (time.Time, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// listingIsLeftoverOf reports whether a ScheduledJobs entry is what is left of the attempt that the Completed
+// history row records: the entry was requested strictly before that row ended. An entry requested later (the
+// job was queued again, as a retried or rescheduled job is) is a live request, and when either timestamp is
+// missing or unparseable the entry cannot be shown to be a leftover.
+func listingIsLeftoverOf(listing *api.ScheduledJob, row *api.JobHistoryEntry) bool {
+	requested, ok := parseJobTimestamp(listing.Requested)
+	if !ok {
+		return false
+	}
+	ended, ok := parseJobTimestamp(row.OperationEnd)
+	if !ok {
+		return false
+	}
+	return requested.Before(ended)
+}
+
+// jobPhaseOf is where a job is, from its newest JobHistory row (nil when it has none) and its ScheduledJobs
+// entry (nil when Command does not list it). CompletedWillRetry is retrying and a job without a row is queued,
+// listed or not. A Completed row is final (Success or Warning succeeded, Failure failed) when the job is not
+// listed, or when its listing is a leftover of that row (listingIsLeftoverOf). A listed job whose listing is
+// not shown to be a leftover is queued while the row is Completed (it was queued again, or the timestamps
+// cannot tell), and listing also separates "queued" from "running" for a row that is not final.
+func jobPhaseOf(row *api.JobHistoryEntry, listing *api.ScheduledJob) jobPhase {
+	listed := listing != nil
+	switch {
+	case row == nil:
+		return jobPhaseQueued
+	case row.Status == api.JobStatusCompletedWillRetry:
+		return jobPhaseRetrying
+	case row.Status == api.JobStatusCompleted && row.Result == api.JobResultFailure && (!listed || listingIsLeftoverOf(listing, row)):
+		return jobPhaseFailed
+	case row.Status == api.JobStatusCompleted && (row.Result == api.JobResultSuccess || row.Result == api.JobResultWarning) &&
+		(!listed || listingIsLeftoverOf(listing, row)):
+		return jobPhaseSucceeded
+	case listed:
+		return jobPhaseQueued
+	default:
+		return jobPhaseRunning
+	}
+}
+
+// newestJobRow returns the newest JobHistory row of the job (nil when it has none). A job has one row per
+// attempt, and JobHistoryId increases with every attempt of the job (all its rows belong to one store), so the
+// highest id is the newest attempt whatever order the rows come back in.
+func newestJobRow(conn *api.Client, jobID string) (*api.JobHistoryEntry, error) {
+	if !jobIDPattern.MatchString(jobID) {
+		return nil, fmt.Errorf("job id %q is not a valid job id", jobID)
+	}
+	rows, err := conn.GetJobHistory(&api.JobListArgs{QueryString: fmt.Sprintf(`JobId -eq "%s"`, jobID), ReturnLimit: 25})
+	if err != nil {
+		return nil, fmt.Errorf("reading the job history of job '%s': %w", jobID, err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].JobHistoryId > rows[j].JobHistoryId })
+	return &rows[0], nil
+}
+
+// observeJob reads where the job is: its newest JobHistory row and its ScheduledJobs entry, which together
+// say whether it is final (see jobPhaseOf).
 func observeJob(conn *api.Client, jobID string) (jobObservation, error) {
 	var obs jobObservation
-	if !jobIDPattern.MatchString(jobID) {
-		return obs, fmt.Errorf("job id %q is not a valid job id", jobID)
+	row, err := newestJobRow(conn, jobID)
+	if err != nil {
+		return obs, err
 	}
 	sched, err := listScheduledJobs(conn, func(j api.ScheduledJob) bool { return strings.EqualFold(j.Id, jobID) }, true)
 	if err != nil {
 		return obs, fmt.Errorf("reading the scheduled jobs: %w", err)
 	}
-	rows, err := conn.GetJobHistory(&api.JobListArgs{QueryString: fmt.Sprintf(`JobId -eq "%s"`, jobID), ReturnLimit: 25})
-	if err != nil {
-		return obs, fmt.Errorf("reading the job history of job '%s': %w", jobID, err)
+	var listing *api.ScheduledJob
+	if len(sched) > 0 {
+		listing = &sched[0]
 	}
-	if len(rows) > 0 {
-		sort.Slice(rows, func(i, j int) bool { return rows[i].JobHistoryId > rows[j].JobHistoryId })
-		obs.Row = &rows[0]
-	}
-	queued := len(sched) > 0
-	switch {
-	case obs.Row == nil:
-		obs.Phase = jobPhaseQueued
-	case obs.Row.Status == api.JobStatusCompletedWillRetry:
-		obs.Phase = jobPhaseRetrying
-	case queued:
-		// Still queued: never a final verdict, whatever an earlier attempt's row says.
-		obs.Phase = jobPhaseQueued
-	case obs.Row.Status == api.JobStatusCompleted && obs.Row.Result == api.JobResultFailure:
-		obs.Phase = jobPhaseFailed
-	case obs.Row.Status == api.JobStatusCompleted && (obs.Row.Result == api.JobResultSuccess || obs.Row.Result == api.JobResultWarning):
-		obs.Phase = jobPhaseSucceeded
-	default:
-		obs.Phase = jobPhaseRunning
-	}
+	obs.Row = row
+	obs.Phase = jobPhaseOf(row, listing)
 	return obs, nil
+}
+
+// finishedListedJob is a job that Command still lists in ScheduledJobs although its JobHistory says it is final
+// (its newest row is Completed and the listing was requested before that row ended).
+type finishedListedJob struct {
+	Job   api.ScheduledJob
+	Row   *api.JobHistoryEntry
+	Phase jobPhase
+}
+
+// pendingManagementJobs returns the management jobs of the store that are still pending, and, separately, the
+// ones Command lists although their newest JobHistory row says they are final, by the same rule as jobPhaseOf
+// (they are not pending and are never waited on or blocked by). A job whose history cannot be read, whose
+// listing is not shown to be a leftover (a timestamp is missing or unparseable, or it was requested again after
+// its row ended), or that has no Completed row is kept as pending: without evidence that it finished, Command's
+// list is all there is.
+func pendingManagementJobs(ctx context.Context, conn *api.Client, store storeIdentity) (pending []api.ScheduledJob, finished []finishedListedJob, err error) {
+	jobs, err := findScheduledManagementJobs(conn, store)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, j := range jobs {
+		row, rowErr := newestJobRow(conn, j.Id)
+		if rowErr != nil {
+			tflog.Debug(ctx, "Cannot read the job history of a listed management job; treating it as pending: "+rowErr.Error())
+			pending = append(pending, j)
+			continue
+		}
+		listing := j
+		if phase := jobPhaseOf(row, &listing); phase.final() {
+			finished = append(finished, finishedListedJob{Job: j, Row: row, Phase: phase})
+			continue
+		}
+		pending = append(pending, j)
+	}
+	return pending, finished, nil
+}
+
+// jobResultName is the name of a JobHistory Result for a diagnostic.
+func jobResultName(result int) string {
+	switch result {
+	case api.JobResultSuccess:
+		return "Success"
+	case api.JobResultWarning:
+		return "Warning"
+	case api.JobResultFailure:
+		return "Failure"
+	default:
+		return "Unknown"
+	}
 }
 
 // latestSuccessfulInventoryRow returns the newest successful Inventory row of the store, or nil when none
@@ -324,7 +447,8 @@ func (w *storeJobWait) poll(ctx context.Context) (bool, error) {
 				w.Outcome = storeJobFailed
 				return true, nil
 			case jobPhaseQueued, jobPhaseRunning, jobPhaseRetrying:
-				// Phase 1: the job has to leave ScheduledJobs and write its history row first.
+				// Phase 1: the job has to write its final history row first. Once it has, a listing that is a
+				// leftover of that row no longer makes the job pending (see jobPhaseOf).
 				return false, nil
 			}
 		}
@@ -505,6 +629,24 @@ func deploymentBlockedByPendingJobError(certificateId int64, storeId, alias, job
 				"deployment has been kept in Terraform state. Cancel the job in Command (Orchestrator Jobs), or wait for it to complete, then "+
 				"run `terraform destroy` again.",
 			certificateId, aliasParenthetical(alias), storeId, jobID,
+		)
+}
+
+// deploymentRemovalRefusedByFinishedJobError is the Delete ERROR when Command refuses the removal (and refuses
+// it again when it is submitted a second time) and the only job it could mean is the deployment's own add job,
+// which JobHistory shows as completed although Command still lists it in ScheduledJobs. The job is not pending,
+// so this does not say it is; the provider cannot make Command drop the entry.
+func deploymentRemovalRefusedByFinishedJobError(
+	certificateId int64, storeId, alias string, job finishedListedJob,
+) (summary, detail string) {
+	return "Command refused the removal because of a completed deployment job.",
+		fmt.Sprintf(
+			"Command refused to remove certificate '%d'%s from store '%s' because a management job for the entry already exists, and "+
+				"refused again when the removal was submitted a second time. The only job it could be is the deployment job '%s', which is "+
+				"not pending: its job history shows it completed (%s, history record %d), although Command still lists it in the scheduled "+
+				"jobs. The deployment has been kept in Terraform state. Unschedule the completed job in Command (Orchestrator Jobs), then "+
+				"run `terraform destroy` again.",
+			certificateId, aliasParenthetical(alias), storeId, job.Job.Id, jobResultName(job.Row.Result), job.Row.JobHistoryId,
 		)
 }
 

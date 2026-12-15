@@ -1096,10 +1096,10 @@ func (r resourceCommandCertificateDeployment) Delete(
 	}
 	if err != nil && isManagementJobExists(err) {
 		// A management job for this store, certificate and alias is already pending or being retried.
-		pendingID, blocked, pendingErr := pendingJobForRemoval(kfClient, store, state.LastJobID.Value)
+		refusal, pendingErr := pendingJobForRemoval(ctx, kfClient, store, state.LastJobID.Value)
 		switch {
-		case blocked:
-			summary, detail := deploymentBlockedByPendingJobError(certificateId, storeId, certificateAlias, pendingID)
+		case refusal.Blocked:
+			summary, detail := deploymentBlockedByPendingJobError(certificateId, storeId, certificateAlias, refusal.JobID)
 			response.Diagnostics.AddError(summary, detail)
 			return
 		case pendingErr != nil:
@@ -1113,13 +1113,40 @@ func (r resourceCommandCertificateDeployment) Delete(
 			)
 			return
 		}
-		// Not our add job: an earlier removal that is still pending. Wait on it instead of submitting another.
-		removeJobID, err = pendingID, nil
-		response.Diagnostics.AddWarning(
-			"Removal job already pending.",
-			fmt.Sprintf("A removal job '%s' for certificate '%d'%s in store '%s' was already pending in Command, so no new job was submitted; waiting on it.",
-				removeJobID, certificateId, aliasParenthetical(certificateAlias), storeId),
-		)
+		if refusal.FinishedAddJob != nil {
+			// Nothing is pending: the only job Command could mean is the deployment's own add job, which JobHistory
+			// shows as completed although Command still lists it. That is not a pending job and does not block the
+			// removal, so submit it again, once. If Command refuses it again the listing is Command's to clear, and
+			// the error says so rather than calling the job pending.
+			tflog.Info(ctx, fmt.Sprintf(
+				"Command refused the removal for job '%s', which its job history shows as completed; submitting the removal again", refusal.JobID))
+			certificateData, removeJobIDs, err = removeCertificateAliasFromStore(kfClient, &diff, certId)
+			removeJobID = ""
+			if len(removeJobIDs) > 0 {
+				removeJobID = removeJobIDs[0]
+			}
+			if err != nil && isManagementJobExists(err) {
+				summary, detail := deploymentRemovalRefusedByFinishedJobError(certificateId, storeId, certificateAlias, *refusal.FinishedAddJob)
+				response.Diagnostics.AddError(summary, detail)
+				return
+			}
+			if err == nil {
+				response.Diagnostics.AddWarning(
+					"Removal submitted again.",
+					fmt.Sprintf("Command first refused the removal of certificate '%d'%s from store '%s' because of the deployment job '%s', which its "+
+						"job history shows as completed although Command still lists it in the scheduled jobs. The removal was submitted again and accepted.",
+						certificateId, aliasParenthetical(certificateAlias), storeId, refusal.JobID),
+				)
+			}
+		} else {
+			// Not our add job: an earlier removal that is still pending. Wait on it instead of submitting another.
+			removeJobID, err = refusal.JobID, nil
+			response.Diagnostics.AddWarning(
+				"Removal job already pending.",
+				fmt.Sprintf("A removal job '%s' for certificate '%d'%s in store '%s' was already pending in Command, so no new job was submitted; waiting on it.",
+					removeJobID, certificateId, aliasParenthetical(certificateAlias), storeId),
+			)
+		}
 	}
 	if err != nil {
 		// This call site needs stricter not-found handling than the other
@@ -1382,13 +1409,30 @@ func adoptPendingManagementJob(
 	}
 }
 
+// removalRefusal is what pendingJobForRemoval found behind Command's 0xA011000D answer to a remove request.
+type removalRefusal struct {
+	// JobID is the pending job: an earlier removal to wait on (Blocked false), or the deployment's own add
+	// job that blocks the removal (Blocked true).
+	JobID   string
+	Blocked bool
+	// FinishedAddJob is set when no job is pending and the deployment's own add job is only still listed:
+	// JobHistory shows it completed. It does not block the removal, so the removal is to be submitted again.
+	FinishedAddJob *finishedListedJob
+}
+
 // pendingJobForRemoval resolves Command's 0xA011000D answer to a remove request. The pending job is either
 // the deployment's own add job (recordedAddJobID), which has to complete or be cancelled first (blocked),
 // or an earlier removal that is still pending, whose id is returned to be waited on.
-func pendingJobForRemoval(conn *api.Client, store storeIdentity, recordedAddJobID string) (jobID string, blocked bool, err error) {
-	jobs, err := findScheduledManagementJobs(conn, store)
+//
+// Only jobs that are still pending count. A listed job whose newest JobHistory row is Completed and ended
+// after the listing was requested is a leftover, not a pending job (Command can keep listing it for days; see
+// jobPhaseOf), so it is neither waited on nor does it block the removal; when it is the deployment's own add job
+// and nothing else is pending, that is reported as FinishedAddJob. A job that was requested again after its row
+// ended, or whose timestamps cannot tell, is still pending.
+func pendingJobForRemoval(ctx context.Context, conn *api.Client, store storeIdentity, recordedAddJobID string) (removalRefusal, error) {
+	jobs, finished, err := pendingManagementJobs(ctx, conn, store)
 	if err != nil {
-		return "", false, err
+		return removalRefusal{}, err
 	}
 	var others []api.ScheduledJob
 	addPending := false
@@ -1399,15 +1443,23 @@ func pendingJobForRemoval(conn *api.Client, store storeIdentity, recordedAddJobI
 		}
 		others = append(others, j)
 	}
+	var finishedAdd *finishedListedJob
+	for i := range finished {
+		if recordedAddJobID != "" && strings.EqualFold(finished[i].Job.Id, recordedAddJobID) {
+			finishedAdd = &finished[i]
+		}
+	}
 	switch {
 	case len(others) == 1:
-		return others[0].Id, false, nil
+		return removalRefusal{JobID: others[0].Id}, nil
 	case addPending:
-		return recordedAddJobID, true, nil
+		return removalRefusal{JobID: recordedAddJobID, Blocked: true}, nil
+	case len(others) == 0 && finishedAdd != nil:
+		return removalRefusal{JobID: finishedAdd.Job.Id, FinishedAddJob: finishedAdd}, nil
 	case len(others) == 0:
-		return "", false, fmt.Errorf("no pending management job was found for '%s'", store.target())
+		return removalRefusal{}, fmt.Errorf("no pending management job was found for '%s'", store.target())
 	default:
-		return "", false, fmt.Errorf("%d management jobs are pending for '%s'", len(others), store.target())
+		return removalRefusal{}, fmt.Errorf("%d management jobs are pending for '%s'", len(others), store.target())
 	}
 }
 

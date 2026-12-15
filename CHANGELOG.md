@@ -22,6 +22,10 @@
 - feat: HTTP 429 (Too Many Requests) responses are retried by `keyfactor_enrollment_pattern_role_binding` and `keyfactor_oauth_security_role_claim_association`, waiting the `Retry-After` time the server asks for (capped at 60 seconds per wait, and within the provider's maximum client timeout overall) instead of failing; other retries use a jittered exponential backoff.
 - feat: The `keyfactor_enrollment_pattern` data source gains the `template_short_name` lookup (with the optional `template_default` filter, to select the default or a non-default pattern for a template); `identifier` is now optional, and exactly one of `identifier` and `template_short_name` must be set. An `identifier` lookup lists up to 10000 patterns in one request, so a pattern beyond the API's default first page is found (with a warning if the list may be truncated), matches an exact name first and then the numeric ID, and fails if the value matches two different patterns. The pattern's `enrollment_fields` are read with one extra GET by ID (only for a pattern that has enrollment fields), because the listing carries only each field's name, data type and options.
 
+### Fixes
+
+- fix: **behavior change (for review):** destroying a `keyfactor_enrollment_pattern` now deletes it with Command's `force` option. It used to fail with HTTP 400 (`0xA0110045`, "enrollment pattern is associated with certificates") for any pattern that had a certificate enrolled through it, so such a pattern could not be destroyed. The pattern is now removed even if certificates still reference it; per the Command documentation those certificates are updated to remove the association, and requests pending at the CA, or enrollment workflows suspended, when the pattern is deleted complete without an association to any pattern. Command still refuses to delete the default enrollment pattern of a template that has more than one pattern.
+
 ## Certificate Collections
 
 ### Features

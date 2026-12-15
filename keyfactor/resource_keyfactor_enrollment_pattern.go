@@ -162,6 +162,8 @@ Enrollment patterns provide a flexible way to streamline certificate enrollment 
 
 ~> **Role management:** ` + "`associated_role_names`" + ` is **authoritative** — when you declare and change it, the new value replaces the entire role list. When it is undeclared, unchanged, or listed in ` + "`lifecycle { ignore_changes }`" + `, an update re-reads the pattern's current roles from Command immediately before the update and sends those unchanged, so role changes made by ` + "`keyfactor_enrollment_pattern_role_binding`" + ` resources in the same apply are not undone (a very narrow window between that read and the update remains). Use it when Terraform owns this pattern's role membership. For shared patterns where other teams also manage roles, use ` + "`keyfactor_enrollment_pattern_role_binding`" + ` (non-authoritative, additive). Never mix both on the same pattern; see the [RBAC guide](../guides/rbac_collection_scoped_access.md) for the full pattern.
 
+~> **Destroy:** destroying this resource deletes the pattern with Command's ` + "`force`" + ` option, so it is removed even if certificates still reference it. Without ` + "`force`" + ` Command refuses to delete a pattern that is associated with certificates. Per the Command documentation, certificates associated with the pattern are updated to remove the association, and requests pending at the CA, or enrollment workflows suspended, when the pattern is deleted complete without being associated with any pattern. Command does not allow deleting the default enrollment pattern of a template that has more than one pattern; make another pattern the default first.
+
 For full information on enrollment patterns view the [product documentation](https://software.keyfactor.com/Core-OnPrem/v25.3/Content/ReferenceGuide/Enrollment-Pattern-Operations.htm?Highlight=enrollment%20pattern)
 `,
 		Attributes: map[string]tfsdk.Attribute{
@@ -2777,9 +2779,13 @@ func (r resourceEnrollmentPattern) Delete(
 	patternApi := r.p.sdkClient.V1.EnrollmentPatternApi
 
 	LogFunctionCall(ctx, "EnrollmentPatternApi.DeleteEnrollmentPatternsById")
+	// force=true always: without it Command refuses (HTTP 400, 0xA0110045, "enrollment pattern is associated
+	// with certificates") to delete a pattern that any certificate was ever enrolled through, so destroy could
+	// not remove it. Command updates the certificates to remove the association.
 	httpResp, err := patternApi.NewDeleteEnrollmentPatternsByIdRequest(ctx, int32(state.ID.Value)).
 		XKeyfactorRequestedWith("APIClient").
 		XKeyfactorApiVersion("1").
+		Force(true).
 		Execute()
 	LogFunctionReturned(ctx, "EnrollmentPatternApi.DeleteEnrollmentPatternsById")
 	if err != nil {

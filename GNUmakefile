@@ -166,99 +166,99 @@ testunit:
 	go test ./keyfactor/ -run "TestUnit" -v $(TESTARGS) -timeout 30m
 
 testunit-record:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnit" -v -count=1 $(TESTARGS) -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnit" -v -count=1 $(TESTARGS) -timeout 30m
 
 # Record a single unit test cassette. Usage: make testunit-record-one TEST_NAME=TestUnitFoo
 testunit-record-one:
 	@if [ -z "$(TEST_NAME)" ]; then echo "Usage: make testunit-record-one TEST_NAME=TestUnitFoo"; exit 1; fi
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 KEYFACTOR_CLIENT_TIMEOUT=300 go test ./keyfactor/ -run "$(TEST_NAME)" -v -count=1 -timeout 60m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 KEYFACTOR_CLIENT_TIMEOUT=300 go test ./keyfactor/ -run "$(TEST_NAME)" -v -count=1 -timeout 60m
 
 testunit-record-csr:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_CSR" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_CSR" -v -count=1 -timeout 30m
 
 testunit-record-cert-import:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_(PFX|CSR)_Import|TestUnitKeyfactorCertificateResource_PFX_PrivateKeyRead" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_(PFX|CSR)_Import|TestUnitKeyfactorCertificateResource_PFX_PrivateKeyRead" -v -count=1 -timeout 30m
 
 testunit-record-keytypes:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 KEYFACTOR_CLIENT_TIMEOUT=300 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_(PFX|CSR)_KeyTypes" -v -count=1 -timeout 60m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 KEYFACTOR_CLIENT_TIMEOUT=300 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_(PFX|CSR)_KeyTypes" -v -count=1 -timeout 60m
 
 testunit-record-keytypes-pfx:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 KEYFACTOR_CLIENT_TIMEOUT=300 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_PFX_KeyTypes" -v -count=1 -timeout 60m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 KEYFACTOR_CLIENT_TIMEOUT=300 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_PFX_KeyTypes" -v -count=1 -timeout 60m
 
 testunit-record-keytypes-csr:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_CSR_KeyTypes" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_CSR_KeyTypes" -v -count=1 -timeout 30m
 
 testunit-record-application:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorApplication" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorApplication" -v -count=1 -timeout 30m
 
 testunit-record-application-schedules:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorApplicationResource(ScheduleTypes|Monthly|ExactlyOnce)" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorApplicationResource(ScheduleTypes|Monthly|ExactlyOnce)" -v -count=1 -timeout 30m
 
 testunit-record-pam-provider:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorPAMProvider[^T]" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorPAMProvider[^T]" -v -count=1 -timeout 30m
 
 testunit-record-pam-provider-type:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorPAMProviderType" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorPAMProviderType" -v -count=1 -timeout 30m
 
 testunit-record-security-identity:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorIdentity" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorIdentity" -v -count=1 -timeout 30m
 
 testunit-record-security-role:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorSecurityRole" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorSecurityRole" -v -count=1 -timeout 30m
 
 testunit-record-cert-store-type:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreType[^s]" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreType[^s]" -v -count=1 -timeout 30m
 
 testunit-record-cert-store-types:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreTypes" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreTypes" -v -count=1 -timeout 30m
 
 testunit-record-agent-ds:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorAgentDataSource" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorAgentDataSource" -v -count=1 -timeout 30m
 
 testunit-record-permission-set:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorPermissionSetDataSource" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorPermissionSetDataSource" -v -count=1 -timeout 30m
 
 testunit-record-oauth-claim:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuth(ClaimResource$$|SecurityClaimDataSource)" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuth(ClaimResource$$|SecurityClaimDataSource)" -v -count=1 -timeout 30m
 
 testunit-record-oauth-role:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuthRoleResource$$" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuthRoleResource$$" -v -count=1 -timeout 30m
 
 testunit-record-oauth-role-ds:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuthSecurityRoleDataSource" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuthSecurityRoleDataSource" -v -count=1 -timeout 30m
 
 testunit-record-oauth-role-claim-assoc:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuthSecurityRoleClaimAssociation" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuthSecurityRoleClaimAssociation" -v -count=1 -timeout 30m
 
 # Enrollment patterns require Command v25+; this target also sets TF_ACC=1 for API discovery
 testunit-record-enrollment-pattern:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 TF_ACC=1 go test ./keyfactor/ -run "TestUnitKeyfactorEnrollmentPatternDataSource" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 TF_ACC=1 go test ./keyfactor/ -run "TestUnitKeyfactorEnrollmentPatternDataSource" -v -count=1 -timeout 30m
 
 testunit-record-cert-authority:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateAuthority" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateAuthority" -v -count=1 -timeout 30m
 
 testunit-record-cert-template:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateTemplate" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateTemplate" -v -count=1 -timeout 30m
 
 testunit-record-cert-deploy:
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateDeployResource$$" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateDeployResource$$" -v -count=1 -timeout 30m
 
 testunit-record-template-role-binding:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorTemplateRoleBindingResource" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorTemplateRoleBindingResource" -v -count=1 -timeout 30m
 
 testunit-record-template-role-binding-import:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorTemplateRoleBindingResource_Import" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorTemplateRoleBindingResource_Import" -v -count=1 -timeout 30m
 
 testunit-record-cert-store-import:
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreResource_Import" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreResource_Import" -v -count=1 -timeout 30m
 
 # Record only the containers/<id>/stores/<guid> import cassette. Requires a
 # container/application to exist in the lab so a store can be created inside it.
 testunit-record-cert-store-import-container:
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreResource_Import_ContainersPath" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreResource_Import_ContainersPath" -v -count=1 -timeout 30m
 
 testunit-record-oauth-role-import:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuthRoleResource_Import" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuthRoleResource_Import" -v -count=1 -timeout 30m
 
 # Nil-Id error path cassettes are hand-crafted (not recorded), but targets kept for consistency
 testunit-record-oauth-role-nil:
@@ -269,34 +269,34 @@ testunit-record-oauth-claim-nil:
 	@echo "Cassette oauth_security_claim_resource_nil_id_create is hand-crafted; no recording needed"
 
 testunit-record-oauth-role-claim-assoc-import:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuthSecurityRoleClaimAssociationResource_Import" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuthSecurityRoleClaimAssociationResource_Import" -v -count=1 -timeout 30m
 
 testunit-record-oauth-role-claim-assoc-multi:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuthSecurityRoleClaimAssociation_MultiClaim" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuthSecurityRoleClaimAssociation_MultiClaim" -v -count=1 -timeout 30m
 
 testunit-record-cert-store-ds-guid:
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreDataSourceByGUID" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreDataSourceByGUID" -v -count=1 -timeout 30m
 
 testunit-record-cert-full-subject:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_FullSubject" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_FullSubject" -v -count=1 -timeout 30m
 
 testunit-record-cert-dns-sans:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_DNS_SANs" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_DNS_SANs" -v -count=1 -timeout 30m
 
 testunit-record-cert-ip-sans:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_IP_SANs" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_IP_SANs" -v -count=1 -timeout 30m
 
 testunit-record-cert-uri-sans:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_URI_SANs" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_URI_SANs" -v -count=1 -timeout 30m
 
 testunit-record-cert-mixed-sans:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_MixedSANs" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_MixedSANs" -v -count=1 -timeout 30m
 
 testunit-record-cert-pfx-metadata:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_PFX_Metadata" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_PFX_Metadata" -v -count=1 -timeout 30m
 
 testunit-record-cert-csr-metadata:
-	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_CSR_Metadata" -v -count=1 -timeout 30m
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_CSR_Metadata" -v -count=1 -timeout 30m
 
 testunit-record-cert-no-ca:
 	$(MAKE) testunit-record-one TEST_NAME=TestUnitKeyfactorCertificateResource_PFX_NoCA

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -21,6 +22,24 @@ const defaultDeploymentTimeoutString = "60m"
 // deploymentWaitInitialDelay is the first poll interval; it doubles after every poll up to
 // MAX_WAIT_SECONDS.
 const deploymentWaitInitialDelay = 2 * time.Second
+
+// deploymentPollDelayCap is a test seam: when non-zero (nanoseconds), no sleep between two polls of
+// waitUntil lasts longer than this. It is zero in production, so waitUntil sleeps exactly the backoff
+// delay. Only the VCR replay helper of the tests sets it (see fastDeploymentPollsForReplay), because a
+// cassette answers the polls in recorded order whatever the time between them, so the real backoff
+// (2s, 4s, ... 30s) would only slow a replay down. It caps the sleep and nothing else: the timeout, the
+// cancellation and the backoff sequence itself are unaffected. It is atomic because tests may run in
+// parallel.
+var deploymentPollDelayCap atomic.Int64
+
+// deploymentPollDelay is how long waitUntil actually sleeps before the next poll when the backoff says
+// delay: delay itself, unless the test seam deploymentPollDelayCap lowers it.
+func deploymentPollDelay(delay time.Duration) time.Duration {
+	if limit := time.Duration(deploymentPollDelayCap.Load()); limit > 0 && delay > limit {
+		return limit
+	}
+	return delay
+}
 
 var (
 	// errDeploymentWaitTimedOut is returned (wrapped) by waitUntil when the deadline passed before the
@@ -195,8 +214,9 @@ func waitUntil(
 		if ctx.Err() != nil {
 			return fmt.Errorf("%w: %s (after %d polls): %w", errDeploymentWaitCancelled, what, polls, ctx.Err())
 		}
-		tflog.Debug(ctx, fmt.Sprintf("%s: not yet; polling again in %s (poll %d, timeout %s)", what, delay, polls, timeout))
-		sleep := time.NewTimer(delay)
+		pause := deploymentPollDelay(delay)
+		tflog.Debug(ctx, fmt.Sprintf("%s: not yet; polling again in %s (poll %d, timeout %s)", what, pause, polls, timeout))
+		sleep := time.NewTimer(pause)
 		select {
 		case <-ctx.Done():
 			sleep.Stop()

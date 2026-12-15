@@ -32,6 +32,10 @@
 
 ## Template Role Bindings
 
+### Deprecations
+
+- docs: Command v25.5 deprecates `AllowedRequesters` / `UseAllowedRequesters` on `PUT /Templates`; they now only affect the template's default enrollment pattern. `keyfactor_template_role_binding` still works by writing that field, so its `Create`, `Update` and `Delete` now end with a warning that says so and points to `keyfactor_enrollment_pattern` (`associated_role_names`) and `keyfactor_enrollment_pattern_role_binding` for per-pattern roles. The warning appears on every apply of that resource, including on Command versions before v25, where the field is not deprecated; a plan or refresh does not show it. The `use_allowed_requesters` and `allowed_requesters` descriptions on the `keyfactor_certificate_template` resource and data source, and the `keyfactor_template_role_binding` description, carry the same notice and link the Command [PUT Templates documentation](https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm). This supersedes the unreleased v2.9.3 hotfix, which will not ship; v2.10.0 contains what it changed.
+
 ### Fixes
 
 - fix: changing `keyfactor_template_role_binding`'s `role_name` to a different role now replaces the binding instead of updating it in place; a change that only differs in letter case (Command matches role names case-insensitively) is still applied in place

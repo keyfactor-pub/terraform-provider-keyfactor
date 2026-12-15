@@ -4,11 +4,14 @@ page_title: "keyfactor_template_role_binding Resource - terraform-provider-keyfa
 subcategory: ""
 description: |-
   Grants a Keyfactor security role enrollment permissions on one or more certificate templates by managing the template's allowed requesters list via the /Templates PUT API. On Keyfactor Command v25.0+, enrollment patterns provide an additional enrollment-configuration layer alongside certificate templates.
+  Deprecation (Command v25+): AllowedRequesters is deprecated at the template level and only affects the template's default enrollment pattern; non-default enrollment patterns sharing the template are not updated. For per-pattern role management, use keyfactor_enrollment_pattern (its associated_role_names) or keyfactor_enrollment_pattern_role_binding. See the Command PUT /Templates documentation https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm.
 ---
 
 # keyfactor_template_role_binding (Resource)
 
 Grants a Keyfactor security role enrollment permissions on one or more certificate templates by managing the template's allowed requesters list via the `/Templates` PUT API. On Keyfactor Command v25.0+, enrollment patterns provide an additional enrollment-configuration layer alongside certificate templates.
+
+**Deprecation (Command v25+):** AllowedRequesters is deprecated at the template level and only affects the template's default enrollment pattern; non-default enrollment patterns sharing the template are not updated. For per-pattern role management, use `keyfactor_enrollment_pattern` (its `associated_role_names`) or `keyfactor_enrollment_pattern_role_binding`. See the Command [PUT /Templates documentation](https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm).
 
 ## Example Usage
 

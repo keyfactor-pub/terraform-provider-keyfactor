@@ -1,7 +1,21 @@
 variable "k8s_credentials_file" {
   type        = string
-  description = "Path to the standard kubeconfig file used by the kubernetes provider (for the kubernetes_secret buddy-password resources only -- Keyfactor's own K8S stores use in-cluster pod identity, see k8s_server_password_file below). Defaults to kfclab's kubeconfig (~/.kube/kfc-lab.yaml); override via TF_VAR_k8s_credentials_file for other environments."
-  default     = "~/.kube/kfc-lab.yaml"
+  description = "Path to the standard kubeconfig file used by the kubernetes provider (for the kubernetes_secret buddy-password resources only -- Keyfactor's own K8S stores use in-cluster pod identity, see k8s_server_password_file below). No default, on purpose: it must be the kubeconfig of the SAME lab Command is running against, and the lab env file is the single source of that (KFCLAB_KUBECONFIG). The Makefile exports it as TF_VAR_k8s_credentials_file after the lab-preflight check."
+
+  validation {
+    condition     = length(trimspace(var.k8s_credentials_file)) > 0
+    error_message = "k8s_credentials_file is empty. Set KFCLAB_KUBECONFIG in the lab env file; the Makefile exports it as TF_VAR_k8s_credentials_file."
+  }
+}
+
+variable "k8s_context" {
+  type        = string
+  description = "Context inside k8s_credentials_file that the kubernetes provider uses. No default, on purpose: with no context the provider silently uses the kubeconfig's current-context, which may be a different lab's cluster. The lab env file declares it (KFCLAB_KUBE_CONTEXT) and the Makefile exports it as TF_VAR_k8s_context after the lab-preflight check."
+
+  validation {
+    condition     = length(trimspace(var.k8s_context)) > 0
+    error_message = "k8s_context is empty. Set KFCLAB_KUBE_CONTEXT in the lab env file; the Makefile exports it as TF_VAR_k8s_context."
+  }
 }
 
 variable "k8s_server_password_file" {

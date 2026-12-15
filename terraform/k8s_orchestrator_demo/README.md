@@ -36,6 +36,17 @@ export TF_VAR_certificate_template="AnyCA_lab-role"
 export TF_VAR_k8s_server_password_file=/path/to/sa-context.json
 ```
 
+### Which lab, which cluster
+
+The demo creates Kubernetes secrets (`kubernetes_secret`) beside the Command stores, so the cluster it uses must
+be the lab Command runs on. There is no default kubeconfig or context: both come from the lab env file
+(`KEYFACTOR_ENV_FILE`, required, no default lab), which declares `KFCLAB_KUBECONFIG` and `KFCLAB_KUBE_CONTEXT`
+(template: [`../lab-env.example`](../lab-env.example)). The lab targets run `../harness/lab-preflight.sh` first: the
+env file must declare them, the context must exist in that kubeconfig, and `KEYFACTOR_HOSTNAME` and the kube API
+server must resolve to the same host address, otherwise nothing runs. The Makefile then exports
+`TF_VAR_k8s_credentials_file` and `TF_VAR_k8s_context` for the kubernetes provider (`config_context`) and runs
+`kubectl` with `--kubeconfig "$KFCLAB_KUBECONFIG" --context "$KFCLAB_KUBE_CONTEXT"`.
+
 > **inventory_schedule caveat:** `"immediate"` is a one-shot trigger: Command removes
 > the schedule once the inventory job runs (or exhausts retries). Subsequent plans show
 > drift from `"immediate"` to empty. Use `"Daily at HH:MM:SS"` for a persistent schedule
@@ -63,8 +74,8 @@ make build
 # 2. Initialize Terraform
 make init
 
-# 3a. Full lifecycle using lab credentials from ~/.env_kfclab (recommended)
-make lifecycle
+# 3a. Full lifecycle using a lab env file (recommended; there is no default lab)
+make lifecycle KEYFACTOR_ENV_FILE=~/.env_<lab>
 
 # 3b. Or set env vars manually and run individual steps
 export KEYFACTOR_HOSTNAME=... # see Environment variables above
@@ -92,7 +103,7 @@ make clean          Remove generated files
 
 ### Lab convenience targets
 
-These targets source `KEYFACTOR_ENV_FILE` (default: `~/.env_kfclab`) automatically and use
+These targets source `KEYFACTOR_ENV_FILE` (required; there is no default lab) automatically and use
 `"Daily at 12:00:00"` for `inventory_schedule` (avoids `"immediate"` drift).
 
 ```

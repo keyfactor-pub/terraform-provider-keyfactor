@@ -164,6 +164,7 @@ lab-drift-check:
 ## lab-destroy: Destroy the managed enrollment pattern using lab credentials
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
+	@$(LAB_STATE_RELEASE)
 
 ## lab-ignore-changes-race: PR #219 finding #4 regression scenario. Pattern with
 ## lifecycle.ignore_changes = [associated_role_names] + two role bindings; in ONE

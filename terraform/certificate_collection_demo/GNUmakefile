@@ -114,6 +114,7 @@ lab-drift-check:
 ## lab-destroy: Destroy the managed certificate collection using lab credentials
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
+	@$(LAB_STATE_RELEASE)
 
 ## lifecycle: Full lifecycle: apply → update → import-all → post-import-check → reconcile → drift-check → destroy
 lifecycle: terraformrc lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy

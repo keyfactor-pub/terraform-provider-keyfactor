@@ -121,6 +121,7 @@ lab-drift-check:
 ## lab-destroy: Destroy all managed resources using lab credentials
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX) ACCOUNT_NAME='$(ACCOUNT_NAME)'
+	@$(LAB_STATE_RELEASE)
 
 ## lifecycle: Full lifecycle: apply → import-all → post-import-check → reconcile → drift-check → destroy
 ##   SKIP_LAB_AD=1 (default): this lab has no AD backing (see header) --

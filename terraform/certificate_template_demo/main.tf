@@ -15,8 +15,8 @@ provider "keyfactor" {}
 # Templates cannot be CREATED via the Command API -- this resource must be
 # imported by integer ID (`make lab-import-existing`, or `terraform import
 # keyfactor_certificate_template.demo <id>`) against an existing template.
-# This demo targets the kfclab lab's "AnyCA_lab-role" template (id 6, per
-# lab inventory) by default.
+# This demo targets the "AnyCA_lab-role" template by default (TEMPLATE_SHORT_NAME), which the
+# Makefile looks up BY NAME on the lab it runs against and imports by the ID it finds there.
 #
 # KNOWN LAB CONSTRAINT: some Command instances reject ANY template update
 # with "Error updating template in Keyfactor: 'Policies' cannot be empty" --
@@ -76,7 +76,7 @@ resource "keyfactor_certificate_template" "demo" {
   # `terraform apply` therefore never renames the SHARED lab template.
   #
   # An earlier version defaulted this to the data source's display_name. For a template whose
-  # friendly_name is empty (id 6) display_name is "AnyCA (lab-role)", so the final drift-check wanted
+  # friendly_name is empty display_name is "AnyCA (lab-role)", so the final drift-check wanted
   # friendly_name "" -> "AnyCA (lab-role)" and a plain apply would have renamed the template. Only an
   # explicit override changes it now; an empty string is valid, hence null (not "") means unset.
   # lab-update sets a new name through the override, then restores the original (possibly "") through

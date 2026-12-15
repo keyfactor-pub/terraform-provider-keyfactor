@@ -1,7 +1,7 @@
 variable "template_short_name" {
   type        = string
   default     = "AnyCA_lab-role"
-  description = "Short name (or integer ID) of an existing certificate template to import. Defaults to the kfclab lab's AnyCA_lab-role template (id 6 per lab inventory)."
+  description = "Short name (or integer ID) of an existing certificate template to import. Defaults to AnyCA_lab-role. The Makefile resolves the template's ID by this name on the lab it runs against (no baked-in ID) and exports the name as TF_VAR_template_short_name."
 }
 
 variable "friendly_name_override" {

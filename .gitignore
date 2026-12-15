@@ -34,6 +34,9 @@ terraform/_state_archive_*/
 terraform/.provider-bin/
 terraform/.terraformrc.dev
 terraform/.harness-logs/
+# the lab each demo's local state was created against (harness/state-lab-guard.sh), and its temp file
+terraform/**/.harness-lab
+terraform/**/.harness-lab.*
 terraform/harness-results*.jsonl
 terraform/**/*.tfplan
 terraform/**/tfplan*

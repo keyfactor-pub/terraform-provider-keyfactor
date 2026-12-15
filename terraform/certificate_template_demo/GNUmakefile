@@ -17,11 +17,20 @@
 ##   cd terraform/certificate_template_demo
 ##   make build
 ##   make init
-##   make lab-import-existing TEMPLATE_ID=6
+##   make lab-import-existing KEYFACTOR_ENV_FILE=~/.env_<lab>   # TEMPLATE_SHORT_NAME=AnyCA_lab-role unless overridden
 ##   make lab-update                    # changes the SHARED template's friendly_name, then restores it
 ##   make lab-restore-friendly-name     # only after an interrupted/failed restore (uses the saved capture)
 
-TEMPLATE_ID        ?= 6
+## The template is found BY NAME at run time, never by a baked-in ID: IDs differ from lab to lab, so a hard-coded
+## `6` updates (and renames) a different template, or none, on another lab. TEMPLATE_ID is resolved lazily,
+## once per make run, through the Command API of the lab KEYFACTOR_ENV_FILE names (terraform/lab-resolve.sh):
+## exactly one template must have TemplateName or CommonName equal to TEMPLATE_SHORT_NAME, otherwise the
+## target stops with the list of templates that do exist. A TEMPLATE_ID given explicitly (TEMPLATE_ID=<id>
+## on the command line or in the environment) skips the lookup. The same name is passed to terraform as
+## TF_VAR_template_short_name, so the data source and the imported ID are always the same template.
+TEMPLATE_SHORT_NAME ?= AnyCA_lab-role
+TEMPLATE_ID ?= $(eval TEMPLATE_ID := $(strip $(shell set -a; . $(KEYFACTOR_ENV_FILE); set +a; $(LAB_RESOLVE) template "$(TEMPLATE_SHORT_NAME)" --field Id)))$(eval export TEMPLATE_ID)$(if $(TEMPLATE_ID),$(TEMPLATE_ID),$(error could not resolve the certificate template '$(TEMPLATE_SHORT_NAME)' by name; see the lab-resolve message above))
+LAB_ENV_EXTRA_EXPORTS = TF_VAR_template_short_name="$(TEMPLATE_SHORT_NAME)"
 
 include ../demo-common.mk
 
@@ -102,7 +111,7 @@ lab-destroy:
 # ---------------------------------------------------------------------------
 # Restoring the shared template's original friendly_name
 #
-# The demo's default template (id 6, AnyCA_lab-role) is SHARED lab state, and lab-update
+# The demo's template (TEMPLATE_SHORT_NAME, AnyCA_lab-role by default) is SHARED lab state, and lab-update
 # changes its friendly_name. The old "revert" re-applied with the override unset, so
 # main.tf fell back to the data source's display_name -- which, after the change, already
 # reads back the NEW name (Command mirrors friendly_name into display_name) -- and the

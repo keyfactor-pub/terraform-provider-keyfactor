@@ -18,6 +18,7 @@ duplicates that CA's actual configuration.
 
 | Variable | Description |
 |---|---|
+| `TF_VAR_host_name` | AnyCA REST Gateway host URL of this lab (no default: it belongs to one lab). |
 | `TF_VAR_ca_client_id` | OAuth client_id for the AnyCA REST Gateway connector. |
 | `TF_VAR_ca_client_secret` | OAuth client_secret. Sensitive. |
 | `TF_VAR_ca_token_url` | OAuth token endpoint URL. |
@@ -38,5 +39,5 @@ against kfclab; check during the live-lab run phase.
 make build
 make init
 make validate
-TF_VAR_ca_client_id=... TF_VAR_ca_client_secret=... TF_VAR_ca_token_url=... make lifecycle
+TF_VAR_host_name=... TF_VAR_ca_client_id=... TF_VAR_ca_client_secret=... TF_VAR_ca_token_url=... make lifecycle KEYFACTOR_ENV_FILE=~/.env_<lab>
 ```

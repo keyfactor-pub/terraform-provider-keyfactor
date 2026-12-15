@@ -282,6 +282,7 @@ import-drift-check:
 ## destroy: Destroy the demo CA
 destroy:
 	$(LAB_ENV) $(TF) destroy -auto-approve -var="suffix=$(SUFFIX)" -var="full_scan_interval_minutes=120" -var="incremental_scan_interval_minutes=15"
+	@$(LAB_STATE_RELEASE)
 
 ## show: Show current outputs (ca_id, schedule state)
 show:

@@ -92,6 +92,7 @@ lab-drift-check:
 
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
+	@$(LAB_STATE_RELEASE)
 
 ## lifecycle: Full lifecycle: apply → update → import-all → post-import-check → apply (reconcile) → drift-check → destroy
 ##   REQUIRES TF_VAR_ca_client_id/ca_client_secret/ca_token_url to be set.
@@ -110,8 +111,8 @@ lab-destroy:
 ##   skipped even when the env file set these variables. If the env file cannot
 ##   be sourced the && chain stops and the target fails, instead of reporting SKIPPED.
 lifecycle: terraformrc
-	@$(LAB_ENV) if [ -z "$$TF_VAR_ca_client_id" ] || [ -z "$$TF_VAR_ca_client_secret" ] || [ -z "$$TF_VAR_ca_token_url" ]; then \
-	  echo "SKIPPED: ca_ejbca_demo requires TF_VAR_ca_client_id / TF_VAR_ca_client_secret / TF_VAR_ca_token_url (set in KEYFACTOR_ENV_FILE or the environment) for the target gateway (no defaults -- see variables.tf)."; \
+	@$(LAB_ENV) if [ -z "$$TF_VAR_ca_client_id" ] || [ -z "$$TF_VAR_ca_client_secret" ] || [ -z "$$TF_VAR_ca_token_url" ] || [ -z "$$TF_VAR_host_name" ]; then \
+	  echo "SKIPPED: ca_ejbca_demo requires TF_VAR_host_name / TF_VAR_ca_client_id / TF_VAR_ca_client_secret / TF_VAR_ca_token_url (set in KEYFACTOR_ENV_FILE or the environment) for the target gateway (no defaults -- the gateway belongs to one lab; see variables.tf)."; \
 	  exit 0; \
 	fi && \
 	$(MAKE) lab-apply && \

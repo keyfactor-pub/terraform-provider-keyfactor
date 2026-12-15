@@ -1,0 +1,49 @@
+# terraform/lab-env.example -- template for a lab env file (placeholder values only; copy it, never edit it).
+#
+#   cp terraform/lab-env.example ~/.env_kfclab_<name>; chmod 600 ~/.env_kfclab_<name>
+#
+# The env file IS the lab. Every demo, harness and probe target that talks to a lab takes
+# KEYFACTOR_ENV_FILE=<this file>; there is NO default (a run without it stops). The file declares both
+# the credentials and the identity of the lab, and harness/lab-preflight.sh checks, before any terraform
+# runs, that the identity is complete and consistent: the kube context exists in the kubeconfig, and
+# KEYFACTOR_HOSTNAME and that context's API server resolve to the SAME host address. (Command on
+# 127.0.0.1 with kube on 10.0.0.25 is two labs and stops the run.)
+#
+# The file is sourced by bash (`set -a; . file`): write paths UNQUOTED so `~` expands (KFCLAB_KUBECONFIG=~/.kube/config),
+# or use $HOME. A quoted "~/..." is rejected. Keys read from the file only count if they are IN the file:
+# a value exported in your shell does not satisfy the check.
+
+# --- Command and OAuth credentials (the same keys the provider and the integration tests use) -----------
+KEYFACTOR_HOSTNAME=command.example.test
+KEYFACTOR_AUTH_TOKEN_URL=https://auth.example.test/application/o/token/
+KEYFACTOR_AUTH_CLIENT_ID=<client id>
+KEYFACTOR_AUTH_CLIENT_SECRET=<client secret>
+# KEYFACTOR_API_PATH=KeyfactorAPI
+# KEYFACTOR_SKIP_VERIFY=true
+# KEYFACTOR_CA_CERT=/path/to/lab-root-ca.crt
+
+# --- The lab's identity (REQUIRED) -------------------------------------------------------------------------
+# Kubeconfig of the lab's Kubernetes cluster and the context in it. The demos that create Kubernetes
+# objects (k8s_orchestrator_demo), every kubectl call and the kubernetes provider use exactly these.
+KFCLAB_KUBECONFIG=<path to the lab's kubeconfig>
+KFCLAB_KUBE_CONTEXT=<context name inside that kubeconfig>
+# kfclab spec of the lab: `make lab-env-refresh` and the probes read the lab's live OIDC credentials from it.
+KFCLAB_SPEC=<path to the lab's kfclab spec yaml>
+
+# --- Optional -------------------------------------------------------------------------------------------------
+# Short label for the harness summary and results lines (default: KFCLAB_KUBE_CONTEXT).
+# KFCLAB_LAB_NAME=<label>
+# release_validation_demo: which orchestrator agent (client machine name) to use. Without it the demo uses
+# the one approved K8S-capable agent and refuses to guess when a lab has several.
+# KFCLAB_AGENT_NAME=<client machine>
+
+# --- The two labs this repo's demos are run against ------------------------------------------------------
+# Local kind lab (Command v26 on this machine):
+#   KFCLAB_KUBECONFIG=~/.kube/config
+#   KFCLAB_KUBE_CONTEXT=kind-kfc-lab
+#   KFCLAB_SPEC=~/GolandProjects/kfclab/examples/localhost-kind/kfclab-v26.yaml
+# Remote lab (10.0.0.25):
+#   KFCLAB_KUBECONFIG=~/.kube/kfc-lab.yaml
+#   KFCLAB_KUBE_CONTEXT=default
+#   KFCLAB_SPEC=~/GolandProjects/kfclab/examples/full/kfclab.yaml
+#   KFCLAB_AGENT_NAME=kfclab-uo-secondary-uo     # the remote lab has more than one UO

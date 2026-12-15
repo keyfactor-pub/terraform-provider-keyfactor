@@ -18,7 +18,7 @@
 ## generated terraform/.terraformrc.dev is the dev_overrides CLI config this demo runs with, and the
 ## `terraformrc` target there fails the check when the binary is missing):
 ##   make build
-##   make lab-tls-check KEYFACTOR_ENV_FILE=~/.env_kfclab
+##   make lab-tls-check KEYFACTOR_ENV_FILE=~/.env_<lab>
 ## PROVIDER_BIN=<dir> builds into, and runs against, another directory.
 
 # The scenarios only make sense against a provider build that has the changes under test.
@@ -26,12 +26,15 @@ PROVIDER_MODE ?= dev
 
 include ../demo-common.mk
 
-KUBECONFIG_LAB ?= $(HOME)/.kube/kfc-lab.yaml
-LAB_NAMESPACE  ?= keyfactor-lab
+# The lab CA is read from the lab's own cluster: kubeconfig and context come from the lab env file
+# (KFCLAB_KUBECONFIG, KFCLAB_KUBE_CONTEXT), never from a default, and harness/lab-preflight.sh checks they
+# are the same lab as Command before kubectl is called.
+LAB_ENV_PRE   = $(LAB_PREFLIGHT_QUIET)
+LAB_NAMESPACE ?= keyfactor-lab
 
 ## lab-ca: Fetch the lab root CA certificate (read-only)
 lab-ca:
-	kubectl --kubeconfig $(KUBECONFIG_LAB) -n $(LAB_NAMESPACE) get configmap lab-ca-bundle -o jsonpath='{.data.ca\.crt}' > .lab-ca.crt
+	@$(LAB_ENV) $(KUBECTL_LAB) -n $(LAB_NAMESPACE) get configmap lab-ca-bundle -o jsonpath='{.data.ca\.crt}' > .lab-ca.crt
 	@grep -q 'BEGIN CERTIFICATE' .lab-ca.crt
 
 ## wrong-ca: Generate a throwaway CA that did not issue any lab certificate

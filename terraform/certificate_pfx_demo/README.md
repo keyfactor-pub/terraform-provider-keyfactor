@@ -93,9 +93,9 @@ make build
 # 2. Initialize Terraform
 make init
 
-# 3a. Full lifecycle using lab credentials from ~/.env_kfclab (recommended)
+# 3a. Full lifecycle using a lab env file (recommended; there is no default lab)
 #     Default suffix: _PFX_DEMO
-make lifecycle
+make lifecycle KEYFACTOR_ENV_FILE=~/.env_<lab>
 
 # 3b. Or set env vars manually and run individual steps
 export KEYFACTOR_HOSTNAME=... # see Environment variables above
@@ -128,7 +128,7 @@ make clean          Remove generated files
 
 ### Lab convenience targets
 
-These targets source `KEYFACTOR_ENV_FILE` (default: `~/.env_kfclab`) automatically and set
+These targets source `KEYFACTOR_ENV_FILE` (required: there is no default lab; see [`../lab-env.example`](../lab-env.example)) automatically and set
 `TF_VAR_certificate_authority`, `TF_VAR_certificate_enrollment_pattern`, and
 `KEYFACTOR_CLIENT_TIMEOUT` before delegating to the base target.
 

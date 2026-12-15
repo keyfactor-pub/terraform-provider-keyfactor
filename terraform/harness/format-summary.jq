@@ -12,6 +12,7 @@ def tok:
 def lines_cap($n): if length > $n then .[:$n] + ["    ... (\(length - $n) more line(s) in the log)"] else . end;
 
 "HARNESS \(.demo) \(.status) \(dur) head=\(.head)\(if .dirty then "+dirty" else "" end) mode=\(.mode) suffix=\(.suffix)",
+( if .lab then "lab: \(.lab.label) command=\(.lab.command_host) version=\(.lab.command_version // "unknown") kube=\(.lab.kube_server) context=\(.lab.kube_context)" else empty end ),
 ( [ .steps[] | select(.cmd != "show" and (.cmd | startswith("state") | not) and .cmd != "output" and .cmd != "validate") | tok ] as $t
   | "steps: " + ($t | join(" ")) ),
 "plans: \(.plans.total) total, \(.plans.clean) clean, \(.plans.with_changes) with changes"

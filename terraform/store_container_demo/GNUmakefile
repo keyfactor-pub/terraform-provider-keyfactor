@@ -141,6 +141,7 @@ lab-destroy:
 	$(LAB_ENV) TF_VAR_inventory_schedule="Daily at 12:00:00" \
 	           TF_VAR_create_if_missing=true \
 	           $(MAKE) destroy
+	@$(LAB_STATE_RELEASE)
 
 ## lifecycle: Full lifecycle: apply → update → import-all → post-import-check → apply (reconcile) → drift-check
 ##   → repro175 (issue #175 OOB-container-clearing repro) → destroy.

@@ -123,7 +123,7 @@ resource "keyfactor_certificate_store" "k8s_jks" {
 }
 
 # Companion K8S secret -- created to exercise the kubernetes_secret resource
-# and kubeconfig-based auth (~/.kube/kfc-lab.yaml via var.k8s_credentials_file),
+# and kubeconfig-based auth (the lab's kubeconfig and context via var.k8s_credentials_file and var.k8s_context),
 # but NOT actually consumed by keyfactor_certificate_store.k8s_jks_buddy below:
 # this lab's K8SJKS store type has no StorePasswordPath property to point at
 # it (see header comment above). PasswordFieldName default is "password", so

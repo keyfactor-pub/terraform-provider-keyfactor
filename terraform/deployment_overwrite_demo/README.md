@@ -25,9 +25,9 @@ fails, it fails in Command, before the provider handles a key.
 
 ```sh
 make build                               # into this worktree's terraform/.provider-bin (gitignored), not ~/go/bin
-make lab-overwrite-check KEYFACTOR_ENV_FILE=~/.env_kfclab
-make lab-ed25519-check   KEYFACTOR_ENV_FILE=~/.env_kfclab
-make lab-destroy         KEYFACTOR_ENV_FILE=~/.env_kfclab
+make lab-overwrite-check KEYFACTOR_ENV_FILE=~/.env_<lab>
+make lab-ed25519-check   KEYFACTOR_ENV_FILE=~/.env_<lab>
+make lab-destroy         KEYFACTOR_ENV_FILE=~/.env_<lab>
 make clean
 ```
 

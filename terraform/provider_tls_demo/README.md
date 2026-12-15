@@ -26,7 +26,7 @@ checkouts or sessions, unlike `~/go/bin`), then run:
 
 ```sh
 make build
-make lab-tls-check KEYFACTOR_ENV_FILE=~/.env_kfclab
+make lab-tls-check KEYFACTOR_ENV_FILE=~/.env_<lab>
 make clean
 ```
 

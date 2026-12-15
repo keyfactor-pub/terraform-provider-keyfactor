@@ -241,10 +241,10 @@ testunit-record-cert-template:
 	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateTemplate" -v -count=1 -timeout 30m
 
 testunit-record-cert-deploy:
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateDeployResource$$" -v -count=1 -timeout 30m
+	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateDeployResource$$" -v -count=1 -timeout 30m
 
 testunit-record-cert-deploy-no-inv:
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateDeployResource_NoInvSchedule" -v -count=1 -timeout 30m
+	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateDeployResource_NoInvSchedule" -v -count=1 -timeout 30m
 
 testunit-record-template-role-binding:
 	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorTemplateRoleBindingResource" -v -count=1 -timeout 30m
@@ -253,12 +253,12 @@ testunit-record-template-role-binding-import:
 	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorTemplateRoleBindingResource_Import" -v -count=1 -timeout 30m
 
 testunit-record-cert-store-import:
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreResource_Import" -v -count=1 -timeout 30m
+	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreResource_Import" -v -count=1 -timeout 30m
 
 # Record only the containers/<id>/stores/<guid> import cassette. Requires a
 # container/application to exist in the lab so a store can be created inside it.
 testunit-record-cert-store-import-container:
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreResource_Import_ContainersPath" -v -count=1 -timeout 30m
+	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreResource_Import_ContainersPath" -v -count=1 -timeout 30m
 
 testunit-record-oauth-role-import:
 	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuthRoleResource_Import" -v -count=1 -timeout 30m
@@ -278,7 +278,7 @@ testunit-record-oauth-role-claim-assoc-multi:
 	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorOAuthSecurityRoleClaimAssociation_MultiClaim" -v -count=1 -timeout 30m
 
 testunit-record-cert-store-ds-guid:
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreDataSourceByGUID" -v -count=1 -timeout 30m
+	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateStoreDataSourceByGUID" -v -count=1 -timeout 30m
 
 testunit-record-cert-full-subject:
 	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_FullSubject" -v -count=1 -timeout 30m
@@ -418,8 +418,16 @@ testunit-check:
 testunit-ca:
 	go test ./keyfactor/ -run "TestUnitKeyfactorCertificateAuthority|TestUnitCertificateAuthorityResponseToState" -v -count=1 -timeout 30m
 
-KEYFACTOR_ENV_FILE ?= ~/.env_kfclab
-KEYFACTOR_K8S_CREDENTIALS_FILE ?= $(HOME)/GolandProjects/terraform-keyfactor-provider-testing/examples/certs/deployment/k8s-creds.json
+# There is NO default lab: every target below that talks to a lab (testint*, testunit-record*, api-*, probe-*)
+# needs KEYFACTOR_ENV_FILE=<env file> and stops with a clear error without it (terraform/lab-env-guard.mk).
+# Targets that do not touch a lab (testunit, build, lint, docs) never look at it.
+include terraform/lab-env-guard.mk
+
+# KEYFACTOR_K8S_CREDENTIALS_FILE (the flat kubeconfig JSON the K8S deploy integration tests use) has no default
+# either: the old one pointed at a credentials file for one particular cluster. Declare it in the lab env file,
+# or pass it on the make command line; only a value given that way reaches the tests, which skip without it.
+KEYFACTOR_K8S_CREDENTIALS_FILE ?=
+K8S_CREDS_ENV = $(if $(KEYFACTOR_K8S_CREDENTIALS_FILE),KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE))
 
 # Integration test timeout; override with `make testint-check INT_TIMEOUT=600m`.
 # kfclab has ~5s per-request latency; the full 62-test suite needs ~8h there.
@@ -427,23 +435,23 @@ KEYFACTOR_K8S_CREDENTIALS_FILE ?= $(HOME)/GolandProjects/terraform-keyfactor-pro
 INT_TIMEOUT ?= 480m
 
 testint:
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) TF_ACC=1 go test ./keyfactor/ -run "TestInt" -v $(TESTARGS) -timeout $(INT_TIMEOUT)
+	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) TF_ACC=1 go test ./keyfactor/ -run "TestInt" -v $(TESTARGS) -timeout $(INT_TIMEOUT)
 
 testint-check:
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) TF_ACC=1 go test ./keyfactor/ -run "TestInt" -v -count=1 -timeout $(INT_TIMEOUT)
+	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) TF_ACC=1 go test ./keyfactor/ -run "TestInt" -v -count=1 -timeout $(INT_TIMEOUT)
 
 testint-run:
 	@if [ -z "$(TEST_NAME)" ]; then echo "Usage: make testint-run TEST_NAME=TestIntFoo"; exit 1; fi
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) TF_ACC=1 go test ./keyfactor/ -run "$(TEST_NAME)" -v -count=1 -timeout $(INT_TIMEOUT)
+	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) TF_ACC=1 go test ./keyfactor/ -run "$(TEST_NAME)" -v -count=1 -timeout $(INT_TIMEOUT)
 
 testint-debug:
 	@if [ -z "$(TEST_NAME)" ]; then echo "Usage: make testint-debug TEST_NAME=TestIntFoo"; exit 1; fi
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) TF_LOG=DEBUG TF_ACC=1 go test ./keyfactor/ -run "$(TEST_NAME)" -v -count=1 -timeout 120m 2>&1 | tee /tmp/tf-debug.log
+	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) TF_LOG=DEBUG TF_ACC=1 go test ./keyfactor/ -run "$(TEST_NAME)" -v -count=1 -timeout 120m 2>&1 | tee /tmp/tf-debug.log
 
 # Run a single integration test with TF debug logging. Usage: make testint-debug-run TEST_NAME=TestIntFoo
 testint-debug-run:
 	@if [ -z "$(TEST_NAME)" ]; then echo "Usage: make testint-debug-run TEST_NAME=TestIntFoo"; exit 1; fi
-	. $(KEYFACTOR_ENV_FILE) && KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) TF_LOG=DEBUG TF_ACC=1 go test ./keyfactor/ -run "$(TEST_NAME)" -v -count=1 -timeout 120m 2>&1 | tee /tmp/tf-debug.log
+	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) TF_LOG=DEBUG TF_ACC=1 go test ./keyfactor/ -run "$(TEST_NAME)" -v -count=1 -timeout 120m 2>&1 | tee /tmp/tf-debug.log
 
 # Run the basic certificate deploy integration test (no-schedule path).
 # Completes quickly without an orchestrator; stores created without inventory_schedule
@@ -451,7 +459,7 @@ testint-debug-run:
 # Requires: KEYFACTOR_K8S_CREDENTIALS_FILE set to a kubeconfig JSON file path.
 testint-deploy:
 	set -a && source $(KEYFACTOR_ENV_FILE) && set +a && \
-	KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) TF_ACC=1 \
+	$(K8S_CREDS_ENV) TF_ACC=1 \
 	go test ./keyfactor/ -run "^TestIntKeyfactorCertificateDeployResource$$" -v -count=1 -timeout 5m
 
 # Run the certificate deploy integration test that requires an inventory schedule.
@@ -459,7 +467,7 @@ testint-deploy:
 # Requires: KEYFACTOR_K8S_CREDENTIALS_FILE set to a kubeconfig JSON file path.
 testint-deploy-inventory:
 	set -a && source $(KEYFACTOR_ENV_FILE) && set +a && \
-	KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) TF_ACC=1 \
+	$(K8S_CREDS_ENV) TF_ACC=1 \
 	go test ./keyfactor/ -run "TestIntKeyfactorCertificateDeployResource_WithInventory" -v -count=1 -timeout 10m
 
 # Run the both-paths certificate deploy integration test (no-schedule then with-schedule).
@@ -468,7 +476,7 @@ testint-deploy-inventory:
 # Requires: KEYFACTOR_K8S_CREDENTIALS_FILE set to a kubeconfig JSON file path.
 testint-deploy-both-paths:
 	set -a && source $(KEYFACTOR_ENV_FILE) && set +a && \
-	KEYFACTOR_K8S_CREDENTIALS_FILE=$(KEYFACTOR_K8S_CREDENTIALS_FILE) TF_ACC=1 \
+	$(K8S_CREDS_ENV) TF_ACC=1 \
 	go test ./keyfactor/ -run "TestIntKeyfactorCertificateDeployResource_BothPaths" -v -count=1 -timeout 12m
 
 # Run all PAM integration tests
@@ -1443,10 +1451,12 @@ api-get-cert-store:
 # Investigation probes (kfclab)
 #
 # Authenticated, read-mostly requests against a Command lab, used to verify
-# orchestrator / store / job-history semantics. REMOTE lab only by default.
+# orchestrator / store / job-history semantics. The lab is whichever one KEYFACTOR_ENV_FILE names; there
+# is no default (a run without it stops), and the lab's kubeconfig, kube context and kfclab spec come from
+# that same file (KFCLAB_KUBECONFIG, KFCLAB_KUBE_CONTEXT, KFCLAB_SPEC), never from a path baked in here.
 #
 # Credentials
-#   * Read from KEYFACTOR_ENV_FILE (default ~/.env_kfclab): KEYFACTOR_HOSTNAME,
+#   * Read from KEYFACTOR_ENV_FILE (required, no default): KEYFACTOR_HOSTNAME,
 #     KEYFACTOR_AUTH_TOKEN_URL, KEYFACTOR_AUTH_CLIENT_ID/_SECRET, KEYFACTOR_API_PATH.
 #   * If the env file's OIDC client secret is stale (token endpoint rejects it,
 #     e.g. invalid_grant after the lab rotated it), probe-req transparently fetches
@@ -1496,13 +1506,14 @@ api-get-cert-store:
 #   probe-k8s-secret        READ-ONLY kubectl: key names + sizes of one secret (PROBE_SECRET), never values
 #   probe-k8s-secrets       READ-ONLY kubectl: list tfprobe-* secrets (names, keys, sizes)
 # ===========================================================================
-PROBE_SPEC ?= $(HOME)/GolandProjects/kfclab/examples/full/kfclab.yaml
-PROBE_KUBECONFIG ?= $(HOME)/.kube/kfc-lab.yaml
+# PROBE_NS is the namespace kfclab deploys into (the same name on every kfclab lab); override it for another layout.
 PROBE_NS ?= keyfactor-lab
 PROBE_CACERT ?=
 PROBE_CURL = curl -s $(if $(PROBE_CACERT),--cacert $(PROBE_CACERT),-k)
 PROBE_ENV_OUT ?=
 PROBE_FORCE ?=
+# PROBE_PREFLIGHT: stop unless the env file names ONE consistent lab (Command and kube on the same host), before kubectl runs.
+PROBE_PREFLIGHT = $(CURDIR)/terraform/harness/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --quiet &&
 
 P_METHOD ?= GET
 P_PATH ?=
@@ -1562,8 +1573,9 @@ PROBE_AUTH_SH = . $(KEYFACTOR_ENV_FILE); \
     _t() { printf 'data = "grant_type=client_credentials&client_id=%s&client_secret=%s"\n' "$$1" "$$2" | $(PROBE_CURL) -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" -K - 2>/dev/null | jq -r '.access_token // empty' 2>/dev/null; }; \
     TOKEN=$$(_t "$$KEYFACTOR_AUTH_CLIENT_ID" "$$KEYFACTOR_AUTH_CLIENT_SECRET"); \
     if [ -z "$$TOKEN" ]; then \
-      echo "probe: env-file creds rejected; using live creds from kfclab (memory only)" >&2; \
-      _j=$$(kfclab creds -f $(PROBE_SPEC) --format json 2>/dev/null); \
+      echo "probe: env-file creds rejected; using live creds from the kfclab spec in the env file (memory only)" >&2; \
+      if [ -z "$$KFCLAB_SPEC" ]; then echo "probe: KFCLAB_SPEC is not set in $(KEYFACTOR_ENV_FILE), so there is no live-credential fallback" >&2; exit 1; fi; \
+      _j=$$(kfclab creds -f "$$KFCLAB_SPEC" --format json 2>/dev/null); \
       TOKEN=$$(_t "$$(printf %s "$$_j" | jq -r '.apps[]|select(.app=="Command").credentials[]|select(.label=="OIDC Client ID").value')" "$$(printf %s "$$_j" | jq -r '.apps[]|select(.app=="Command").credentials[]|select(.label=="OIDC Client Secret").value')"); \
       unset _j; \
     fi; \
@@ -1588,7 +1600,8 @@ probe-token-check:
 # path is printed. CALLER MUST DELETE THE FILE. Prefer the in-memory fallback in probe-req unless a file is required.
 probe-env-refresh:
 	@umask 077; OUT="$(PROBE_ENV_OUT)"; if [ -z "$$OUT" ]; then OUT=$$(mktemp -t probe-env.XXXXXX); fi; \
-	J=$$(kfclab creds -f $(PROBE_SPEC) --format json 2>/dev/null) || { echo "kfclab creds failed" >&2; rm -f "$$OUT"; exit 1; }; \
+	. $(KEYFACTOR_ENV_FILE); if [ -z "$$KFCLAB_SPEC" ]; then echo "KFCLAB_SPEC is not set in $(KEYFACTOR_ENV_FILE)" >&2; rm -f "$$OUT"; exit 1; fi; \
+	J=$$(kfclab creds -f "$$KFCLAB_SPEC" --format json 2>/dev/null) || { echo "kfclab creds failed" >&2; rm -f "$$OUT"; exit 1; }; \
 	ID=$$(printf %s "$$J" | jq -r '.apps[]|select(.app=="Command").credentials[]|select(.label=="OIDC Client ID").value'); \
 	SEC=$$(printf %s "$$J" | jq -r '.apps[]|select(.app=="Command").credentials[]|select(.label=="OIDC Client Secret").value'); unset J; \
 	if [ -z "$$ID" ] || [ -z "$$SEC" ]; then echo "could not extract Command OIDC creds" >&2; rm -f "$$OUT"; exit 1; fi; \
@@ -1730,12 +1743,12 @@ probe-watch:
 	echo "rows=$$R sched=$$S inv=$$I loc=$$L" ); \
 	if [ "$$LINE" != "$$prev" ]; then echo "$$(date -u +%T) $$LINE"; prev="$$LINE"; fi; sleep $(PROBE_POLL_SECS); done
 
-# probe-k8s-secret: READ-ONLY kubectl (remote lab kubeconfig only). Prints type, data key names and base64 lengths; never values.
+# probe-k8s-secret: READ-ONLY kubectl against the cluster of the lab the env file names (kubeconfig and context from KFCLAB_KUBECONFIG / KFCLAB_KUBE_CONTEXT, checked to be the same lab as Command first). Prints type, data key names and base64 lengths; never values.
 probe-k8s-secret:
 	@if [ -z "$(PROBE_SECRET)" ]; then echo "Usage: make probe-k8s-secret PROBE_SECRET=<name>"; exit 1; fi
-	@kubectl --kubeconfig $(PROBE_KUBECONFIG) -n $(PROBE_NS) get secret $(PROBE_SECRET) -o json 2>&1 | jq -c 'if .data then {name:.metadata.name,type,keys:(.data|to_entries|map({k:.key,b64len:(.value|length)})),created:.metadata.creationTimestamp,rv:.metadata.resourceVersion} else . end'
+	@. $(KEYFACTOR_ENV_FILE) && $(PROBE_PREFLIGHT) kubectl --kubeconfig "$$KFCLAB_KUBECONFIG" --context "$$KFCLAB_KUBE_CONTEXT" -n $(PROBE_NS) get secret $(PROBE_SECRET) -o json 2>&1 | jq -c 'if .data then {name:.metadata.name,type,keys:(.data|to_entries|map({k:.key,b64len:(.value|length)})),created:.metadata.creationTimestamp,rv:.metadata.resourceVersion} else . end'
 probe-k8s-secrets:
-	@kubectl --kubeconfig $(PROBE_KUBECONFIG) -n $(PROBE_NS) get secrets -o json 2>&1 | jq -c '.items[]|select(.metadata.name|test("tfprobe"))|{name:.metadata.name,type,keys:((.data//{})|to_entries|map({k:.key,b64len:(.value|length)})),created:.metadata.creationTimestamp}'
+	@. $(KEYFACTOR_ENV_FILE) && $(PROBE_PREFLIGHT) kubectl --kubeconfig "$$KFCLAB_KUBECONFIG" --context "$$KFCLAB_KUBE_CONTEXT" -n $(PROBE_NS) get secrets -o json 2>&1 | jq -c '.items[]|select(.metadata.name|test("tfprobe"))|{name:.metadata.name,type,keys:((.data//{})|to_entries|map({k:.key,b64len:(.value|length)})),created:.metadata.creationTimestamp}'
 
 .PHONY: probe-token-check probe-env-refresh probe-req probe-agents probe-store-types probe-job-history probe-jobs probe-history-order probe-job-status probe-scheduled-jobs probe-unschedule probe-reschedule probe-enroll-pfx probe-revoke-cert probe-cert-locations probe-create-store probe-delete-store probe-store probe-store-inventory probe-store-aliases probe-inventory-schedule probe-store-add probe-store-remove probe-watch probe-k8s-secret probe-k8s-secrets
 

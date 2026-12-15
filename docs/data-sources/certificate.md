@@ -58,7 +58,7 @@ data "keyfactor_certificate" "cert_wo_pass_id" {
 
 ### Required
 
-- `identifier` (String) Keyfactor certificate identifier. This can be any of the following values: thumbprint, CN, or Keyfactor Command Certificate ID. If using CN to lookup the last issued certificate, the CN must be an exact match and if multiple certificates are returned the certificate that was most recently issued will be returned.
+- `identifier` (String) Keyfactor certificate identifier. This can be any of the following values: thumbprint, CN, or Keyfactor Command Certificate ID. If using CN to look up a certificate, the CN must be an exact match. If multiple certificates match the CN, the one with the newest import date into Keyfactor Command is returned. The import date is when Command imported the certificate, not when it was issued, so it can differ from the certificate's `not_before` date.
 
 ### Optional
 

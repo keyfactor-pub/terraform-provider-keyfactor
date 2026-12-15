@@ -310,18 +310,36 @@ type CertificateAutoRenewConfig struct {
 
 // CommandCertificateDeployment represents a deployment of a certificate to a store.
 type CommandCertificateDeployment struct {
-	ID                 types.String `tfsdk:"id"`                   // ID represents the unique identifier for the certificate deployment resource.
-	CertificateId      types.Int64  `tfsdk:"certificate_id"`       // CertificateId represents the unique identifier for the certificate being deployed.
-	CertificateAlias   types.String `tfsdk:"certificate_alias"`    // CertificateAlias specifies the alias for the certificate being deployed in the store.
-	StoreId            types.String `tfsdk:"certificate_store_id"` // ID of the store where the certificate is deployed.
-	KeyPassword        types.String `tfsdk:"key_password"`         // KeyPassword represents the password for the private key associated with the certificate being deployed.
-	JobParameters      types.Map    `tfsdk:"job_parameters"`       // JobParameters represents additional parameters for the certificate deployment job as a map of key-value pairs.
-	Overwrite          types.Bool   `tfsdk:"overwrite"`            // Overwrite specifies whether an existing certificate should be overwritten during deployment.
-	Redeploy           types.Bool   `tfsdk:"redeploy"`             // Redeploy: changing it to true replaces the deployment; it has no other effect (an already-deployed certificate is adopted regardless).
-	SkipRemoval        types.Bool   `tfsdk:"skip_removal"`         // SkipRemoval specifies whether the removal of the certificate from the store should be skipped during undeployment.
-	IncludePrivateKey  types.Bool   `tfsdk:"include_private_key"`  // IncludePrivateKey specifies whether the private key is deployed with the certificate. Defaults to true.
-	MaxInventoryWait   types.Int64  `tfsdk:"max_inventory_wait"`   // MaxInventoryWait controls how long (in seconds) to wait for inventory confirmation. Null = indefinite; 0 = skip verification; >0 = timeout in seconds.
-	InventoryConfirmed types.Bool   `tfsdk:"inventory_confirmed"`  // InventoryConfirmed is true once the store inventory (or the certificate's locations) has shown the certificate in the store at least once for this deployment. Until then Read never reports the deployment as removed from the store.
+	ID                types.String `tfsdk:"id"`                   // ID represents the unique identifier for the certificate deployment resource.
+	CertificateId     types.Int64  `tfsdk:"certificate_id"`       // CertificateId represents the unique identifier for the certificate being deployed.
+	CertificateAlias  types.String `tfsdk:"certificate_alias"`    // CertificateAlias specifies the alias for the certificate being deployed in the store.
+	StoreId           types.String `tfsdk:"certificate_store_id"` // ID of the store where the certificate is deployed.
+	KeyPassword       types.String `tfsdk:"key_password"`         // KeyPassword represents the password for the private key associated with the certificate being deployed.
+	JobParameters     types.Map    `tfsdk:"job_parameters"`       // JobParameters represents additional parameters for the certificate deployment job as a map of key-value pairs.
+	Overwrite         types.Bool   `tfsdk:"overwrite"`            // Overwrite specifies whether an existing certificate should be overwritten during deployment.
+	Redeploy          types.Bool   `tfsdk:"redeploy"`             // Redeploy: changing it to true replaces the deployment; it has no other effect (an already-deployed certificate is adopted regardless).
+	SkipRemoval       types.Bool   `tfsdk:"skip_removal"`         // SkipRemoval specifies whether the removal of the certificate from the store should be skipped during undeployment.
+	IncludePrivateKey types.Bool   `tfsdk:"include_private_key"`  // IncludePrivateKey specifies whether the private key is deployed with the certificate. Defaults to true.
+	// DeploymentTimeout bounds how long Create, Update and Delete wait for the store inventory to confirm the
+	// change (Go duration string). Null means DefaultDeploymentTimeout.
+	DeploymentTimeout types.String `tfsdk:"deployment_timeout"`
+	// MaxInventoryWait, when set, takes the place of DeploymentTimeout for the wait (in seconds): 0 skips the
+	// wait and the verification (fire-and-forget), > 0 bounds it and an expired wait on Delete is a warning.
+	// Null means the wait is bounded by DeploymentTimeout.
+	MaxInventoryWait types.Int64 `tfsdk:"max_inventory_wait"`
+	// FailOnJobFailure makes Create and Update return an error (instead of recording the deployment with
+	// deployment_status = "failed") when Command reports the management job as definitively failed.
+	FailOnJobFailure types.Bool `tfsdk:"fail_on_job_failure"`
+	// DeploymentStatus is computed: "pending", "confirmed" or "failed" (see deployment_jobs.go).
+	DeploymentStatus types.String `tfsdk:"deployment_status"`
+	// LastJobID is computed: the GUID of the last management (add) job submitted for this deployment.
+	LastJobID types.String `tfsdk:"last_job_id"`
+	// LastJobHistoryID is computed: the JobHistory row id Read measures store inventory freshness against.
+	LastJobHistoryID types.Int64 `tfsdk:"last_job_history_id"`
+	// InventoryConfirmed is computed: true once the store inventory (or the certificate's locations) has shown
+	// the certificate in the store at least once for this deployment. Until then Read never reports the
+	// deployment as removed from the store, whatever the inventory freshness says (see deployment_jobs.go).
+	InventoryConfirmed types.Bool `tfsdk:"inventory_confirmed"`
 }
 
 // CSRCertificate represents a certificate provisioned via a CSR in Keyfactor.

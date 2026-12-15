@@ -27,8 +27,8 @@ func TestUnitKeyfactorCertificateDeployResource(t *testing.T) {
 
 		var storePath string
 		if strings.HasPrefix(strings.ToLower(storeType), "k8s") {
-			if k8sStoreCredentials() == "" {
-				t.Skip("Skipping K8S deploy test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD")
+			if !k8sCredentialsAvailable() {
+				t.Skip("Skipping K8S deploy test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD, or KEYFACTOR_K8S_IN_CLUSTER_AUTH=1 for a lab with in-cluster pod identity")
 			}
 			storePath = fmt.Sprintf("default/tf-unit-deploy-%d", time.Now().UnixNano())
 		} else {
@@ -66,7 +66,9 @@ func TestUnitKeyfactorCertificateDeployResource(t *testing.T) {
 
 	var certConfig string
 	if params.EnrollmentPattern != "" {
-		certConfig = testAccCertPFXConfigEnrollmentPattern(params.EnrollmentPattern, params.CAName, params.CN)
+		// NoCA: Command v25.5+ takes the CA from the pattern, and use_cn_as_friendly_name is off because the
+		// AnyCA gateways of kfclab reject a custom friendly name on enrollment.
+		certConfig = testAccCertPFXConfigEnrollmentPatternNoCA(params.EnrollmentPattern, params.CN)
 	} else {
 		certConfig = testAccCertPFXConfig(params.TemplateName, params.CAName, params.CN)
 	}
@@ -84,92 +86,10 @@ func TestUnitKeyfactorCertificateDeployResource(t *testing.T) {
 					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "id"),
 					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "certificate_id"),
 					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "certificate_store_id"),
-				),
-			},
-		},
-	})
-}
-
-// TestUnitKeyfactorCertificateDeployResource_NoInvSchedule verifies that
-// deploying a certificate to a store that has NO inventory schedule configured
-// succeeds with a warning and skips the validateDeployment polling loop.
-//
-// The cassette must capture a GetCertificateStoreByID response where all
-// InventorySchedule sub-fields (Immediate, Interval, Daily, ExactlyOnce) are
-// nil/absent. Use a K8SPKCS12 store for recording : it exhibits this behavior
-// by default unless an inventory_schedule is explicitly configured.
-//
-// To record: RECORD_CASSETTES=1 go test -run TestUnitKeyfactorCertificateDeployResource_NoInvSchedule -v
-// (or: make testunit-record-cert-deploy-no-inv)
-func TestUnitKeyfactorCertificateDeployResource_NoInvSchedule(t *testing.T) {
-	cassetteName := "certificate_deploy_resource_no_inv_schedule"
-	cassettePath := filepath.Join("testdata", "cassettes", cassetteName)
-
-	var params deployTestParams
-	if os.Getenv("RECORD_CASSETTES") == "1" {
-		client := testAccIntegrationPreCheck(t)
-		agentID, clientMachine := discoverAgent(t, client)
-
-		// Use K8SPKCS12 specifically : it requires a separate inventory job,
-		// so stores created without inventory_schedule trigger the warning path.
-		storeType := "K8SPKCS12"
-		if k8sStoreCredentials() == "" {
-			t.Skip("Skipping no-inv-schedule deploy test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD")
-		}
-		storePath := fmt.Sprintf("default/tf-unit-deploy-noinv-%d", time.Now().UnixNano())
-
-		ca := discoverCA(t, client)
-		enrollmentPattern := discoverEnrollmentPattern(t, client)
-		var templateName string
-		if enrollmentPattern == "" {
-			templateName = discoverTemplate(t, client)
-		}
-		cn := randomTestCN("tf-unit-deploy-noinv")
-
-		params = deployTestParams{
-			CN:                cn,
-			StoreType:         storeType,
-			ClientMachine:     clientMachine,
-			AgentID:           agentID,
-			StorePath:         storePath,
-			CAName:            ca,
-			TemplateName:      templateName,
-			EnrollmentPattern: enrollmentPattern,
-		}
-		writeDeployTestParams(cassettePath, params)
-	} else {
-		params = readDeployTestParams(cassettePath)
-		if params.CN == "" {
-			t.Skip("No no-inv-schedule deploy cassette recorded. Run: make testunit-record-cert-deploy-no-inv")
-		}
-	}
-
-	factories, cleanup := newVCRProviderFactories(t, cassetteName)
-	defer cleanup()
-
-	var certConfig string
-	if params.EnrollmentPattern != "" {
-		certConfig = testAccCertPFXConfigEnrollmentPattern(params.EnrollmentPattern, params.CAName, params.CN)
-	} else {
-		certConfig = testAccCertPFXConfig(params.TemplateName, params.CAName, params.CN)
-	}
-	// Store config without inventory_schedule : triggers the no-inv-schedule warning path.
-	storeConfig := testAccCertStoreConfig(params.StoreType, params.ClientMachine, params.AgentID, params.StorePath)
-	deployConfig := testAccCertDeployConfig("keyfactor_certificate.test", "keyfactor_certificate_store.test")
-
-	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
-		Steps: []resource.TestStep{
-			{
-				// The deployment must succeed (no error) even though the store has no
-				// inventory schedule. A non-fatal warning is emitted instead.
-				Config: certConfig + "\n" + storeConfig + "\n" + deployConfig,
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttrSet("keyfactor_certificate.test", "serial_number"),
-					resource.TestCheckResourceAttrSet("keyfactor_certificate_store.test", "id"),
-					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "id"),
-					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "certificate_id"),
-					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "certificate_store_id"),
+					// Job tracking: the deployment followed the Command job and confirmed the certificate in the store.
+					resource.TestCheckResourceAttr("keyfactor_certificate_deployment.test", "deployment_status", "confirmed"),
+					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "last_job_id"),
+					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "last_job_history_id"),
 				),
 			},
 		},
@@ -243,8 +163,8 @@ func TestIntKeyfactorCertificateDeployResource(t *testing.T) {
 	// For K8S store types, require credentials and use namespace/name path format
 	var storePath string
 	if strings.HasPrefix(strings.ToLower(storeType), "k8s") {
-		if k8sStoreCredentials() == "" {
-			t.Skip("Skipping K8S deployment test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD")
+		if !k8sCredentialsAvailable() {
+			t.Skip("Skipping K8S deployment test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD, or KEYFACTOR_K8S_IN_CLUSTER_AUTH=1 for a lab with in-cluster pod identity")
 		}
 		storePath = fmt.Sprintf("default/tf-int-test-deploy-%d", time.Now().UnixNano())
 	} else {
@@ -256,7 +176,10 @@ func TestIntKeyfactorCertificateDeployResource(t *testing.T) {
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
 	var certConfig string
 	if enrollmentPattern != "" {
-		certConfig = testAccCertPFXConfigEnrollmentPattern(enrollmentPattern, ca, cn)
+		// The CA comes from the pattern (Command v25.5+) and the friendly name is left alone: on kfclab a discovered
+		// CA of another tenant than the pattern's is refused ("configuration tenant is mismatched"), and the AnyCA
+		// gateways reject a custom friendly name. The certificate is only the fixture of the deployment here.
+		certConfig = testAccCertPFXConfigEnrollmentPatternNoCA(enrollmentPattern, cn)
 	} else {
 		templateName := discoverTemplate(t, client)
 		certConfig = testAccCertPFXConfig(templateName, ca, cn)
@@ -294,8 +217,8 @@ func TestIntKeyfactorCertificateDeployResource_WithInventory(t *testing.T) {
 
 	var storePath string
 	if strings.HasPrefix(strings.ToLower(storeType), "k8s") {
-		if k8sStoreCredentials() == "" {
-			t.Skip("Skipping K8S deployment test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD")
+		if !k8sCredentialsAvailable() {
+			t.Skip("Skipping K8S deployment test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD, or KEYFACTOR_K8S_IN_CLUSTER_AUTH=1 for a lab with in-cluster pod identity")
 		}
 		storePath = fmt.Sprintf("default/tf-int-test-deploy-inv-%d", time.Now().UnixNano())
 	} else {
@@ -313,7 +236,10 @@ func TestIntKeyfactorCertificateDeployResource_WithInventory(t *testing.T) {
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
 	var certConfig string
 	if enrollmentPattern != "" {
-		certConfig = testAccCertPFXConfigEnrollmentPattern(enrollmentPattern, ca, cn)
+		// The CA comes from the pattern (Command v25.5+) and the friendly name is left alone: on kfclab a discovered
+		// CA of another tenant than the pattern's is refused ("configuration tenant is mismatched"), and the AnyCA
+		// gateways reject a custom friendly name. The certificate is only the fixture of the deployment here.
+		certConfig = testAccCertPFXConfigEnrollmentPatternNoCA(enrollmentPattern, cn)
 	} else {
 		templateName := discoverTemplate(t, client)
 		certConfig = testAccCertPFXConfig(templateName, ca, cn)
@@ -348,8 +274,8 @@ func TestIntKeyfactorCertificateDeployResource_BothPaths(t *testing.T) {
 	// so step 1 exercises the no-schedule warning path without needing an orchestrator.
 	// K8STLSSecr always gets a server-side daily schedule, so it can't test this path.
 	storeType := "K8SPKCS12"
-	if k8sStoreCredentials() == "" {
-		t.Skip("Skipping K8SPKCS12 BothPaths deploy test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD")
+	if !k8sCredentialsAvailable() {
+		t.Skip("Skipping K8SPKCS12 BothPaths deploy test: set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD, or KEYFACTOR_K8S_IN_CLUSTER_AUTH=1 for a lab with in-cluster pod identity")
 	}
 
 	// Verify the agent supports K8SPKCS12 by checking its capabilities.
@@ -379,15 +305,19 @@ func TestIntKeyfactorCertificateDeployResource_BothPaths(t *testing.T) {
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
 	var certConfig string
 	if enrollmentPattern != "" {
-		certConfig = testAccCertPFXConfigEnrollmentPattern(enrollmentPattern, ca, cn)
+		// The CA comes from the pattern (Command v25.5+) and the friendly name is left alone: on kfclab a discovered
+		// CA of another tenant than the pattern's is refused ("configuration tenant is mismatched"), and the AnyCA
+		// gateways reject a custom friendly name. The certificate is only the fixture of the deployment here.
+		certConfig = testAccCertPFXConfigEnrollmentPatternNoCA(enrollmentPattern, cn)
 	} else {
 		templateName := discoverTemplate(t, client)
 		certConfig = testAccCertPFXConfig(templateName, ca, cn)
 	}
 
-	// 10-min timeout: step 1 should be fast (no-schedule path), step 2 needs orchestrator.
-	timer := time.AfterFunc(10*time.Minute, func() {
-		t.Errorf("TestIntKeyfactorCertificateDeployResource_BothPaths: timed out after 10 minutes (step 2 requires a live orchestrator)")
+	// 30-min timeout: step 1 should be fast (no-schedule path), step 2 needs orchestrator. The test needs about 15
+	// minutes on the slow v25 lab, so 10 minutes was too short.
+	timer := time.AfterFunc(30*time.Minute, func() {
+		t.Errorf("TestIntKeyfactorCertificateDeployResource_BothPaths: timed out after 30 minutes (step 2 requires a live orchestrator)")
 	})
 	defer timer.Stop()
 
@@ -415,7 +345,7 @@ func TestIntKeyfactorCertificateDeployResource_BothPaths(t *testing.T) {
 			},
 			{
 				// Step 2: Add inventory_schedule : provider now polls validateDeployment.
-				// Requires orchestrator online; times out at 10 minutes via AfterFunc above.
+				// Requires orchestrator online; times out at 30 minutes via AfterFunc above.
 				Config: certConfig + "\n" + storeConfigWithSchedule + "\n" + deployConfig,
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet("keyfactor_certificate_deployment.test", "id"),

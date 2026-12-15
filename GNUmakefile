@@ -243,9 +243,6 @@ testunit-record-cert-template:
 testunit-record-cert-deploy:
 	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateDeployResource$$" -v -count=1 -timeout 30m
 
-testunit-record-cert-deploy-no-inv:
-	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateDeployResource_NoInvSchedule" -v -count=1 -timeout 30m
-
 testunit-record-template-role-binding:
 	. $(KEYFACTOR_ENV_FILE) && RECORD_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorTemplateRoleBindingResource" -v -count=1 -timeout 30m
 
@@ -393,7 +390,6 @@ testunit-record-all:
 	$(MAKE) testunit-record-cert-authority
 	$(MAKE) testunit-record-cert-template
 	$(MAKE) testunit-record-cert-deploy
-	$(MAKE) testunit-record-cert-deploy-no-inv
 	$(MAKE) testunit-record-template-role-binding
 	$(MAKE) testunit-record-template-role-binding-import
 	$(MAKE) testunit-record-cert-store-import
@@ -413,6 +409,12 @@ testunit-record-all:
 # Run unit tests and display only failures (quiet mode)
 testunit-check:
 	go test ./keyfactor/ -run "TestUnit" -count=1 $(TESTARGS) -timeout 30m
+
+# Regenerate the SYNTHETIC cassette of the root-first P7B chain test (built from Go crypto with fresh keys, not
+# recorded from a lab). A normal `make testunit` replays the committed cassette and leaves the tree clean; run this
+# on purpose (for instance before its leaf certificate expires) and commit the result.
+testunit-regenerate-synthetic:
+	REGENERATE_SYNTHETIC_CASSETTES=1 go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_CSR_RootFirstChain" -v -count=1 -timeout 10m
 
 # Run all CA-related unit tests: VCR import test + nil-safe regression test
 testunit-ca:
@@ -434,15 +436,18 @@ K8S_CREDS_ENV = $(if $(KEYFACTOR_K8S_CREDENTIALS_FILE),KEYFACTOR_K8S_CREDENTIALS
 # The retired int25-4-1 lab ran the suite in ~117m.
 INT_TIMEOUT ?= 480m
 
+# The env files of the labs (kfclab) assign plain variables without `export`, so the targets below source them with
+# `set -a` for the variables to reach `go test` (a bare `.` leaves them unexported and every test skips with
+# "KEYFACTOR_HOSTNAME must be set").
 testint:
-	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) TF_ACC=1 go test ./keyfactor/ -run "TestInt" -v $(TESTARGS) -timeout $(INT_TIMEOUT)
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && $(K8S_CREDS_ENV) TF_ACC=1 go test ./keyfactor/ -run "TestInt" -v $(TESTARGS) -timeout $(INT_TIMEOUT)
 
 testint-check:
-	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) TF_ACC=1 go test ./keyfactor/ -run "TestInt" -v -count=1 -timeout $(INT_TIMEOUT)
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && $(K8S_CREDS_ENV) TF_ACC=1 go test ./keyfactor/ -run "TestInt" -v -count=1 -timeout $(INT_TIMEOUT)
 
 testint-run:
 	@if [ -z "$(TEST_NAME)" ]; then echo "Usage: make testint-run TEST_NAME=TestIntFoo"; exit 1; fi
-	. $(KEYFACTOR_ENV_FILE) && $(K8S_CREDS_ENV) TF_ACC=1 go test ./keyfactor/ -run "$(TEST_NAME)" -v -count=1 -timeout $(INT_TIMEOUT)
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && $(K8S_CREDS_ENV) TF_ACC=1 go test ./keyfactor/ -run "$(TEST_NAME)" -v -count=1 -timeout $(INT_TIMEOUT)
 
 testint-debug:
 	@if [ -z "$(TEST_NAME)" ]; then echo "Usage: make testint-debug TEST_NAME=TestIntFoo"; exit 1; fi
@@ -478,6 +483,204 @@ testint-deploy-both-paths:
 	set -a && source $(KEYFACTOR_ENV_FILE) && set +a && \
 	$(K8S_CREDS_ENV) TF_ACC=1 \
 	go test ./keyfactor/ -run "TestIntKeyfactorCertificateDeployResource_BothPaths" -v -count=1 -timeout 12m
+
+# Regression batch: the three original deployment integration tests (TestIntKeyfactorCertificateDeployResource,
+# _WithInventory and _BothPaths), which exercise the old configurations of keyfactor_certificate_deployment, against a
+# lab whose K8S orchestrators use in-cluster pod identity (kfclab): the stores are created WITHOUT server_password
+# (KEYFACTOR_K8S_IN_CLUSTER_AUTH=1) and no kubeconfig is passed (the KEYFACTOR_K8S_CREDENTIALS_FILE default above
+# belongs to no lab). For a lab that needs a kubeconfig, pass it: DEPLOY_K8S_CREDENTIALS_FILE=<path>.
+#   KEYFACTOR_ENV_FILE is REQUIRED: there is no default lab.
+#   make testint-deploy-regression KEYFACTOR_ENV_FILE=~/.env_kfclab_kind
+# On a lab with several orchestrator agents, pin the K8S one (command-line variables reach the tests as environment):
+#   KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID=<guid> KEYFACTOR_CERTIFICATE_STORE_CLIENT_MACHINE=<name> \
+#   KEYFACTOR_CERTIFICATE_STORE_TYPE=K8STLSSecr [KEYFACTOR_ENROLLMENT_PATTERN=<pattern that enrolls>]
+# _BothPaths needs an agent with the K8SPKCS12 capability and skips, saying so, when the agent has none.
+DEPLOY_K8S_CREDENTIALS_FILE ?=
+testint-deploy-regression:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "testint-deploy-regression: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && \
+	KEYFACTOR_K8S_CREDENTIALS_FILE=$(DEPLOY_K8S_CREDENTIALS_FILE) KEYFACTOR_K8S_IN_CLUSTER_AUTH=$(if $(DEPLOY_K8S_CREDENTIALS_FILE),,1) TF_ACC=1 \
+	go test ./keyfactor/ -run '^TestIntKeyfactorCertificateDeployResource(_WithInventory|_BothPaths)?$$' -v -count=1 -timeout $(INT_TIMEOUT)
+
+# Investigation probe (not a test): how does this Command version treat a store's inventory schedule around management
+# jobs? Creates a throwaway certificate and store (tf-int-test-deploy-probe-*) through the provider, then records, as
+# "PROBE key=value" lines: the store's schedule and scheduled jobs before any job; the Add request (is a schedule
+# assigned, does an inventory follow); the Remove request WITHOUT and WITH a Schedule field (exact HTTP status and
+# body, schedule assigned, inventory after). Both are removed again. Run it on two Command versions to compare them.
+#   KEYFACTOR_ENV_FILE is REQUIRED: there is no default lab.
+#   make api-probe-mgmt-job-schedule KEYFACTOR_ENV_FILE=~/.env_kfclab
+# Pin the K8S orchestrator agent like testint-deploy-regression does (command-line variables reach the probe as environment).
+api-probe-mgmt-job-schedule:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-probe-mgmt-job-schedule: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && \
+	KEYFACTOR_K8S_CREDENTIALS_FILE=$(DEPLOY_K8S_CREDENTIALS_FILE) KEYFACTOR_K8S_IN_CLUSTER_AUTH=$(if $(DEPLOY_K8S_CREDENTIALS_FILE),,1) PROBE_MGMT_JOB_SCHEDULE=1 TF_ACC=1 \
+	go test ./keyfactor/ -run '^TestProbe_MgmtJobSchedule$$' -v -count=1 -timeout 60m
+
+# Investigation probe (not a test): what gives a store an inventory schedule? Separates the store type, the request that
+# creates the store (the provider's, and the API's with no InventorySchedule field, with {} and with null) and the
+# Schedule field of our Add and Remove requests (a non-immediate ExactlyOnce schedule, then Immediate), each from a
+# store with no schedule; records "PROBE key=value" lines and removes everything it creates (stores created with the
+# API are deleted and checked to be gone).
+#   KEYFACTOR_ENV_FILE is REQUIRED: there is no default lab. The store type is the one the agent offers
+#   (KEYFACTOR_CERTIFICATE_STORE_TYPE pins it); PROBE_ALIAS=pfx/<name> gives the alias a store type such as K8SPKCS12 needs.
+#   PROBE_TF_LOG=TRACE shows the provider's requests (the go client logs every request body, redacted, at TRACE).
+#   make api-probe-store-schedule-cause KEYFACTOR_ENV_FILE=~/.env_kfclab_kind
+PROBE_TF_LOG ?=
+api-probe-store-schedule-cause:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-probe-store-schedule-cause: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && \
+	KEYFACTOR_K8S_CREDENTIALS_FILE=$(DEPLOY_K8S_CREDENTIALS_FILE) KEYFACTOR_K8S_IN_CLUSTER_AUTH=$(if $(DEPLOY_K8S_CREDENTIALS_FILE),,1) PROBE_STORE_SCHEDULE_CAUSE=1 TF_ACC=1 $(if $(PROBE_TF_LOG),TF_LOG=$(PROBE_TF_LOG)) \
+	go test ./keyfactor/ -run '^TestProbe_StoreScheduleCause$$' -v -count=1 -timeout 120m
+
+# The first part of the probe above on its own and much faster: a store created by the provider with inventory_schedule
+# unset, then stores created with POST /CertificateStores with no InventorySchedule field, with {} (what the provider
+# sends) and with null; records whether each has a schedule right after creation and a minute later, and deletes them.
+#   make api-probe-store-create-cause KEYFACTOR_ENV_FILE=~/.env_kfclab_kind PROBE_TF_LOG=TRACE
+api-probe-store-create-cause:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-probe-store-create-cause: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && \
+	KEYFACTOR_K8S_CREDENTIALS_FILE=$(DEPLOY_K8S_CREDENTIALS_FILE) KEYFACTOR_K8S_IN_CLUSTER_AUTH=$(if $(DEPLOY_K8S_CREDENTIALS_FILE),,1) PROBE_STORE_CREATE_CAUSE=1 TF_ACC=1 $(if $(PROBE_TF_LOG),TF_LOG=$(PROBE_TF_LOG)) \
+	go test ./keyfactor/ -run '^TestProbe_StoreCreateCause$$' -v -count=1 -timeout 30m
+
+# Investigation probe (not a test): is there a way to remove a certificate from a store WITHOUT an inventory following,
+# so the "no newer inventory" drift rule can be tested end to end? PROBE_CASE picks the experiment (see
+# TestProbe_RemovalMethods): P1 clear the schedule and watch; P2a / P2b Remove (Immediate) then at once clear the
+# schedule (by a PUT / by unscheduling the inventory job); P3 Remove with an ExactlyOnce schedule a day away; P4 delete the
+# certificate's secret in the cluster (kubectl with KFCLAB_KUBECONFIG and KFCLAB_KUBE_CONTEXT from the env file),
+# then trigger an inventory. Creates a throwaway certificate and store (tf-int-test-deploy-probe-*) and removes them.
+#   make api-probe-removal-methods PROBE_CASE=P1 KEYFACTOR_ENV_FILE=~/.env_kfclab_kind
+# KEYFACTOR_ENV_FILE is REQUIRED; pin the agent and store type as for api-probe-store-schedule-cause.
+api-probe-removal-methods:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-probe-removal-methods: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	@if [ -z "$(PROBE_CASE)" ]; then echo "Usage: make api-probe-removal-methods PROBE_CASE=P1|P2a|P2b|P3|P4 KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
+	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && \
+	KEYFACTOR_K8S_CREDENTIALS_FILE=$(DEPLOY_K8S_CREDENTIALS_FILE) KEYFACTOR_K8S_IN_CLUSTER_AUTH=$(if $(DEPLOY_K8S_CREDENTIALS_FILE),,1) PROBE_REMOVAL_METHODS=1 PROBE_CASE=$(PROBE_CASE) TF_ACC=1 \
+	go test ./keyfactor/ -run '^TestProbe_RemovalMethods$$' -v -count=1 -timeout 120m
+
+# Read-only: the certificate stores of a lab that have NO inventory schedule (none of Interval, Daily, ExactlyOnce,
+# Immediate), with their store type, client machine, orchestrator agent and whether an agent is assigned. Nothing is
+# modified. Usage: make api-list-stores-without-schedule KEYFACTOR_ENV_FILE=<env file>
+api-list-stores-without-schedule:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-list-stores-without-schedule: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	@set -a && . $(KEYFACTOR_ENV_FILE) && set +a && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
+		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
+		| jq -r '.access_token') && \
+	B="https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}" && \
+	get() { curl -sk "$$B/$$1" -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" -H "Authorization: Bearer $$TOKEN"; } && \
+	TYPES=$$(get CertificateStoreTypes | jq -c '[.[] | {key: (.StoreType|tostring), value: .ShortName}] | from_entries') && \
+	AGENTS=$$(get Agents | jq -c '[.[] | {key: .AgentId, value: .ClientMachine}] | from_entries') && \
+	echo "host: $$KEYFACTOR_HOSTNAME" && \
+	get "CertificateStores?certificateStoreQuery.returnLimit=1000" | jq -c --argjson types "$$TYPES" --argjson agents "$$AGENTS" \
+		'[.[] | select((.InventorySchedule == null) or ((.InventorySchedule.Interval == null) and (.InventorySchedule.Daily == null) and (.InventorySchedule.ExactlyOnce == null) and ((.InventorySchedule.Immediate // false) == false))) | {Id, type: ($$types[(.CertStoreType|tostring)] // .CertStoreType), ClientMachine, Storepath, agent: (if .AgentId == null then null else ($$agents[.AgentId] // .AgentId) end), AgentAssigned}] | (.[] | .), ("count: " + (length|tostring))'
+
+# ---------------------------------------------------------------------------
+# Read-only orchestrator job lookups (GET requests only; nothing here creates, cancels, reschedules or deletes).
+# For "what state is this deployment job really in": the raw JobHistory rows of a job, the raw ScheduledJobs entries
+# (by job id, by store, by agent or target text) and a store's inventory. Every response goes through the redaction
+# filters below (key names and "password: x" style text in messages), and the job lookups print one compact JSON object
+# per row. KEYFACTOR_ENV_FILE is REQUIRED on every call: there is no default lab.
+#   make api-job-history     JOB_ID=<guid> KEYFACTOR_ENV_FILE=~/.env_kfclab_kind
+#   make api-job-history     STORE_ID=<guid> [JOB_TYPE=Inventory] KEYFACTOR_ENV_FILE=...   (that store's rows, newest first)
+#   make api-job-history     JOB_QUERY='JobType -eq "Inventory"' KEYFACTOR_ENV_FILE=...    (raw server-side filter)
+#   make api-scheduled-jobs  [JOB_ID=<guid>] [STORE_ID=<guid>] [JOB_TARGET=<text>] [JOB_AGENT=<text>] KEYFACTOR_ENV_FILE=...
+#   make api-store-inventory STORE_ID=<guid> KEYFACTOR_ENV_FILE=...
+#   make api-job-status-data JOB_HISTORY_ID=<n> KEYFACTOR_ENV_FILE=...
+# Page/scan bounds: JOB_ROWS_LIMIT (rows per page, default 1000), HISTORY_SCAN_PAGES (api-job-history STORE_ID, default 10).
+# ---------------------------------------------------------------------------
+JOB_ROWS_LIMIT ?= 1000
+HISTORY_SCAN_PAGES ?= 10
+JOB_MSG_MAX ?= 2000
+JOB_TYPE ?=
+JOB_QUERY ?=
+JOB_TARGET ?=
+JOB_AGENT ?=
+
+# Prelude shared by the targets above: refuses an implicit lab, sources the env file, gets a token (credentials and the
+# bearer header reach curl on stdin, never argv) and defines get PATH [curl args]: one GET (curl -G) of an API path with
+# parameters given as --data-urlencode. Body to stdout, "HTTP <code> <utc> <path>" to stderr.
+API_JOBS_SH = if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "$@: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi; \
+	set -a; . $(KEYFACTOR_ENV_FILE); set +a; \
+	TOKEN=$$(printf 'data = "grant_type=client_credentials&client_id=%s&client_secret=%s"\n' "$$KEYFACTOR_AUTH_CLIENT_ID" "$$KEYFACTOR_AUTH_CLIENT_SECRET" | curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" -K - | jq -r '.access_token // empty'); \
+	if [ -z "$$TOKEN" ]; then echo "$@: token fetch failed (Command OIDC client secret rotated? see probe-token-check)" >&2; exit 1; fi; \
+	B="https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}"; \
+	get() { _p="$$1"; shift; printf 'header = "Authorization: Bearer %s"\n' "$$TOKEN" | curl -sk -G -K - "$$B/$$_p" -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" -w "%{stderr}HTTP %{http_code} $$(date -u +%FT%TZ) $$_p\n" "$$@"; }
+
+# Second redaction pass, after PROBE_REDACT (key-name based): "Bearer <token>" and "<...secret|password|token|apikey|
+# passphrase|authorization|credential...>: <value>" / "=<value>" inside free text such as job messages, case-insensitively.
+define API_JOBS_REDACT
+walk(
+  if type=="string" then
+    gsub("bearer\\s+[A-Za-z0-9._~+/=-]+";"Bearer <redacted>";"i")
+    | gsub("(?<k>[a-z_]*(secret|password|passwd|token|apikey|api_key|passphrase|authorization|credential)[a-z_]*)(?<m>[\\\\\"]*\\s*[:=]\\s*[\\\\\"]*)(?<v>[^\\\\\"\\s,;}]+)";"\(.k)\(.m)<redacted>";"i")
+  else . end)
+endef
+export API_JOBS_REDACT
+
+# api-job-history: the raw JobHistory rows of one job (JOB_ID), of one store (STORE_ID, newest HISTORY_SCAN_PAGES pages
+# of JOB_ROWS_LIMIT rows by OperationEnd, matched on ClientMachine and StorePath here since the endpoint has no store
+# filter; JOB_TYPE narrows it server-side to Inventory/Management/...), or a raw QueryString (JOB_QUERY).
+api-job-history:
+	@if [ -z "$(JOB_ID)$(STORE_ID)$(JOB_QUERY)" ]; then echo "Usage: make api-job-history JOB_ID=<guid> | STORE_ID=<guid> [JOB_TYPE=Inventory] | JOB_QUERY='<query>' KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
+	@$(API_JOBS_SH); \
+	proj='if type=="array" then sort_by(.JobHistoryId)[] | {JobHistoryId, JobId, JobType, Status, Result, AgentMachine, ClientMachine, StorePath, OperationStart, OperationEnd, Message: ((.Message // "") | .[0:'$(JOB_MSG_MAX)']), Schedule, OrchestratorPool} else . end'; \
+	redact() { jq "$$PROBE_REDACT" | jq "$$API_JOBS_REDACT"; }; \
+	if [ -n "$(JOB_ID)" ]; then \
+	  case "$(JOB_ID)" in *[!0-9a-fA-F-]*) echo "JOB_ID must be a GUID" >&2; exit 1;; esac; \
+	  get OrchestratorJobs/JobHistory --data-urlencode 'QueryString=JobId -eq "$(JOB_ID)"' --data-urlencode "ReturnLimit=$(JOB_ROWS_LIMIT)" | redact | jq -c "$$proj"; \
+	elif [ -n "$(JOB_QUERY)" ]; then \
+	  get OrchestratorJobs/JobHistory --data-urlencode 'QueryString=$(JOB_QUERY)' --data-urlencode "ReturnLimit=$(JOB_ROWS_LIMIT)" | redact | jq -c "$$proj"; \
+	else \
+	  S=$$(get CertificateStores/$(STORE_ID)) || exit 1; \
+	  CM=$$(printf %s "$$S" | jq -r '.ClientMachine // empty'); SP=$$(printf %s "$$S" | jq -r '.Storepath // .StorePath // empty'); \
+	  if [ -z "$$CM" ]; then echo "store $(STORE_ID) not found" >&2; exit 1; fi; echo "store: $$CM - $$SP" >&2; \
+	  P=1; while [ $$P -le $(HISTORY_SCAN_PAGES) ]; do \
+	    R=$$(get OrchestratorJobs/JobHistory $(if $(JOB_TYPE),--data-urlencode 'QueryString=JobType -eq "$(JOB_TYPE)"') --data-urlencode SortField=OperationEnd --data-urlencode SortAscending=1 --data-urlencode "ReturnLimit=$(JOB_ROWS_LIMIT)" --data-urlencode "PageReturned=$$P"); \
+	    printf %s "$$R" | jq -c --arg cm "$$CM" --arg sp "$$SP" 'if type=="array" then .[] | select((.ClientMachine|ascii_downcase)==($$cm|ascii_downcase) and (.StorePath|ascii_downcase)==($$sp|ascii_downcase)) else . end' | redact | jq -c "$$proj"; \
+	    [ "$$(printf %s "$$R" | jq 'if type=="array" then length else 0 end')" -lt $(JOB_ROWS_LIMIT) ] && break; P=$$((P+1)); \
+	  done; \
+	fi
+
+# api-scheduled-jobs: the raw ScheduledJobs entries (jobs Command has queued that have not completed), every page of
+# JOB_ROWS_LIMIT scanned, then filtered here: JOB_ID (exact, case-insensitive), STORE_ID (Target == "<ClientMachine> -
+# <Storepath>" of that store), JOB_TARGET (text in Target or ClientMachine), JOB_AGENT (text anywhere in the row's
+# OrchestratorPool). With no filter every entry is listed. The total number of queued jobs goes to stderr.
+api-scheduled-jobs:
+	@$(API_JOBS_SH); \
+	redact() { jq "$$PROBE_REDACT" | jq "$$API_JOBS_REDACT"; }; \
+	TGT="$(JOB_TARGET)"; \
+	if [ -n "$(STORE_ID)" ]; then \
+	  S=$$(get CertificateStores/$(STORE_ID)) || exit 1; \
+	  CM=$$(printf %s "$$S" | jq -r '.ClientMachine // empty'); SP=$$(printf %s "$$S" | jq -r '.Storepath // .StorePath // empty'); \
+	  if [ -z "$$CM" ]; then echo "store $(STORE_ID) not found" >&2; exit 1; fi; TGT="$$CM - $$SP"; echo "store target: $$TGT" >&2; \
+	fi; \
+	ALL='[]'; P=1; PREV=""; \
+	while [ $$P -le 20 ]; do \
+	  R=$$(get OrchestratorJobs/ScheduledJobs --data-urlencode "ReturnLimit=$(JOB_ROWS_LIMIT)" --data-urlencode "PageReturned=$$P"); \
+	  if ! printf %s "$$R" | jq -e 'type=="array"' >/dev/null 2>&1; then printf %s "$$R" | redact | jq -c .; exit 1; fi; \
+	  FIRST=$$(printf %s "$$R" | jq -r '.[0].Id // empty'); [ -n "$$FIRST" ] && [ "$$FIRST" = "$$PREV" ] && break; PREV="$$FIRST"; \
+	  ALL=$$(printf '%s\n%s' "$$ALL" "$$R" | jq -s 'add'); \
+	  [ "$$(printf %s "$$R" | jq length)" -lt $(JOB_ROWS_LIMIT) ] && break; P=$$((P+1)); \
+	done; \
+	echo "scheduled jobs queued in Command: $$(printf %s "$$ALL" | jq length)" >&2; \
+	printf %s "$$ALL" | jq -c --arg j "$(JOB_ID)" --arg t "$$TGT" --arg a "$(JOB_AGENT)" --argjson exact $(if $(STORE_ID),true,false) \
+	  '.[] | select(($$j=="" or (.Id|ascii_downcase)==($$j|ascii_downcase)) and ($$t=="" or (if $$exact then ((.Target//"")|ascii_downcase)==($$t|ascii_downcase) else (((.Target//"")+" "+(.ClientMachine//""))|ascii_downcase|contains($$t|ascii_downcase)) end)) and ($$a=="" or ((.OrchestratorPool//{})|tojson|ascii_downcase|contains($$a|ascii_downcase))))' | redact | jq -c '{Id, JobType, Target, ClientMachine, Requested, Schedule, OrchestratorPool}'
+
+# api-store-inventory: the store's own record (client machine, path, store type, agent, inventory schedule, inventory
+# job id) and what Command has in its inventory: one line per entry (alias) with the certificates in it. Parameter
+# VALUES are never printed, only their names.
+api-store-inventory:
+	@if [ -z "$(STORE_ID)" ]; then echo "Usage: make api-store-inventory STORE_ID=<guid> KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
+	@$(API_JOBS_SH); \
+	redact() { jq "$$PROBE_REDACT" | jq "$$API_JOBS_REDACT"; }; \
+	get CertificateStores/$(STORE_ID) | redact | jq -c '{store: {Id, ClientMachine, Storepath, CertStoreType, AgentId, AgentAssigned, InventorySchedule, CertStoreInventoryJobId}}'; \
+	get CertificateStores/$(STORE_ID)/Inventory --data-urlencode "ReturnLimit=$(JOB_ROWS_LIMIT)" | redact | jq -c 'if type=="array" then ("entries: \(length)"), (.[] | {Name, CertStoreId, ParameterNames: ((.Parameters // {}) | keys), Certificates: [(.Certificates // [])[] | {Id, Thumbprint, SerialNumber, IssuedDN, NotBefore, NotAfter, CertState}]}) else . end'
+
+# api-job-status-data: GET /OrchestratorJobs/JobStatus/Data for one JobHistory row (the per-run detail Command keeps).
+api-job-status-data:
+	@if [ -z "$(JOB_HISTORY_ID)" ]; then echo "Usage: make api-job-status-data JOB_HISTORY_ID=<n> KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
+	@$(API_JOBS_SH); \
+	get OrchestratorJobs/JobStatus/Data --data-urlencode "jobHistoryId=$(JOB_HISTORY_ID)" | jq "$$PROBE_REDACT" | jq "$$API_JOBS_REDACT"
+.PHONY: api-job-history api-scheduled-jobs api-store-inventory api-job-status-data
 
 # Run all PAM integration tests
 testint-pam:
@@ -1443,7 +1646,7 @@ api-get-cert-store:
 		-H "x-keyfactor-api-version: 1" \
 		-H "Authorization: Bearer $$TOKEN" | jq .
 
-.PHONY: release-harness release-harness-dev build release install test testacc testunit testunit-record testunit-record-one testunit-record-csr testunit-record-cert-import testunit-record-keytypes testunit-record-keytypes-pfx testunit-record-keytypes-csr testunit-record-application testunit-record-pam-provider testunit-record-pam-provider-type testunit-record-security-identity testunit-record-security-role testunit-record-cert-store-type testunit-record-cert-store-types testunit-record-cert-store-ds-guid testunit-record-agent-ds testunit-record-permission-set testunit-record-oauth-claim testunit-record-oauth-role testunit-record-oauth-role-ds testunit-record-oauth-role-claim-assoc testunit-record-enrollment-pattern testunit-record-application-schedules testunit-record-cert-authority testunit-record-cert-template testunit-record-cert-deploy testunit-record-template-role-binding testunit-record-template-role-binding-import testunit-record-cert-store-import testunit-record-oauth-role-import testunit-record-oauth-role-claim-assoc-import testunit-record-oauth-role-claim-assoc-multi testunit-record-oauth-role-nil testunit-record-oauth-claim-nil testunit-record-all testunit-check testunit-ca testint testint-check testint-run testint-debug testint-debug-run testint-pam testint-ca testint-template testint-keytypes-pfx testint-keytypes-csr testint-oauth-access-token testint-ca-snapshot testint-ca-diff testall lint check vet fmtcheck fmt tag setversion vendor vendor-dev showlines api-list-applications api-list-cas api-get-ca api-list-cas-short api-update-ca api-ca-schema-diff api-ca-gap-fields api-get-application api-create-application api-update-application api-delete-application api-options-application api-list-pam-providers api-get-pam-provider api-delete-pam-provider api-list-pam-provider-types api-get-pam-provider-type api-delete-pam-provider-type api-list-templates api-get-template api-update-template api-list-certs api-get-cert api-download-cert api-inspect-cert-download api-recover-cert api-recover-cert-pfx api-inspect-cert-recover-pfx api-recover-cert-pem api-list-enrollment-patterns api-get-enrollment-pattern api-enroll-pfx-rsa api-enroll-pfx-rsa-2048 api-enroll-pfx-rsa-3072 api-enroll-pfx-rsa-4096 api-enroll-pfx-rsa-8192 api-enroll-pfx-ecc-p256 api-enroll-pfx-ecc-p384 api-enroll-pfx-ecc-p521 api-enroll-pfx-ecc-p256-both api-enroll-pfx-ecc-p384-both api-enroll-pfx-ecc-p521-both api-enroll-pfx-ecc-curve api-enroll-pfx-ecc-keylen api-enroll-pfx-ecc-nokey api-enroll-pfx-ed25519 api-enroll-pfx-ed448 api-enroll-pfx-ed25519-tmpl api-enroll-pfx-ed448-tmpl api-enroll-pfx-ed25519-both api-enroll-pfx-ed448-both api-enroll-pfx-ed25519-altkey api-enroll-pfx-ed448-altkey api-enroll-pfx-ed25519-255 api-enroll-pfx-ed25519-256 api-enroll-pfx-ed448-448 api-enroll-pfx-ed25519-v1 api-enroll-pfx-ed448-v1 api-check-cert-key api-list-agents
+.PHONY: release-harness release-harness-dev build release install test testacc testunit testunit-record testunit-record-one testunit-record-csr testunit-record-cert-import testunit-record-keytypes testunit-record-keytypes-pfx testunit-record-keytypes-csr testunit-record-application testunit-record-pam-provider testunit-record-pam-provider-type testunit-record-security-identity testunit-record-security-role testunit-record-cert-store-type testunit-record-cert-store-types testunit-record-cert-store-ds-guid testunit-record-agent-ds testunit-record-permission-set testunit-record-oauth-claim testunit-record-oauth-role testunit-record-oauth-role-ds testunit-record-oauth-role-claim-assoc testunit-record-enrollment-pattern testunit-record-application-schedules testunit-record-cert-authority testunit-record-cert-template testunit-record-cert-deploy testunit-record-template-role-binding testunit-record-template-role-binding-import testunit-record-cert-store-import testunit-record-oauth-role-import testunit-record-oauth-role-claim-assoc-import testunit-record-oauth-role-claim-assoc-multi testunit-record-oauth-role-nil testunit-record-oauth-claim-nil testunit-record-all testunit-check testunit-regenerate-synthetic testunit-ca testint testint-check testint-run testint-debug testint-debug-run testint-deploy-regression api-probe-mgmt-job-schedule api-probe-store-schedule-cause api-probe-store-create-cause api-probe-removal-methods api-list-stores-without-schedule testint-pam testint-ca testint-template testint-keytypes-pfx testint-keytypes-csr testint-oauth-access-token testint-ca-snapshot testint-ca-diff testall lint check vet fmtcheck fmt tag setversion vendor vendor-dev showlines api-list-applications api-list-cas api-get-ca api-list-cas-short api-update-ca api-ca-schema-diff api-ca-gap-fields api-get-application api-create-application api-update-application api-delete-application api-options-application api-list-pam-providers api-get-pam-provider api-delete-pam-provider api-list-pam-provider-types api-get-pam-provider-type api-delete-pam-provider-type api-list-templates api-get-template api-update-template api-list-certs api-get-cert api-download-cert api-inspect-cert-download api-recover-cert api-recover-cert-pfx api-inspect-cert-recover-pfx api-recover-cert-pem api-list-enrollment-patterns api-get-enrollment-pattern api-enroll-pfx-rsa api-enroll-pfx-rsa-2048 api-enroll-pfx-rsa-3072 api-enroll-pfx-rsa-4096 api-enroll-pfx-rsa-8192 api-enroll-pfx-ecc-p256 api-enroll-pfx-ecc-p384 api-enroll-pfx-ecc-p521 api-enroll-pfx-ecc-p256-both api-enroll-pfx-ecc-p384-both api-enroll-pfx-ecc-p521-both api-enroll-pfx-ecc-curve api-enroll-pfx-ecc-keylen api-enroll-pfx-ecc-nokey api-enroll-pfx-ed25519 api-enroll-pfx-ed448 api-enroll-pfx-ed25519-tmpl api-enroll-pfx-ed448-tmpl api-enroll-pfx-ed25519-both api-enroll-pfx-ed448-both api-enroll-pfx-ed25519-altkey api-enroll-pfx-ed448-altkey api-enroll-pfx-ed25519-255 api-enroll-pfx-ed25519-256 api-enroll-pfx-ed448-448 api-enroll-pfx-ed25519-v1 api-enroll-pfx-ed448-v1 api-check-cert-key api-list-agents
 .PHONY: tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate
 
 

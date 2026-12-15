@@ -1996,6 +1996,10 @@ func testCheckCertPEMKeyType(resourceName, attrName, keyType, curve string) sdkr
 	}
 }
 
+// rootFirstP7BLeafCN is the common name of the leaf certificate in the committed
+// certificate_resource_csr_rootfirst cassette (and of the CSR the test sends).
+const rootFirstP7BLeafCN = "tf-unit-csr-p7bbug.example.com"
+
 // generateRootFirstP7BCassette writes a fully synthetic VCR cassette for a CSR
 // certificate resource test where the Certificates/Download endpoint returns a
 // root-first P7B (CA cert first, end-entity second).
@@ -2005,12 +2009,16 @@ func testCheckCertPEMKeyType(resourceName, attrName, keyType, curve string) sdkr
 // CA. testCheckCertPEMIsLeaf will FAIL against the buggy code and PASS after
 // the fix.
 //
-// Returns the leaf CN so callers can configure the Terraform resource correctly.
+// Returns the leaf CN (always rootFirstP7BLeafCN) so callers can configure the Terraform resource correctly.
+//
+// The cassette is generated with fresh keys, so every run writes a different file. A normal test run therefore does NOT
+// call this: it replays the committed cassette, which carries the same leaf CN. Regenerate it on purpose with
+// REGENERATE_SYNTHETIC_CASSETTES=1 (make testunit-regenerate-synthetic) and commit the result.
 func generateRootFirstP7BCassette(t *testing.T, cassettePath string) string {
 	t.Helper()
 
 	const certID = 9999
-	const leafCN = "tf-unit-csr-p7bbug.example.com"
+	const leafCN = rootFirstP7BLeafCN
 
 	// Generate CA and leaf certs.
 	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -2428,6 +2436,24 @@ func k8sStoreCredentials() string {
 	return os.Getenv("KEYFACTOR_K8S_SERVER_PASSWORD")
 }
 
+// k8sInClusterAuth reports whether the lab's K8S orchestrators authenticate with in-cluster pod identity
+// (KEYFACTOR_K8S_IN_CLUSTER_AUTH=1), as kfclab's do: the store has server_username = "kubeconfig" and no
+// server_password at all. Recording a cassette on such a lab needs no kubeconfig, so none can end up in it.
+func k8sInClusterAuth() bool { return os.Getenv("KEYFACTOR_K8S_IN_CLUSTER_AUTH") == "1" }
+
+// k8sCredentialsAvailable reports whether a K8S store test can run: a kubeconfig was supplied, or the lab
+// uses in-cluster pod identity (see k8sInClusterAuth).
+func k8sCredentialsAvailable() bool { return k8sStoreCredentials() != "" || k8sInClusterAuth() }
+
+// k8sServerPasswordAttr renders the server_password attribute of a K8S store config: the kubeconfig as a
+// heredoc, or nothing when there is no kubeconfig and the lab uses in-cluster pod identity.
+func k8sServerPasswordAttr(creds string) string {
+	if creds == "" && k8sInClusterAuth() {
+		return ""
+	}
+	return "  server_password  = <<EOT\n" + creds + "\nEOT\n"
+}
+
 // testAccCertStoreConfig generates HCL for a certificate store resource test.
 // Includes required credentials and properties for K8S store types.
 func testAccCertStoreConfig(storeType, clientMachine, agentID, storePath string) string {
@@ -2461,15 +2487,12 @@ resource "keyfactor_certificate_store" "test" {
   agent_identifier = "%s"
   store_type       = "%s"
   server_username  = "kubeconfig"
-  server_password  = <<EOT
-%s
-EOT
-  server_use_ssl   = true
+%s  server_use_ssl   = true
 %s  properties = {
     KubeSecretType = "%s"
 %s  }
 }
-`, clientMachine, storePath, agentID, storeType, creds, storePasswordLine, kubeSecretType, certDataFieldLine)
+`, clientMachine, storePath, agentID, storeType, k8sServerPasswordAttr(creds), storePasswordLine, kubeSecretType, certDataFieldLine)
 	}
 
 	return fmt.Sprintf(`
@@ -2480,6 +2503,35 @@ resource "keyfactor_certificate_store" "test" {
   store_type       = "%s"
 }
 `, clientMachine, storePath, agentID, storeType)
+}
+
+// testAccCertStorePath returns a unique store path for storeType, in the path format the store types'
+// tests already use (see testAccCertStoreConfig, which is the other place that knows the difference).
+// name is a short, test-specific label that ends up in the path.
+func testAccCertStorePath(storeType, name string) string {
+	if strings.HasPrefix(strings.ToLower(storeType), "k8s") {
+		return fmt.Sprintf("default/%s-%d", name, time.Now().UnixNano())
+	}
+	return fmt.Sprintf("/%s-%d", name, time.Now().UnixNano())
+}
+
+// testAccCertStoreCredentialsAvailable reports whether testAccCertStoreConfig can build a store for
+// storeType that the lab's orchestrator can reach: a kubeconfig was supplied or the lab uses in-cluster pod
+// identity for the K8S store types (see k8sCredentialsAvailable); any other store type needs nothing here.
+func testAccCertStoreCredentialsAvailable(storeType string) bool {
+	if strings.HasPrefix(strings.ToLower(storeType), "k8s") {
+		return k8sCredentialsAvailable()
+	}
+	return true
+}
+
+// testAccCertStoreConfigWithSchedule is testAccCertStoreConfig with inventory_schedule set to schedule
+// (for example "1m" or "Daily at 12:00:00"). It adds one line to the generated resource, so it follows
+// whatever testAccCertStoreConfig generates for the store type.
+func testAccCertStoreConfigWithSchedule(storeType, clientMachine, agentID, storePath, schedule string) string {
+	const header = "resource \"keyfactor_certificate_store\" \"test\" {\n"
+	cfg := testAccCertStoreConfig(storeType, clientMachine, agentID, storePath)
+	return strings.Replace(cfg, header, header+fmt.Sprintf("  inventory_schedule = %q\n", schedule), 1)
 }
 
 func testAccCertStoreConfigWithInventory(storeType, clientMachine, agentID, storePath string) string {
@@ -2508,16 +2560,13 @@ resource "keyfactor_certificate_store" "test" {
   agent_identifier   = "%s"
   store_type         = "%s"
   server_username    = "kubeconfig"
-  server_password    = <<EOT
-%s
-EOT
-  server_use_ssl     = true
+%s  server_use_ssl     = true
   inventory_schedule = "Daily at 12:00:00"
 %s  properties = {
     KubeSecretType = "%s"
 %s  }
 }
-`, clientMachine, storePath, agentID, storeType, creds, storePasswordLine, kubeSecretType, certDataFieldLine)
+`, clientMachine, storePath, agentID, storeType, k8sServerPasswordAttr(creds), storePasswordLine, kubeSecretType, certDataFieldLine)
 	}
 	return fmt.Sprintf(`
 resource "keyfactor_certificate_store" "test" {

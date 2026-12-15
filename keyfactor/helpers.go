@@ -2412,6 +2412,14 @@ type orphanRecoveryCriteria struct {
 	// post-match confirmation signal in the pattern-based path -- see
 	// recoverOrphanedPFXEnrollment.
 	EnrollmentPatternId int
+	// PublicKeyCheck, when set, is one more discriminator, applied AFTER every other one so that it runs only for
+	// a candidate that already matches on everything else: it reports whether the candidate carries the public
+	// key of the request. A CSR enrollment sets it (the issued certificate must carry the CSR's public key; see
+	// recoverOrphanedCSREnrollment); a PFX enrollment has no key to compare, because Command generates it. It
+	// ADDS to the other rules and never replaces one. An error means the key could not be checked, which is not
+	// the same as a different key: the candidate is neither adopted nor skipped, and the search fails with
+	// errOrphanSearchFailed (see findOrphanedCertificateMatch).
+	PublicKeyCheck func(cert api.GetCertificateResponse) (bool, error)
 }
 
 // weakSignalPath reports whether neither Template nor CertificateAuthority
@@ -2494,17 +2502,40 @@ func findOrphanedCertificateMatch(
 		if seenCandidateIds[cert.Id] {
 			continue
 		}
+		if criteria.PublicKeyCheck != nil {
+			sameKey, keyErr := criteria.PublicKeyCheck(cert)
+			if keyErr != nil {
+				// Fail closed: a candidate that matches on everything else but whose key cannot be compared is
+				// neither adopted nor ignored, since ignoring it could let a lesser candidate be adopted.
+				return nil, &orphanSearchError{
+					kind:  errOrphanSearchFailed,
+					cause: keyErr,
+					msg: fmt.Sprintf(
+						"could not compare the public key of certificate %d (CN '%s') with the request's: %s",
+						cert.Id, criteria.CommonName, keyErr.Error(),
+					),
+				}
+			}
+			if !sameKey {
+				continue
+			}
+		}
 		seenCandidateIds[cert.Id] = true
 		candidates = append(candidates, cert)
 	}
 
 	switch len(candidates) {
 	case 0:
-		return nil, fmt.Errorf(
-			"no certificate matching the enrollment request (CN '%s', issued on or after %s) was found in "+
-				"Keyfactor Command",
-			criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
-		)
+		// errOrphanNoMatch lets locateOrphanedCertificate tell "nothing yet" (worth searching again) from
+		// the ambiguous case below (never retried).
+		return nil, &orphanSearchError{
+			kind: errOrphanNoMatch,
+			msg: fmt.Sprintf(
+				"no certificate matching the enrollment request (CN '%s', issued on or after %s) was found in "+
+					"Keyfactor Command",
+				criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
+			),
+		}
 	case 1:
 		return &candidates[0], nil
 	default:
@@ -2512,12 +2543,15 @@ func findOrphanedCertificateMatch(
 		for _, c := range candidates {
 			ids = append(ids, fmt.Sprintf("%d", c.Id))
 		}
-		return nil, fmt.Errorf(
-			"%d certificates matching the enrollment request (CN '%s', issued on or after %s) were found in "+
-				"Keyfactor Command (ids: %s) -- cannot safely determine which one this Create attempted to enroll",
-			len(candidates), criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
-			strings.Join(ids, ", "),
-		)
+		return nil, &orphanSearchError{
+			kind: errOrphanAmbiguous,
+			msg: fmt.Sprintf(
+				"%d certificates matching the enrollment request (CN '%s', issued on or after %s) were found in "+
+					"Keyfactor Command (ids: %s) -- cannot safely determine which one this Create attempted to enroll",
+				len(candidates), criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
+				strings.Join(ids, ", "),
+			),
+		}
 	}
 }
 
@@ -2692,58 +2726,106 @@ func searchCertificatesForOrphanRecovery(
 	return all, nil
 }
 
-// recoverOrphanedPFXEnrollment attempts to recover from a client-side timeout
-// during PFX enrollment by searching Keyfactor Command for a certificate that
-// the timed-out request may have actually created server-side, and if
-// findOrphanedCertificateMatch identifies exactly one certificate matching
-// every discriminator available from the original request (see
-// orphanRecoveryCriteria), recovering its key material so the caller can
-// adopt it into state instead of returning an error (which would otherwise
-// cause the next apply to enroll a duplicate certificate).
+// orphanRecoveryRequest is what an enrollment request asked for, as far as it identifies the certificate: the
+// input of newOrphanRecoveryCriteria, which PFX and CSR enrollments both use.
+type orphanRecoveryRequest struct {
+	Subject              *api.CertificateSubject
+	SANs                 *api.SANs
+	Template             string
+	CertificateAuthority string
+	EnrollmentPatternId  int
+	// EnrollStartTime is taken immediately before the enrollment request is sent.
+	EnrollStartTime time.Time
+}
+
+// newOrphanRecoveryCriteria builds the discriminators for a timed-out enrollment from the request it sent, and
+// looks up what the request alone cannot say: the template's numeric ID and this provider's own identity.
 //
-// The certificate's key material is fetched from Command's
-// Certificates/Recover endpoint in certificateFormat (PFX/JKS/ZIP), matching
-// what a non-timeout enrollment in that format would have produced.
-//
-// lookupPassword controls how Command ENCRYPTS/packages the recovered
-// response -- it is not an authorization check and does NOT gate which
-// certificate can be recovered. Any password Command accepts for the
-// request succeeds regardless of what password (if any) was used for the
-// original enrollment; Recover is authorization-gated by the caller's
-// Command RBAC permissions, not by password matching. All of the safety
-// here comes from findOrphanedCertificateMatch's strict, multi-discriminator
-// matching having already identified the correct certificate -- not from
-// this password.
-func recoverOrphanedPFXEnrollment(
+// The template's numeric ID is resolved so the discriminator can compare IDs instead of names: Command's
+// certificate record (TemplateName) always carries the template's DISPLAY name, while the request -- and the
+// schema's documented, common configuration -- carries the SHORT name. Comparing those two strings directly
+// almost never matches, which silently defeated recovery for the mainstream case. A lookup failure is not
+// fatal: findOrphanedCertificateMatch falls back to a case-insensitive name comparison when no ID could be
+// resolved.
+func newOrphanRecoveryCriteria(
 	ctx context.Context,
 	client *api.Client,
-	sdkClient *keyfactor.APIClient,
+	req orphanRecoveryRequest,
+) orphanRecoveryCriteria {
+	var expectedTemplateId int
+	if req.Template != "" {
+		resolvedId, resolveErr := resolveTemplateIDByName(ctx, client, req.Template)
+		if resolveErr != nil {
+			tflog.Warn(
+				ctx, fmt.Sprintf(
+					"Could not resolve template '%s' to an ID for orphan-recovery matching; falling back to "+
+						"a name comparison: %s",
+					req.Template, resolveErr.Error(),
+				),
+			)
+		} else {
+			expectedTemplateId = resolvedId
+		}
+	}
+	commonName := ""
+	if req.Subject != nil {
+		commonName = req.Subject.SubjectCommonName
+	}
+	return orphanRecoveryCriteria{
+		CommonName:           commonName,
+		Subject:              req.Subject,
+		SANs:                 req.SANs,
+		Template:             req.Template,
+		TemplateId:           expectedTemplateId,
+		CertificateAuthority: req.CertificateAuthority,
+		Identity:             orphanRecoveryIdentityForClient(client),
+		EnrollStartTime:      req.EnrollStartTime,
+		EnrollmentPatternId:  req.EnrollmentPatternId,
+	}
+}
+
+// orphanSearchByCommonName is the search both enrollment kinds use: every certificate Command has for the
+// common name (see searchCertificatesForOrphanRecovery). The discriminators decide which one, if any, is the
+// orphan.
+func orphanSearchByCommonName(sdkClient *keyfactor.APIClient, commonName string) orphanSearchFunc {
+	return func(searchCtx context.Context) ([]api.GetCertificateResponse, error) {
+		return searchCertificatesForOrphanRecovery(searchCtx, sdkClient, commonName)
+	}
+}
+
+// locateOrphanForAdoption is the part of orphan recovery that PFX and CSR enrollments share: it searches Command
+// (repeatedly, for a bounded time, see locateOrphanedCertificate) for the one certificate that satisfies every
+// discriminator in criteria, and then, for the weak-signal enrollment-pattern path, confirms the pattern against
+// Command's own record. What it returns is a certificate safe to adopt; what the caller does to get that
+// certificate's content (a recovered PFX, or a downloaded PEM chain) is its own. The error diagnostics it
+// returns already say how long it searched and how many attempts it made.
+func locateOrphanForAdoption(
+	ctx context.Context,
+	client *api.Client,
+	search orphanSearchFunc,
 	criteria orphanRecoveryCriteria,
-	collectionId int,
-	lookupPassword string,
-	certificateFormat string,
-) (*api.EnrollResponseV2, diag.Diagnostics) {
+) (*api.GetCertificateResponse, diag.Diagnostics) {
 	diags := diag.Diagnostics{}
 	commonName := criteria.CommonName
 
 	tflog.Debug(ctx, fmt.Sprintf("Searching Keyfactor Command for a possibly-orphaned certificate matching CN '%s'", commonName))
-	certs, listErr := searchCertificatesForOrphanRecovery(ctx, sdkClient, commonName)
-	if listErr != nil {
-		diags.AddError(
-			"Could not search for orphaned certificate after enrollment timeout",
-			fmt.Sprintf("Searching Keyfactor Command for CN '%s' failed: %s", commonName, listErr.Error()),
-		)
+	// The search is repeated for a bounded time while it finds nothing: Command may still be issuing a
+	// certificate whose enrollment a proxy gave up on (see locateOrphanedCertificate). Every attempt applies
+	// the same findOrphanedCertificateMatch rules.
+	match, searchStats, locateErr := locateOrphanedCertificate(ctx, search, criteria, orphanRecoverySearchPolicy)
+	if locateErr != nil {
+		summary := "Could not safely recover from enrollment timeout"
+		if errors.Is(locateErr, errOrphanSearchFailed) {
+			summary = "Could not search for orphaned certificate after enrollment timeout"
+		}
+		diags.AddError(summary, locateErr.Error())
 		return nil, diags
 	}
-
-	match, matchErr := findOrphanedCertificateMatch(certs, criteria)
-	if matchErr != nil {
-		diags.AddError(
-			"Could not safely recover from enrollment timeout",
-			matchErr.Error(),
-		)
-		return nil, diags
-	}
+	tflog.Debug(
+		ctx, fmt.Sprintf(
+			"Orphan recovery search matched after %d attempt(s) in %s", searchStats.Attempts, searchStats.Elapsed,
+		),
+	)
 
 	// F2 pattern-based-path hardening: when Template and CertificateAuthority
 	// were both unavailable as discriminators (weakSignalPath -- see
@@ -2804,6 +2886,53 @@ func recoverOrphanedPFXEnrollment(
 			)
 			return nil, diags
 		}
+	}
+
+	return match, diags
+}
+
+// recoverOrphanedPFXEnrollment attempts to recover from a client-side timeout
+// during PFX enrollment by searching Keyfactor Command for a certificate that
+// the timed-out request may have actually created server-side, and if
+// findOrphanedCertificateMatch identifies exactly one certificate matching
+// every discriminator available from the original request (see
+// orphanRecoveryCriteria), recovering its key material so the caller can
+// adopt it into state instead of returning an error (which would otherwise
+// cause the next apply to enroll a duplicate certificate).
+//
+// The search is repeated for a bounded time (orphanRecoverySearchPolicy, 5
+// minutes by default) while it finds no match, because Command can finish
+// issuing the certificate after a proxy has already given up on the request;
+// see locateOrphanedCertificate. An ambiguous result is never retried.
+//
+// The certificate's key material is fetched from Command's
+// Certificates/Recover endpoint in certificateFormat (PFX/JKS/ZIP), matching
+// what a non-timeout enrollment in that format would have produced.
+//
+// lookupPassword controls how Command ENCRYPTS/packages the recovered
+// response -- it is not an authorization check and does NOT gate which
+// certificate can be recovered. Any password Command accepts for the
+// request succeeds regardless of what password (if any) was used for the
+// original enrollment; Recover is authorization-gated by the caller's
+// Command RBAC permissions, not by password matching. All of the safety
+// here comes from findOrphanedCertificateMatch's strict, multi-discriminator
+// matching having already identified the correct certificate -- not from
+// this password.
+func recoverOrphanedPFXEnrollment(
+	ctx context.Context,
+	client *api.Client,
+	sdkClient *keyfactor.APIClient,
+	criteria orphanRecoveryCriteria,
+	collectionId int,
+	lookupPassword string,
+	certificateFormat string,
+) (*api.EnrollResponseV2, diag.Diagnostics) {
+	diags := diag.Diagnostics{}
+	commonName := criteria.CommonName
+
+	match, locateDiags := locateOrphanForAdoption(ctx, client, orphanSearchByCommonName(sdkClient, commonName), criteria)
+	if locateDiags.HasError() {
+		return nil, locateDiags
 	}
 
 	effectiveFmt := orphanRecoveryWireFormat(certificateFormat)
@@ -4275,4 +4404,14 @@ func lookupContainerNameByID(ctx context.Context, client *api.Client, containerI
 		tflog.Warn(ctx, fmt.Sprintf("Could not resolve a name for container ID %d and no prior state value is available; container_name/application_name will read as null this cycle even though container_id (%d) is real. The underlying container/application assignment itself is not affected by this.", containerId, containerId))
 	}
 	return hint
+}
+
+// errTextOr returns err's text, or fallback when err is nil. A diagnostic that has to name "the error" of a
+// lookup that may have come back empty without one must use this rather than err.Error(), which panics on a
+// nil error.
+func errTextOr(err error, fallback string) string {
+	if err == nil {
+		return fallback
+	}
+	return err.Error()
 }

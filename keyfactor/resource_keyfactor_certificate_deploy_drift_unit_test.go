@@ -23,9 +23,10 @@ import (
 type fakeDeployCommand struct {
 	certStatus  int // GET Certificates/{id}; 0 means 200
 	locations   []api.CertificateLocations
-	storeStatus int  // GET CertificateStores/{id}; 0 means 200
-	schedule    bool // the store has an inventory schedule
-	invStatus   int  // GET CertificateStores/{id}/Inventory; 0 means 200
+	storeStatus int                   // GET CertificateStores/{id}; 0 means 200
+	scheduled   []api.ScheduledJob    // pending jobs
+	history     []api.JobHistoryEntry // job history, oldest first
+	invStatus   int                   // GET CertificateStores/{id}/Inventory; 0 means 200
 	inventory   []api.CertStoreInventory
 
 	log deployRequestLog
@@ -41,6 +42,8 @@ func (f *fakeDeployCommand) server(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(`{"Message":"` + msg + `"}`))
 		}
 		switch {
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/OrchestratorJobs/"):
+			serveOrchestratorJobs(w, r, f.scheduled, f.history)
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/Inventory"):
 			if f.invStatus != 0 && f.invStatus != http.StatusOK {
 				fail(f.invStatus, "inventory read failed")
@@ -70,10 +73,7 @@ func (f *fakeDeployCommand) server(t *testing.T) *httptest.Server {
 				fail(f.storeStatus, msg)
 				return
 			}
-			resp := api.GetCertificateStoreResponse{Id: "store-1"}
-			if f.schedule {
-				resp.InventorySchedule = api.InventorySchedule{Interval: &api.InventoryInterval{Minutes: 60}}
-			}
+			resp := api.GetCertificateStoreResponse{Id: "store-1", ClientMachine: fakeStoreMachine, StorePath: fakeStorePath}
 			_ = json.NewEncoder(w).Encode(resp)
 		default:
 			_, _ = w.Write([]byte(`{}`))
@@ -108,9 +108,9 @@ func warningSummaries(diags diag.Diagnostics) []string {
 // so the plan shows a create and apply redeploys.
 func TestUnitDeploymentRead_MissingFromStoreIsRemovedFromState(t *testing.T) {
 	f := &fakeDeployCommand{
-		schedule:  true,
 		locations: []api.CertificateLocations{locationOf("other-store", "alias", 0)},
 		inventory: []api.CertStoreInventory{{Name: "someone-else", Certificates: []api.InventoriedCertificate{{Id: 99}}}},
+		history:   []api.JobHistoryEntry{inventoryRow(10)},
 	}
 
 	resp, _ := f.read(t)
@@ -128,7 +128,6 @@ func TestUnitDeploymentRead_MissingFromStoreIsRemovedFromState(t *testing.T) {
 // calls (the Locations are already part of the certificate read).
 func TestUnitDeploymentRead_PresentInLocationsKeepsState(t *testing.T) {
 	f := &fakeDeployCommand{
-		schedule:  true,
 		locations: []api.CertificateLocations{locationOf("store-1", "alias", 0)},
 	}
 
@@ -136,22 +135,20 @@ func TestUnitDeploymentRead_PresentInLocationsKeepsState(t *testing.T) {
 
 	assert.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
 	assert.Empty(t, resp.Diagnostics.Warnings(), "%v", resp.Diagnostics)
-	assert.True(t, before.Raw.Equal(resp.State.Raw), "state must be kept")
+	assertSameExceptTracking(t, before, resp.State)
 	assert.Zero(t, f.log.count(http.MethodGet, "/Inventory"), "a present deployment needs no inventory read")
-	assert.Zero(t, f.log.count(http.MethodGet, "/CertificateStores/"), "a present deployment needs no store read")
 }
 
 // The store GUID in the Locations is not guaranteed to have the same case as the one in the config.
 func TestUnitDeploymentRead_LocationStoreIdIsCaseInsensitive(t *testing.T) {
 	f := &fakeDeployCommand{
-		schedule:  true,
 		locations: []api.CertificateLocations{locationOf("STORE-1", "alias", 0)},
 	}
 
 	resp, before := f.read(t)
 
 	assert.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
-	assert.True(t, before.Raw.Equal(resp.State.Raw))
+	assertSameExceptTracking(t, before, resp.State)
 	assert.Zero(t, f.log.count(http.MethodGet, "/Inventory"))
 }
 
@@ -159,7 +156,6 @@ func TestUnitDeploymentRead_LocationStoreIdIsCaseInsensitive(t *testing.T) {
 // validated against before it returned) lists the deployment. The just-created deployment must not flap.
 func TestUnitDeploymentRead_LocationsLagButInventoryHasItKeepsState(t *testing.T) {
 	f := &fakeDeployCommand{
-		schedule:  true,
 		locations: nil,
 		inventory: []api.CertStoreInventory{{Name: "alias", Certificates: []api.InventoriedCertificate{{Id: 7}}}},
 	}
@@ -168,26 +164,27 @@ func TestUnitDeploymentRead_LocationsLagButInventoryHasItKeepsState(t *testing.T
 
 	assert.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
 	assert.Empty(t, resp.Diagnostics.Warnings(), "%v", resp.Diagnostics)
-	assert.True(t, before.Raw.Equal(resp.State.Raw), "the deployment is in the inventory, so it still exists")
+	assertSameExceptTracking(t, before, resp.State)
 }
 
-// A store without an inventory schedule is never refreshed on its own, and Create does not validate
-// against it either, so an empty Locations/inventory cannot be told from "not inventoried yet". No drift
-// is reported (otherwise every apply would redeploy), and the inventory is not even consulted.
-func TestUnitDeploymentRead_StoreWithoutInventoryScheduleReportsNoDrift(t *testing.T) {
-	f := &fakeDeployCommand{schedule: false}
+// A deployment whose state predates job tracking (nothing recorded), absent from Locations and inventory,
+// in a store that has never had a successful inventory job: the absence cannot be told from "not
+// inventoried yet", so the deployment is kept with a warning (never reported removed).
+func TestUnitDeploymentRead_LegacyStateInNeverInventoriedStoreIsKeptWithWarning(t *testing.T) {
+	f := &fakeDeployCommand{}
 
 	resp, before := f.read(t)
 
 	assert.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
-	assert.Empty(t, resp.Diagnostics.Warnings(), "%v", resp.Diagnostics)
-	assert.True(t, before.Raw.Equal(resp.State.Raw), "state must be kept for an unscheduled store")
-	assert.Zero(t, f.log.count(http.MethodGet, "/Inventory"))
+	require.Len(t, resp.Diagnostics.Warnings(), 1, "%v", resp.Diagnostics)
+	assert.Equal(t, "Deployment not confirmed in store.", resp.Diagnostics.Warnings()[0].Summary())
+	assert.False(t, resp.State.Raw.IsNull(), "state must be kept")
+	assert.True(t, before.Raw.Equal(resp.State.Raw), "nothing is learned, so nothing is recorded")
 }
 
 // A failed inventory or store read says nothing about whether the deployment exists: error, keep state.
 func TestUnitDeploymentRead_InventoryReadErrorIsAnErrorAndKeepsState(t *testing.T) {
-	f := &fakeDeployCommand{schedule: true, invStatus: http.StatusInternalServerError}
+	f := &fakeDeployCommand{invStatus: http.StatusInternalServerError}
 
 	resp, before := f.read(t)
 
@@ -211,7 +208,7 @@ func TestUnitDeploymentRead_StoreReadErrorIsAnErrorAndKeepsState(t *testing.T) {
 // The certificate itself is gone from Command: unchanged behaviour (warning, removed from state), with
 // no store/inventory calls.
 func TestUnitDeploymentRead_CertificateGoneStillRemovesFromStateWithoutStoreCalls(t *testing.T) {
-	f := &fakeDeployCommand{certStatus: http.StatusNotFound, schedule: true}
+	f := &fakeDeployCommand{certStatus: http.StatusNotFound}
 
 	resp, _ := f.read(t)
 
@@ -233,37 +230,39 @@ func TestUnitDeploymentRead_AliasLessMatchesByCertificateId(t *testing.T) {
 		schema, d := resourceCommandCertificateDeploymentType{}.GetSchema(ctx)
 		require.False(t, d.HasError())
 		st := stateWith(t, schema, aliasLess())
-		res := resourceCommandCertificateDeployment{p: provider{configured: true, client: newTemplateTestClient(f.server(t))}}
+		res := newTestDeploymentResource(f.server(t))
 		resp := &tfsdk.ReadResourceResponse{State: st}
 		res.Read(ctx, tfsdk.ReadResourceRequest{State: st}, resp)
 		return resp, st
 	}
 
 	// Listed as the leaf of some entry of the store: present (whatever the entry is called).
-	f := &fakeDeployCommand{schedule: true, locations: []api.CertificateLocations{locationOf("store-1", "secret-a", 0)}}
+	f := &fakeDeployCommand{locations: []api.CertificateLocations{locationOf("store-1", "secret-a", 0)}}
 	resp, before := run(f)
 	assert.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
-	assert.True(t, before.Raw.Equal(resp.State.Raw))
+	assertSameExceptTracking(t, before, resp.State)
 
 	// Only listed in another store: gone.
 	f = &fakeDeployCommand{
-		schedule:  true,
 		locations: []api.CertificateLocations{locationOf("other-store", "secret-a", 0)},
 		inventory: []api.CertStoreInventory{{Name: "secret-a", Certificates: []api.InventoriedCertificate{{Id: 99}}}},
+		history:   []api.JobHistoryEntry{inventoryRow(10)},
 	}
 	resp, _ = run(f)
 	assert.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
 	assert.True(t, resp.State.Raw.IsNull())
 }
 
-// The resource description documents the drift behaviour and its inventory-schedule precondition.
-func TestUnitDeploymentDescription_DocumentsDriftAndInventoryScheduleCondition(t *testing.T) {
+// The resource description documents the drift behaviour, its evidence rule and the upgrade note.
+func TestUnitDeploymentDescription_DocumentsDriftEvidenceAndUpgrade(t *testing.T) {
 	schema, d := resourceCommandCertificateDeploymentType{}.GetSchema(context.Background())
 	require.False(t, d.HasError())
 
 	for name, desc := range map[string]string{"Description": schema.Description, "MarkdownDescription": schema.MarkdownDescription} {
 		assert.Contains(t, desc, "removed from the store outside Terraform", name)
-		assert.Contains(t, desc, "inventory schedule", name)
+		assert.Contains(t, desc, "last_job_history_id", name)
+		assert.Contains(t, desc, "Upgrading from earlier versions", name)
+		assert.NotContains(t, desc, "inventory schedule", name, "the no-inventory-schedule limitation no longer exists")
 	}
 }
 
@@ -353,11 +352,11 @@ func TestUnitDeploymentRead_AliasLessRemovalWarningHasNoEmptyAlias(t *testing.T)
 	p.CertificateAlias = types.String{Null: true}
 	st := stateWith(t, schema, p)
 	f := &fakeDeployCommand{
-		schedule:  true,
 		locations: []api.CertificateLocations{locationOf("other-store", "secret-a", 0)},
 		inventory: []api.CertStoreInventory{{Name: "secret-a", Certificates: []api.InventoriedCertificate{{Id: 99}}}},
+		history:   []api.JobHistoryEntry{inventoryRow(10)},
 	}
-	res := resourceCommandCertificateDeployment{p: provider{configured: true, client: newTemplateTestClient(f.server(t))}}
+	res := newTestDeploymentResource(f.server(t))
 	resp := &tfsdk.ReadResourceResponse{State: st}
 	res.Read(ctx, tfsdk.ReadResourceRequest{State: st}, resp)
 
@@ -373,7 +372,7 @@ func TestUnitDeploymentDescription_DocumentsInventoryLagLimitation(t *testing.T)
 	schema, d := resourceCommandCertificateDeploymentType{}.GetSchema(context.Background())
 	require.False(t, d.HasError())
 	for name, desc := range map[string]string{"Description": schema.Description, "MarkdownDescription": schema.MarkdownDescription} {
-		assert.Contains(t, desc, "as current as the last inventory job", name)
-		assert.Contains(t, desc, "reported as removed and redeployed", name)
+		assert.Contains(t, desc, "a successful inventory job of the store that ran after the", name)
+		assert.Contains(t, desc, "has not inventoried the store yet", name)
 	}
 }

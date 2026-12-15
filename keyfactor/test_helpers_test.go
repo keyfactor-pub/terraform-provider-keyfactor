@@ -417,6 +417,115 @@ func discoverStoreTypeForAgent(t *testing.T, client *api.Client, agentID string)
 	return capabilities[0]
 }
 
+// storeTypeRequiresAlias reports whether every entry of a store of this type must carry an alias: the store
+// type's CustomAliasAllowed is "Required" (the API's other values are "Optional" and "Forbidden"; the number 2
+// is accepted as well, in case a Command version reports the enum numerically). Command refuses to schedule a
+// deployment without one: "An alias is required for certificate store with id ...".
+func storeTypeRequiresAlias(st api.CertificateStoreType) bool {
+	switch strings.ToLower(strings.TrimSpace(st.CustomAliasAllowed)) {
+	case "required", "2":
+		return true
+	}
+	return false
+}
+
+// pickStoreTypeWithoutRequiredAlias returns the first candidate that does not require an alias (aliasFree is
+// true). If every candidate requires one it returns the first candidate with aliasFree false, and ok is false
+// only when there are no candidates. Candidates keep the caller's order, so a lab whose first choice is already
+// alias-free picks what it always picked.
+func pickStoreTypeWithoutRequiredAlias(candidates []api.CertificateStoreType) (st api.CertificateStoreType, aliasFree, ok bool) {
+	if len(candidates) == 0 {
+		return api.CertificateStoreType{}, false, false
+	}
+	for _, c := range candidates {
+		if !storeTypeRequiresAlias(c) {
+			return c, true, true
+		}
+	}
+	return candidates[0], false, true
+}
+
+// deployStoreTypeCandidates orders the store types a deployment test may use. With the agent's capabilities,
+// those are the store types whose short name matches a capability, in capability order (what
+// discoverStoreTypeForAgent walks). Without capabilities they are all store types, K8S ones first (what
+// discoverStoreType prefers, since those usually have an active agent in the lab).
+func deployStoreTypeCandidates(capabilities []string, storeTypes []api.CertificateStoreType) []api.CertificateStoreType {
+	var out []api.CertificateStoreType
+	seen := map[string]bool{}
+	add := func(st api.CertificateStoreType) {
+		if key := strings.ToLower(st.ShortName); !seen[key] {
+			seen[key] = true
+			out = append(out, st)
+		}
+	}
+	if len(capabilities) > 0 {
+		for _, capability := range capabilities {
+			for _, st := range storeTypes {
+				if strings.EqualFold(st.ShortName, capability) {
+					add(st)
+				}
+			}
+		}
+		return out
+	}
+	isK8S := func(st api.CertificateStoreType) bool {
+		short := strings.ToLower(st.ShortName)
+		return strings.Contains(short, "k8s") || strings.Contains(short, "kube")
+	}
+	for _, st := range storeTypes {
+		if isK8S(st) {
+			add(st)
+		}
+	}
+	for _, st := range storeTypes {
+		add(st)
+	}
+	return out
+}
+
+// discoverDeployStoreTypeForAgent is discoverStoreTypeForAgent for the deployment tests: they deploy a
+// certificate to the store without naming an alias, which Command refuses for a store type that requires one
+// (K8SPKCS12 does), so it prefers a store type the agent supports that does not require an alias. When the lab
+// has no such type it picks what discoverStoreTypeForAgent would and says so, and the test fails with Command's
+// "An alias is required" error as before. KEYFACTOR_CERTIFICATE_STORE_TYPE still wins over discovery.
+func discoverDeployStoreTypeForAgent(t *testing.T, client *api.Client, agentID string) string {
+	t.Helper()
+
+	if name := os.Getenv("KEYFACTOR_CERTIFICATE_STORE_TYPE"); name != "" {
+		t.Logf("Using store type from env: %s", name)
+		return name
+	}
+
+	var capabilities []string
+	if agents, err := client.GetAgentList(); err != nil {
+		t.Logf("Warning: Failed to get agent list for capability check: %s", err)
+	} else {
+		for _, agent := range agents {
+			if agent.AgentId == agentID {
+				capabilities = agent.Capabilities
+				break
+			}
+		}
+	}
+
+	storeTypes, err := client.ListCertificateStoreTypes()
+	if err != nil || storeTypes == nil || len(*storeTypes) == 0 {
+		t.Logf("Warning: Could not list store types (%v), using the regular store type discovery", err)
+		return discoverStoreTypeForAgent(t, client, agentID)
+	}
+
+	st, aliasFree, ok := pickStoreTypeWithoutRequiredAlias(deployStoreTypeCandidates(capabilities, *storeTypes))
+	if !ok {
+		t.Logf("No store type matched agent %s capabilities %v, using the regular store type discovery", agentID, capabilities)
+		return discoverStoreTypeForAgent(t, client, agentID)
+	}
+	if !aliasFree {
+		t.Logf("Warning: every store type agent %s supports requires an alias (%s: CustomAliasAllowed=%q); a deployment without an alias will be refused by Command", agentID, st.ShortName, st.CustomAliasAllowed)
+	}
+	t.Logf("Discovered deployment store type %s (CustomAliasAllowed=%q) for agent %s", st.ShortName, st.CustomAliasAllowed, agentID)
+	return st.ShortName
+}
+
 // discoverExistingStore returns the details of an existing certificate store in the lab.
 // This is useful for data source tests that need to read an existing store.
 // Returns the store ID, client machine, store path, and store type short name.

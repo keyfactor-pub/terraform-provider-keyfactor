@@ -23,7 +23,7 @@ func TestUnitKeyfactorCertificateDeployResource(t *testing.T) {
 	if os.Getenv("RECORD_CASSETTES") == "1" {
 		client := testAccIntegrationPreCheck(t)
 		agentID, clientMachine := discoverAgent(t, client)
-		storeType := discoverStoreTypeForAgent(t, client, agentID)
+		storeType := discoverDeployStoreTypeForAgent(t, client, agentID)
 
 		var storePath string
 		if strings.HasPrefix(strings.ToLower(storeType), "k8s") {
@@ -158,7 +158,7 @@ func TestIntKeyfactorCertificateDeployResource(t *testing.T) {
 	ca := discoverCA(t, client)
 	agentID, clientMachine := discoverAgent(t, client)
 	requireActiveAgent(t, client)
-	storeType := discoverStoreTypeForAgent(t, client, agentID)
+	storeType := discoverDeployStoreTypeForAgent(t, client, agentID)
 
 	// For K8S store types, require credentials and use namespace/name path format
 	var storePath string
@@ -213,7 +213,7 @@ func TestIntKeyfactorCertificateDeployResource_WithInventory(t *testing.T) {
 	ca := discoverCA(t, client)
 	agentID, clientMachine := discoverAgent(t, client)
 	requireActiveAgent(t, client)
-	storeType := discoverStoreTypeForAgent(t, client, agentID)
+	storeType := discoverDeployStoreTypeForAgent(t, client, agentID)
 
 	var storePath string
 	if strings.HasPrefix(strings.ToLower(storeType), "k8s") {

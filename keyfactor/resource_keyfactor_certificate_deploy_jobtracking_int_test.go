@@ -22,7 +22,7 @@ import (
 // These are ADDITIONS to TestIntKeyfactorCertificateDeployResource, _WithInventory and _BothPaths, which are left
 // unchanged on purpose: they keep proving that the old configurations (none of the new attributes) still work.
 //
-// Lab selection is the usual one (discoverAgent, discoverStoreTypeForAgent), including its environment
+// Lab selection is the usual one (discoverAgent, discoverDeployStoreTypeForAgent), including its environment
 // overrides. On a lab with several agents, pin the one to use:
 //
 //	KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID, KEYFACTOR_CERTIFICATE_STORE_CLIENT_MACHINE,
@@ -77,7 +77,7 @@ func newDeployIntLab(t *testing.T, tag string) *deployIntLab {
 	client := testAccIntegrationPreCheck(t)
 	agentID, clientMachine := discoverAgent(t, client)
 	requireActiveAgent(t, client)
-	storeType := discoverStoreTypeForAgent(t, client, agentID)
+	storeType := discoverDeployStoreTypeForAgent(t, client, agentID)
 	if !testAccCertStoreCredentialsAvailable(storeType) {
 		t.Skipf("Skipping: store type %s needs credentials for its store that are not configured "+
 			"(for K8S store types set KEYFACTOR_K8S_CREDENTIALS_FILE or KEYFACTOR_K8S_SERVER_PASSWORD, "+

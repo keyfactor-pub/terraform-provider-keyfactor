@@ -33,11 +33,24 @@
 ## context) is printed at the start and end of `make harness` and recorded in every demo's summary.json
 ## and results line. `make lab-preflight KEYFACTOR_ENV_FILE=...` runs just that check.
 ##
+## STATE BELONGS TO A LAB: a demo's Terraform state (terraform/<demo>/terraform.tfstate) is local to this worktree,
+## not to a lab. Every step through a demo's LAB_ENV first runs harness/state-lab-guard.sh: the lab a state was
+## created against is recorded next to it (terraform/<demo>/.harness-lab), and a run against another lab, or
+## against state with no recorded lab (made before the marker existed), is REFUSED before terraform runs. That
+## covers every lab-* step, `<demo>-lifecycle` (checked up front), `<demo>-cleanup`, `<demo>-run` and `make harness`
+## (checked for every demo before the first one starts). Empty state is taken for the current lab; the marker is
+## removed when a destroy empties the state. `make harness-state-status` shows what every demo's state belongs to,
+## `make <demo>-claim-lab` records the current lab for state you have verified is on it, and
+## HARNESS_ALLOW_LAB_MISMATCH=1 accepts a mismatch for ONE run. harness/README.md ("State belongs to a lab") has
+## the details.
+##
 ## Usage:
 ##   make harness              # PROVIDER_MODE=registry, all demos
 ##   make harness-registry     # explicit alias for the above
 ##   make harness-dev          # PROVIDER_MODE=dev, all demos (builds provider first)
 ##   make lab-preflight        # which lab is KEYFACTOR_ENV_FILE? (checks only, creates nothing)
+##   make harness-state-status # which lab does each demo's local state belong to? (read-only; fails on a mismatch)
+##   make <demo>-claim-lab     # record KEYFACTOR_ENV_FILE's lab as the owner of <demo>'s existing state (after checking it is)
 ##   make application_demo-lifecycle
 ##   make store_container_demo-repro175   # demo-specific extra target, if defined
 ##   make harness-dev POST_IMPORT_STRICT=1   # post-import-check fails instead of reporting
@@ -138,12 +151,15 @@ DEMOS := \
 #                     lifecycle FAILS, <demo>-cleanup runs automatically and the
 #                     ORIGINAL exit code is preserved.
 #   <demo>-cleanup    destroy whatever this worktree's local state still tracks for
-#                     the demo (harness/cleanup.sh). Safe to run by hand.
+#                     the demo (harness/cleanup.sh). Safe to run by hand. Refuses (exit 1, nothing
+#                     destroyed) when that state belongs to another lab.
 #   <demo>-run        quiet wrapper: full log -> .harness-logs/, compact summary
 #                     on stdout, summary JSON + harness-results.jsonl (harness/run.sh)
+#   <demo>-claim-lab  record KEYFACTOR_ENV_FILE's lab as the owner of the demo's existing state
+#                     (state-lab-guard.sh claim); only after checking the state really is on that lab
 # ---------------------------------------------------------------------------
 define DEMO_TARGET
-.PHONY: $(1)-lifecycle $(1)-lifecycle-body $(1)-cleanup $(1)-run
+.PHONY: $(1)-lifecycle $(1)-lifecycle-body $(1)-cleanup $(1)-run $(1)-claim-lab
 $(1)-lifecycle:
 	@$(HARNESS_DIR)/with-lock.sh $(1) $(MAKE) $(1)-lifecycle-body PROVIDER_MODE=$(PROVIDER_MODE)
 
@@ -151,6 +167,7 @@ $(1)-lifecycle-body:
 	@echo "=============================================================="
 	@echo "==> $(1) (PROVIDER_MODE=$(PROVIDER_MODE))"
 	@echo "=============================================================="
+	@$(MAKE) -C $(1) lab-state-scan
 	@$(MAKE) -C $(1) lab-env-check
 	@if [ "$(PROVIDER_MODE)" = "dev" ]; then $(MAKE) -C $(1) build; fi
 	$(MAKE) -C $(1) init PROVIDER_MODE=$(PROVIDER_MODE)
@@ -168,6 +185,9 @@ $(1)-cleanup:
 
 $(1)-run:
 	@HARNESS_MODE=$(PROVIDER_MODE) HARNESS_SUFFIX='$(SUFFIX)' HARNESS_MAKE='$(HARNESS_MAKE)' DRIFT_FAIL=$(DRIFT_FAIL) $(HARNESS_DIR)/run.sh $(1)
+
+$(1)-claim-lab:
+	@$(MAKE) -C $(1) lab-state-claim
 endef
 $(foreach demo,$(DEMOS),$(eval $(call DEMO_TARGET,$(demo))))
 
@@ -231,15 +251,22 @@ CLASSIFY_LOG = . $(HARNESS_DIR)/classify-log.sh
 lab-preflight:
 	@$(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --with-version
 
+# STATE_GUARD_ARGS: the arguments that point state-lab-guard.sh at every demo's directory, for the lab KEYFACTOR_ENV_FILE names.
+# Demo state is local to this worktree and bound to the lab it was created against (see the header).
+STATE_GUARD_ARGS = --env-file "$(KEYFACTOR_ENV_FILE)" $(foreach d,$(DEMOS),--dir "$(CURDIR)/$(d)")
+
 # harness: the lab is checked ONCE up front (fail closed, exit 6, before the results file is touched
 # and before any demo starts); the Command version it read is handed to every run.sh through
 # LABPF_COMMAND_VERSION so the 21 demos do not each ask the API again. run.sh checks again, statically,
-# and records the identity in each demo's summary.json.
+# and records the identity in each demo's summary.json. Then every demo's local Terraform state is checked
+# against that lab (exit 7, nothing started): a leftover state of another lab is found now, not after hours.
 harness:
 	@LABID=$$(mktemp "$${TMPDIR:-/tmp}/harness-lab.XXXXXX"); trap 'rm -f "$$LABID"' EXIT; \
 	 $(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --with-version --json "$$LABID" \
 	   || { echo "harness: NOT RUN. The lab check above failed, so nothing was started." >&2; exit 6; }; \
 	 export LABPF_COMMAND_VERSION=$$(jq -r '.command_version // empty' "$$LABID"); \
+	 $(HARNESS_DIR)/state-lab-guard.sh scan $(STATE_GUARD_ARGS) \
+	   || { echo "harness: NOT RUN. Some demo's local Terraform state does not belong to this lab (see above), so nothing was started." >&2; exit 7; }; \
 	 echo "demo,status,detail" > $(RESULTS_FILE); \
 	 overall_fail=0; mode=$(PROVIDER_MODE); \
 	for demo in $(DEMOS); do \
@@ -262,6 +289,12 @@ harness:
 	  echo "NOTE: DRIFT = lifecycle passed but a plan step showed unexpected changes (DRIFT_FAIL=$(DRIFT_FAIL))."; \
 	fi; \
 	exit $$overall_fail
+
+## harness-state-status: Which lab does each demo's local Terraform state belong to, judged against the lab KEYFACTOR_ENV_FILE
+## names? One line per demo (ok / empty / MISMATCH / UNMARKED), read-only; exits 7 (mismatch) or 8 (no lab recorded) when a
+## demo's state may not be used with this lab. Run it before a harness run on a worktree that has been used before.
+harness-state-status:
+	@$(HARNESS_DIR)/state-lab-guard.sh scan $(STATE_GUARD_ARGS) --verbose
 
 ## harness-registry: Explicit alias for `harness` with PROVIDER_MODE=registry
 harness-registry:
@@ -334,4 +367,4 @@ drift-check-selftest:
 import-pairs-selftest:
 	@$(CURDIR)/import-pairs-selftest.sh
 
-.PHONY: lab-preflight harness harness-registry harness-dev harness-run harness-test harness-tighten-perms harness-classify-selftest drift-check-selftest import-pairs-selftest
+.PHONY: lab-preflight harness-state-status harness harness-registry harness-dev harness-run harness-test harness-tighten-perms harness-classify-selftest drift-check-selftest import-pairs-selftest

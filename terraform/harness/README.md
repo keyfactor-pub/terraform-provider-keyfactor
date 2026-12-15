@@ -39,12 +39,59 @@ Lab objects are found by name, not by ID (`../lab-resolve.sh`): the CA in certif
 in certificate_template_demo and the orchestrator agent in release_validation_demo. The lookup requires exactly one
 match and stops with the list of what does exist.
 
+## State belongs to a lab
+
+A demo's Terraform state (`terraform/<demo>/terraform.tfstate`) is **local to the worktree, not to a lab**. State
+left by a run against one lab and then refreshed against another has Terraform plan, apply, clean up or destroy the
+first lab's object IDs on the second, where the same small integer IDs can be unrelated objects (certificates,
+stores, roles). So the harness ties each state to the lab it was created against and refuses anything else.
+
+* **Marker.** `terraform/<demo>/.harness-lab` (gitignored, mode 600), written by `state-lab-guard.sh`, holds the
+  identity `lab-preflight.sh` computes: the label, the Command host (`KEYFACTOR_HOSTNAME`) and the kube context
+  (`KFCLAB_KUBE_CONTEXT`); the **Command host and the kube context decide whether two runs are the same lab**
+  (two env files for one lab pass, the same host with another kube context does not). The kube server, env file and
+  time are recorded for the messages. A demo that runs terraform in a second directory (k8s_orchestrator_demo's
+  `.ipk-upgrade`, certificate_csr_demo's `expiry_revoke_check`) has a marker there too.
+* **Rule, per directory.** Empty or absent state: the current lab is recorded and the run goes on. State recorded
+  for this lab: ok. State recorded for **another** lab: refused (exit 7). **Non-empty state with no marker** (made
+  before the marker existed, or an unreadable marker): refused (exit 8), because nothing says which lab it is on.
+  A state file that cannot be read counts as non-empty. The refusal names both labs, how many resources are at
+  stake, and what to do; **nothing runs, and the state and the marker are not touched**.
+* **Where it runs.** Every step through a demo's `$(LAB_ENV)` (all `lab-*` targets: plan, apply, import-all,
+  post-import-check, reconcile, drift-check, destroy, the out-of-band `lab-oob-*` steps, ...) runs the guard right
+  after sourcing the env file, before the lab is asked anything. In addition: `<demo>-lifecycle` checks up front
+  (before build and `lab-env-check`), `<demo>-cleanup` (cleanup.sh) will not destroy such state (exit 1, and the
+  `HARNESS-CLEANUP` line says why), `<demo>-run` (run.sh) refuses with exit 7 / status `LAB_STATE_MISMATCH` and writes
+  no log, and `make harness` checks every demo's state once before the first demo starts (`NOT RUN`, exit 7). A
+  plain `make -C terraform/<demo> plan` (no `lab-` prefix, credentials from your shell) is not guarded: it has no env
+  file to identify a lab by.
+* **After a destroy.** `lab-destroy` drops the marker when the destroy left the state empty (a failed destroy keeps it).
+* **Dry runs.** `make -n` still runs a recipe line that contains `$(MAKE)`, which is every `lab-*` line; under
+  `make -n` the guard only verifies and never writes a marker.
+
+What to do when it refuses:
+
+| Situation | Do |
+|---|---|
+| State is another lab's, you meant that lab | Run with that lab's `KEYFACTOR_ENV_FILE`. |
+| State is stale (that lab is gone, nothing real left) | Discard it first (`make -C terraform/<demo> clean`, or move `terraform.tfstate*` aside) after checking nothing real is left behind on that lab. A fresh directory is then taken for the current lab. |
+| No lab recorded (legacy state) | Check which lab the resources are on (`terraform state list`, `terraform state show`, the Command UI). If it is this lab: `make <demo>-claim-lab KEYFACTOR_ENV_FILE=...` (from `terraform/`) or `make lab-state-claim KEYFACTOR_ENV_FILE=...` (in the demo directory). `claim` also re-owns state recorded for another lab, for when two env files really are one lab. |
+| You know what you are doing, once | `HARNESS_ALLOW_LAB_MISMATCH=1 make ...`. Only the value `1` counts. The guard prints a loud warning at every step and leaves the marker as it was; it is not a claim. |
+
+`make harness-state-status KEYFACTOR_ENV_FILE=...` lists what every demo's state belongs to (`ok`, `empty`,
+`MISMATCH`, `UNMARKED`, `absent`) and fails when a demo's state may not be used with that lab: run it before a
+harness run on a worktree that has been used before. `make -C terraform/<demo> lab-state-scan` shows one demo.
+Limits: a lab re-created under the same host and kube context name looks like the same lab (its old IDs are simply
+gone, which is the original, harmless case); and only `terraform.tfstate` is read, not `.terraform` or the backup files.
+
 ## Commands (run from `terraform/`)
 
 ```bash
 make PROVIDER_MODE=dev KEYFACTOR_ENV_FILE=~/.env_kfclab_kind certificate_collection_demo-run
 make PROVIDER_MODE=dev KEYFACTOR_ENV_FILE=~/.env_kfclab_kind harness-run   # every demo, one compact block each + results table
 make KEYFACTOR_ENV_FILE=~/.env_<lab> lab-preflight   # which lab is that env file? checks only, creates nothing
+make KEYFACTOR_ENV_FILE=~/.env_<lab> harness-state-status   # which lab does each demo's local state belong to? read-only
+make <demo>-claim-lab KEYFACTOR_ENV_FILE=~/.env_<lab>   # record that lab for state you have checked is on it
 make harness KEYFACTOR_ENV_FILE=~/.env_<lab>         # legacy verbose harness (streams full output, still logs)
 make <demo>-lifecycle                        # unchanged entry point (now: lock + auto-cleanup on failure)
 make <demo>-cleanup                          # destroy what this worktree's state still tracks
@@ -57,7 +104,8 @@ DRIFT_FAIL=1 make <demo>-run                 # status DRIFT exits 3 (default: re
 
 `<demo>-run` exit code = the lifecycle's exit code (130/143 if interrupted, 3 for
 DRIFT with `DRIFT_FAIL=1`, 4 for INVALID and 5 for a strict drift-check.sh failure, both when the lifecycle itself
-exited 0), 6 when the lab preflight failed (see Which lab).
+exited 0), 6 when the lab preflight failed (see Which lab), 7 when the demo's local Terraform state belongs to another lab
+or records none (`LAB_STATE_MISMATCH`, see State belongs to a lab).
 
 ## What `-run` writes
 
@@ -165,10 +213,10 @@ mode of an existing state file, so `run.sh` also chmods leftovers after each run
 
 ## Offline tests
 
-`make harness-test` (about 250 checks). Fixtures: `fixtures/green.log`, `fixtures/red.log` are real
+`make harness-test` (about 400 checks). Fixtures: `fixtures/green.log`, `fixtures/red.log` are real
 recorded runs (sanitized); `fixtures/drift.log`, `fixtures/secrets.log` and the two `fixtures/kubeconfig-*.yaml`
 are synthetic and say so on line 1. The lab-targeting cases (no default lab, same-lab check, lookups by name,
-refusal to start on a missing or mixed lab) inject the resolver, kubectl and the Command API
+refusal to start on a missing or mixed lab, and the state-to-lab guard: match, mismatch, unmarked legacy state, empty state, the override, claim and release, through a scratch copy of terraform/ with a fake terraform) inject the resolver, kubectl and the Command API
 (`LABPF_RESOLVER`, `LABPF_KUBECTL`, `LABRES_FETCH`); the real kubectl is also run against the fixture kubeconfigs
 when it is installed (the run prints `SKIP` otherwise). The parser is `parse-log.pl` (perl, core modules only, because it is a line state machine);
 everything else is bash + jq.

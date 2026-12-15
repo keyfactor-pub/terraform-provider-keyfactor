@@ -106,6 +106,7 @@ lab-drift-check:
 ## lab-destroy: Destroy all managed store types using lab credentials
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy
+	@$(LAB_STATE_RELEASE)
 
 ## lifecycle: Full lifecycle: generate → apply → update → import-all → drift-check → destroy
 ##

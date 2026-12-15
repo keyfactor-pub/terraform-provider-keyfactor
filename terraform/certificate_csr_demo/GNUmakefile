@@ -144,6 +144,7 @@ lab-drift-check:
 ## lab-destroy: Destroy using lab credentials
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy
+	@$(LAB_STATE_RELEASE)
 
 ## lifecycle: Full lifecycle: apply → update (apply+plan+minimal+plan) → import-all → post-import-check → reconcile → drift-check → destroy
 lifecycle: terraformrc lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy
@@ -190,6 +191,9 @@ EXPIRY_PROVIDER_BIN_DIR ?= $(CURDIR)/$(EXPIRY_DIR)/.bin
 EXPIRY_REVOKE_CASES     ?= c1_revoked_norc c2_revoked_rc c5_revoked_window_rc
 EXPIRY_API_HEADERS       = -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1"
 EXPIRY_TF                = TF_CLI_CONFIG_FILE=$(CURDIR)/$(EXPIRY_DIR)/.terraformrc terraform -chdir=$(EXPIRY_DIR)
+# expiry_revoke_check has its own Terraform state (and `expiry-check-destroy` revokes certificates by it): the
+# state-to-lab guard checks it too.
+LAB_STATE_EXTRA          = --dir "$(CURDIR)/$(EXPIRY_DIR)"
 
 ## expiry-check-build: Build the provider from this checkout into EXPIRY_PROVIDER_BIN_DIR with the shared `build` target (module mode: the versions go.mod pins, GOWORK=off, never vendor/)
 expiry-check-build:

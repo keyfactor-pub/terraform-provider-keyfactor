@@ -96,11 +96,26 @@ LAB_ENV_EXTRA_EXPORTS ?=
 #   LAB_ENV_PRE = R=$$($(LAB_RESOLVE) ca "$(CA_NAME)" --export CA_ID=Id) && eval "$$R" &&   # resolve by name
 LAB_ENV_PRE ?=
 
+# Terraform state is LOCAL: terraform/<demo>/terraform.tfstate belongs to a worktree, not to a lab. State left by a
+# run against one lab, refreshed against another, would have Terraform plan/apply/destroy the first lab's object IDs
+# on the second, where the same integer IDs can be unrelated objects. So every step through $(LAB_ENV) first runs
+# harness/state-lab-guard.sh: the lab a demo's state was created against is recorded next to it (.harness-lab) and
+# a run against another lab, or against state with no recorded lab, is refused before the env file's credentials
+# reach Terraform (or LAB_ENV_PRE asks the lab anything). Empty state is simply taken for this lab.
+# LAB_STATE_GUARD is silent on success: recipes capture LAB_ENV's output. Details: harness/README.md ("State belongs
+# to a lab"); override for ONE run: HARNESS_ALLOW_LAB_MISMATCH=1.
+#   LAB_STATE_EXTRA    more directories holding their own Terraform state, as `--dir "<path>"` arguments (a demo that
+#                      runs terraform in a second directory sets it, e.g. LAB_STATE_EXTRA = --dir "$(CURDIR)/sub")
+#   LAB_STATE_RELEASE  a recipe line for the demo's lab-destroy: drops the marker once the state is empty again
+LAB_STATE_EXTRA   ?=
+LAB_STATE_GUARD    = $(HARNESS_DIR)/state-lab-guard.sh check --env-file "$(KEYFACTOR_ENV_FILE)" --dir "$(CURDIR)" $(LAB_STATE_EXTRA) &&
+LAB_STATE_RELEASE  = $(HARNESS_DIR)/state-lab-guard.sh release --dir "$(CURDIR)" $(LAB_STATE_EXTRA)
+
 # Recursive ('=') on purpose: KEYFACTOR_ENV_FILE/LAB_TIMEOUT/
 # LAB_ENV_EXTRA_EXPORTS are re-read every time LAB_ENV is used, not frozen
 # at include time, matching a `make KEYFACTOR_ENV_FILE=... lifecycle`
 # command-line override.
-LAB_ENV = set -a && source $(KEYFACTOR_ENV_FILE) && set +a && $(LAB_ENV_PRE) \
+LAB_ENV = set -a && source $(KEYFACTOR_ENV_FILE) && set +a && $(LAB_STATE_GUARD) $(LAB_ENV_PRE) \
           unset KEYFACTOR_USERNAME KEYFACTOR_PASSWORD KEYFACTOR_DOMAIN && umask 077 && \
           export KEYFACTOR_CLIENT_TIMEOUT=$(LAB_TIMEOUT)$(if $(LAB_ENV_EXTRA_EXPORTS), $(LAB_ENV_EXTRA_EXPORTS)) &&
 
@@ -144,6 +159,14 @@ KFCLAB      ?= $(HOME)/.local/bin/kfclab
 ## lab-preflight: Check that KEYFACTOR_ENV_FILE names ONE consistent lab (Command and kube on the same host) and print its identity
 lab-preflight:
 	@$(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --with-version
+
+## lab-state-scan: Fail unless this demo's existing Terraform state was created against the lab KEYFACTOR_ENV_FILE names (read-only: never writes the marker; prints what the state belongs to)
+lab-state-scan:
+	@$(HARNESS_DIR)/state-lab-guard.sh scan --env-file "$(KEYFACTOR_ENV_FILE)" --dir "$(CURDIR)" $(LAB_STATE_EXTRA) --verbose
+
+## lab-state-claim: Record the lab KEYFACTOR_ENV_FILE names as the owner of this demo's existing Terraform state. Only after checking that state really is on that lab (terraform state list / show)
+lab-state-claim:
+	@$(HARNESS_DIR)/state-lab-guard.sh claim --env-file "$(KEYFACTOR_ENV_FILE)" --dir "$(CURDIR)" $(LAB_STATE_EXTRA)
 
 ## lab-env-check: Check the lab identity, then fail fast if the OAuth client in KEYFACTOR_ENV_FILE is rejected
 lab-env-check:
@@ -330,4 +353,4 @@ state-count:
 	 if [ $$rc -eq 0 ]; then printf '%s\n' "$$out" | grep -c . || true; \
 	 elif printf '%s' "$$out" | grep -q "No state file"; then echo 0; else echo unknown; fi
 
-.PHONY: build terraformrc init validate post-import-check state-count lab-preflight lab-env-check lab-env-refresh
+.PHONY: build terraformrc init validate post-import-check state-count lab-preflight lab-env-check lab-env-refresh lab-state-scan lab-state-claim

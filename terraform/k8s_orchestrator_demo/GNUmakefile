@@ -167,6 +167,7 @@ lab-destroy:
 	$(LAB_ENV) TF_VAR_inventory_schedule="Daily at 12:00:00" \
 	           TF_VAR_create_if_missing=true \
 	           $(MAKE) destroy
+	@$(LAB_STATE_RELEASE)
 
 # ---------------------------------------------------------------------------
 # include_private_key / skip_removal / out-of-band-removal checks (OPT-IN)
@@ -195,6 +196,8 @@ IPK_OOB_MAX_WAIT    ?= 900
 IPK_OOB_INTERVAL    ?= 20
 BASE_PROVIDER_DIR   ?=
 UPGRADE_DIR         ?= $(CURDIR)/.ipk-upgrade
+# UPGRADE_DIR has its own Terraform state (lab-ipk-upgrade-*): the state-to-lab guard checks it too.
+LAB_STATE_EXTRA     = --dir "$(UPGRADE_DIR)"
 K8S_NAMESPACE       ?= default
 OPAQUE_SECRET_NAME  ?= tf-demo-opaque-secret
 IPK_TARGET          := -target=keyfactor_certificate_deployment.opaque_secret

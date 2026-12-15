@@ -16,6 +16,11 @@
 # summary, lab-env-refresh using the env file's spec, and invariants that no makefile / .tf / script
 # bakes in a lab kubeconfig, host, agent or object ID.
 #
+# State belongs to a lab: state-lab-guard.sh (match, mismatch, legacy state without a marker, empty state, the
+# HARNESS_ALLOW_LAB_MISMATCH override, scan is read-only, claim, release, dry runs), then the same through make in a
+# scratch copy of terraform/ with a FAKE terraform on PATH: every lab-* step refuses another lab's state before terraform
+# runs, lab-destroy drops the marker, <demo>-cleanup never destroys it, `make harness` and run.sh stop up front.
+#
 # Fixtures (fixtures/): green.log and red.log are real recorded demo runs
 # (sanitized: paths/hosts rewritten, polling lines dropped); drift.log and
 # secrets.log are SYNTHETIC (hand-edited / hand-written, marked on line 1), and so
@@ -477,6 +482,237 @@ echo "$out" | grep -q "running 'destroy'" && ok "cleanup: falls back to 'destroy
 "$HERE/parse-log.pl" "$T/red+cleanup.log" > "$T/rc.json"
 jqok "parser: cleanup result parsed; failing step unchanged by the cleanup destroy" "$T/rc.json" \
   '.cleanup.ran == "1" and .cleanup.state_after == "0" and .failed.step == "apply" and ([.steps[]|select(.cleanup == true)]|length) == 1 and ([.errors[]|select(.cleanup == true)]|length) == 0'
+
+echo "== state-lab-guard.sh (a demo's local Terraform state is tied to the lab it was created against)"
+# Terraform state is local to a worktree, not to a lab. The lab a state was created against is recorded next to it
+# (.harness-lab); a run against another lab, or against state that records none, is refused before terraform runs.
+# kind and remote labs are told apart by the identity lab-preflight.sh computes (Command host + kube context).
+SG=$HERE/state-lab-guard.sh
+unset HARNESS_ALLOW_LAB_MISMATCH
+mkenv "$T/env.sg.kind" command.127.0.0.1.nip.io kubeconfig-kind.yaml kind-kfc-lab 'KFCLAB_LAB_NAME=kind-lab'
+mkenv "$T/env.sg.kind2" command.127.0.0.1.nip.io kubeconfig-kind.yaml kind-kfc-lab          # same lab, another env file, no name
+mkenv "$T/env.sg.ctx" command.127.0.0.1.nip.io kubeconfig-kind.yaml kind-other 'KFCLAB_LAB_NAME=kind-other-lab'   # same host, other context
+mkenv "$T/env.sg.remote" 10.0.0.25 kubeconfig-remote.yaml default 'KFCLAB_LAB_NAME=remote-lab'
+SG_ALLOW=""
+sgk() { local m=$1; shift; env -u KEYFACTOR_ENV_FILE ${SG_ALLOW:+HARNESS_ALLOW_LAB_MISMATCH=$SG_ALLOW} KEYFACTOR_ENV_FILE="${SG_ENV:-$T/env.sg.kind}" "$SG" "$m" "$@" > "$T/sg.out" 2>&1; sgrc=$?; }
+sgr() { local m=$1; shift; env -u KEYFACTOR_ENV_FILE ${SG_ALLOW:+HARNESS_ALLOW_LAB_MISMATCH=$SG_ALLOW} KEYFACTOR_ENV_FILE="$T/env.sg.remote" FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 "$SG" "$m" "$@" > "$T/sg.out" 2>&1; sgrc=$?; }
+sgx() { local want=$1 d=$2 pat=${3:-}; if [ "$sgrc" -eq "$want" ] && { [ -z "$pat" ] || grep -q -- "$pat" "$T/sg.out"; }; then ok "$d"; else bad "$d" "exit $sgrc (want $want); wanted /$pat/ in: $(head -c 400 "$T/sg.out")"; fi; }
+mkstate() { mkdir -p "$1"; jq -n --argjson n "$2" '{version:4, terraform_version:"1.9.0", resources:[range($n) | {mode:"managed", type:"keyfactor_certificate", name:("c\(.)"), instances:[]}]}' > "$1/terraform.tfstate"; }
+mode_of() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+
+# empty state: this lab is recorded
+D=$T/sg/a; mkdir -p "$D"
+sgk check --dir "$D"; sgx 0 "guard: empty state is taken for this lab (check)"
+[ ! -s "$T/sg.out" ] && ok "guard: ... silently (recipes capture LAB_ENV's output)" || bad "guard: check printed: $(cat "$T/sg.out")"
+jqok "guard: the marker records the lab identity lab-preflight computed" "$D/.harness-lab" \
+  '.schema == "kf-harness-state-lab/v1" and .label == "kind-lab" and .command_host == "command.127.0.0.1.nip.io" and .kube_context == "kind-kfc-lab" and .kube_server == "https://127.0.0.1:6443" and (.recorded_utc | length) > 0'
+nogrep "guard: the marker holds no secret" "FAKE-LITERAL" "$D/.harness-lab"
+[ "$(mode_of "$D/.harness-lab")" = 600 ] && ok "guard: the marker is mode 600" || bad "guard: marker mode"
+[ "$(ls -A "$D")" = ".harness-lab" ] && ok "guard: no temp file is left behind" || bad "guard: directory holds: $(ls -A "$D")"
+# the same lab again, with state in it
+mkstate "$D" 3
+cp "$D/.harness-lab" "$T/sg.marker.before"; cp "$D/terraform.tfstate" "$T/sg.state.before"
+sgk check --dir "$D"; sgx 0 "guard: state recorded for this lab passes"
+{ [ ! -s "$T/sg.out" ] && cmp -s "$D/.harness-lab" "$T/sg.marker.before"; } && ok "guard: ... silently, marker not rewritten" || bad "guard: match changed something"
+SG_ENV=$T/env.sg.kind2 sgk check --dir "$D"; sgx 0 "guard: another env file for the SAME lab (same Command host and kube context) passes"
+# another lab
+sgr check --dir "$D"; sgx 7 "guard: state recorded for another lab is REFUSED (exit 7)" 'REFUSING'
+check "guard: ... naming both labs" bash -c "grep -q 'kind-lab' '$T/sg.out' && grep -q 'remote-lab' '$T/sg.out' && grep -q 'command.127.0.0.1.nip.io' '$T/sg.out' && grep -q '10.0.0.25' '$T/sg.out'"
+check "guard: ... saying how to proceed (right env file, claim, override)" bash -c "grep -q 'env file of the lab the state belongs to' '$T/sg.out' && grep -q 'lab-state-claim' '$T/sg.out' && grep -q 'HARNESS_ALLOW_LAB_MISMATCH=1' '$T/sg.out'"
+check "guard: ... counting what is at stake" grep -q '(3 resources)' "$T/sg.out"
+{ cmp -s "$D/.harness-lab" "$T/sg.marker.before" && cmp -s "$D/terraform.tfstate" "$T/sg.state.before"; } && ok "guard: a refusal changes neither the marker nor the state" || bad "guard: refusal changed files"
+SG_ENV=$T/env.sg.ctx FAKEKUBE_CONTEXTS=kind-other sgk check --dir "$D"; sgx 7 "guard: the SAME Command host with another kube context is another lab" 'kind-other-lab'
+sgr scan --dir "$D"; sgx 7 "guard: scan refuses the same way" 'REFUSING'
+# state with no recorded lab (made before the marker existed)
+L=$T/sg/legacy; mkstate "$L" 2
+sgk check --dir "$L"; sgx 8 "guard: state with NO recorded lab is refused (exit 8)" 'no lab recorded'
+check "guard: ... saying how to record it (the make target) and how to override" bash -c "grep -q 'lab-state-claim' '$T/sg.out' && grep -q 'claim-lab' '$T/sg.out' && grep -q 'HARNESS_ALLOW_LAB_MISMATCH=1' '$T/sg.out' && grep -q 'terraform state list' '$T/sg.out'"
+[ ! -e "$L/.harness-lab" ] && ok "guard: check does NOT claim state it cannot vouch for" || bad "guard: check wrote a marker for unmarked state"
+sgk scan --dir "$L"; sgx 8 "guard: scan refuses unmarked state too" 'no lab recorded'
+# the override
+SG_ALLOW=1 sgr check --dir "$D"; sgx 0 "override: HARNESS_ALLOW_LAB_MISMATCH=1 lets a mismatch through for this run" 'WARNING'
+check "override: ... warning names both labs" bash -c "grep -q 'kind-lab' '$T/sg.out' && grep -q 'remote-lab' '$T/sg.out'"
+cmp -s "$D/.harness-lab" "$T/sg.marker.before" && ok "override: ... and leaves the marker as it was (it is not a claim)" || bad "override: marker changed"
+SG_ALLOW=1 sgk check --dir "$L"; sgx 0 "override: it lets unmarked state through too" 'WARNING'
+[ ! -e "$L/.harness-lab" ] && ok "override: ... also without writing a marker" || bad "override: wrote a marker"
+for v in 0 yes true; do SG_ALLOW=$v sgr check --dir "$D"; sgx 7 "override: HARNESS_ALLOW_LAB_MISMATCH=$v is not the override (only 1 is)"; done
+SG_ALLOW=""
+# empty state is simply re-taken, wherever its marker pointed
+E=$T/sg/emptystate; mkdir -p "$E"; cp "$D/.harness-lab" "$E/.harness-lab"; printf '{"version":4,"resources":[]}\n' > "$E/terraform.tfstate"
+sgr check --dir "$E"; sgx 0 "guard: an EMPTY state is re-taken for this lab even if the marker names another" 'moves from'
+jqok "guard: ... the marker now names the current lab" "$E/.harness-lab" '.label == "remote-lab" and .command_host == "10.0.0.25" and .kube_context == "default"'
+# a dry run (make -n runs any recipe line that contains $(MAKE), so it runs the guard) verifies but never writes
+DR=$T/sg/dry; mkdir -p "$DR"
+MAKEFLAGS=n sgk check --dir "$DR"; sgx 0 "dry run (MAKEFLAGS=n): check on an empty state passes"
+[ ! -e "$DR/.harness-lab" ] && ok "dry run: ... and writes no marker" || bad "dry run wrote a marker"
+MAKEFLAGS=ns sgk check --dir "$DR"; [ ! -e "$DR/.harness-lab" ] && ok "dry run: MAKEFLAGS=ns is a dry run too" || bad "dry run (ns) wrote a marker"
+MAKEFLAGS=n sgr check --dir "$D"; sgx 7 "dry run: a state of another lab is still refused" 'REFUSING'
+MAKEFLAGS="w -- KEYFACTOR_ENV_FILE=/home/n/env --dry" sgk check --dir "$DR"; { [ "$sgrc" -eq 0 ] && [ -e "$DR/.harness-lab" ]; } && ok "not a dry run: letters-only first word decides (a path containing n in a variable does not count)" || bad "false dry-run detection"
+# scan is read-only
+S=$T/sg/scan; mkdir -p "$S"
+sgk scan --dir "$S" --verbose; sgx 0 "scan: empty state passes" 'empty'
+[ ! -e "$S/.harness-lab" ] && ok "scan: ... and writes no marker" || bad "scan wrote a marker"
+env -u KEYFACTOR_ENV_FILE "$SG" scan --dir "$S" > "$T/sg.out" 2>&1; sgrc=$?; sgx 0 "scan: empty state needs no lab at all (no env file named)"
+sgk scan --dir "$D" --verbose; sgx 0 "scan: state recorded for this lab passes and is listed" '^ok  '
+# claim: the explicit, verified step
+sgk claim --dir "$L"; sgx 0 "claim: records this lab for unmarked state" 'now recorded'
+jqok "claim: ... in the marker" "$L/.harness-lab" '.label == "kind-lab"'
+sgk check --dir "$L"; sgx 0 "claim: ... after which check passes"
+sgr claim --dir "$D"; sgx 0 "claim: takes over state recorded for another lab, and says what it replaced" 'was recorded for'
+jqok "claim: ... the marker now names the remote lab" "$D/.harness-lab" '.label == "remote-lab"'
+sgr check --dir "$D"; sgx 0 "claim: ... and check from that lab passes"
+# release: the marker goes when a destroy leaves the state empty
+R1=$T/sg/rel1; mkdir -p "$R1"; cp "$E/.harness-lab" "$R1/.harness-lab"; printf '{"version":4,"resources":[]}\n' > "$R1/terraform.tfstate"
+R2=$T/sg/rel2; mkstate "$R2" 2; cp "$E/.harness-lab" "$R2/.harness-lab"
+R3=$T/sg/rel3; mkdir -p "$R3"; cp "$E/.harness-lab" "$R3/.harness-lab"; echo 'not json' > "$R3/terraform.tfstate"
+R4=$T/sg/rel4; mkdir -p "$R4"; cp "$E/.harness-lab" "$R4/.harness-lab"
+env -u KEYFACTOR_ENV_FILE "$SG" release --dir "$R1" --dir "$R2" --dir "$R3" --dir "$R4" --dir "$T/sg/no-such-dir" > "$T/sg.out" 2>&1; sgrc=$?
+sgx 0 "release: needs no lab and ignores a directory that does not exist"
+[ ! -e "$R1/.harness-lab" ] && ok "release: the marker is removed when the state is empty (resources: [])" || bad "release: marker left after an emptied state"
+[ -e "$R2/.harness-lab" ] && ok "release: the marker stays while the state still holds resources" || bad "release: removed the marker of a non-empty state"
+[ -e "$R3/.harness-lab" ] && ok "release: the marker stays when the state cannot be read (fail closed)" || bad "release: removed the marker of an unreadable state"
+[ ! -e "$R4/.harness-lab" ] && ok "release: the marker is removed when there is no state file" || bad "release: marker left with no state"
+# a state file that cannot be read counts as non-empty
+U=$T/sg/unreadable; mkdir -p "$U"; echo 'not json' > "$U/terraform.tfstate"
+sgk check --dir "$U"; sgx 8 "guard: an unreadable state file counts as non-empty (no marker: refused)" 'state unreadable'
+cp "$E/.harness-lab" "$U/.harness-lab"; sgk check --dir "$U"; sgx 7 "guard: ... and with another lab's marker: refused"
+# a marker that cannot be read
+M=$T/sg/badmarker; mkstate "$M" 1; echo 'not json' > "$M/.harness-lab"
+sgk check --dir "$M"; sgx 8 "guard: an unreadable marker on non-empty state is refused" 'unreadable'
+M2=$T/sg/badmarker2; mkdir -p "$M2"; echo 'not json' > "$M2/.harness-lab"
+sgk check --dir "$M2"; sgx 0 "guard: an unreadable marker on empty state is simply replaced"
+jqok "guard: ... by a good one" "$M2/.harness-lab" '.label == "kind-lab"'
+# several directories at once; absent ones are skipped, nothing is created for them
+MA=$T/sg/multi-ok; mkstate "$MA" 2; cp "$T/sg/a/.harness-lab" "$MA/.harness-lab"; sgk claim --dir "$MA" > /dev/null
+MB=$T/sg/multi-bad; mkstate "$MB" 4; cp "$E/.harness-lab" "$MB/.harness-lab"
+sgk scan --verbose --dir "$MA" --dir "$MB" --dir "$T/sg/multi-absent"; sgx 7 "multi: one demo's state of another lab fails the whole scan (exit 7)"
+check "multi: --verbose lists every directory (ok / MISMATCH / absent)" bash -c "grep -q '^ok .*multi-ok' '$T/sg.out' && grep -q '^MISMATCH .*multi-bad' '$T/sg.out' && grep -q '^absent .*multi-absent' '$T/sg.out'"
+[ "$(grep -c 'MISMATCH: recorded' "$T/sg.out")" = 1 ] && ok "multi: the refusal names only the offending directory" || bad "multi: refusal lists: $(grep MISMATCH "$T/sg.out")"
+[ ! -e "$T/sg/multi-absent" ] && ok "multi: a directory that does not exist is skipped, not created" || bad "multi: created a directory"
+# no lab, or a lab that cannot be identified: never guess
+env -u KEYFACTOR_ENV_FILE "$SG" check --dir "$L" > "$T/sg.out" 2>&1; sgrc=$?; sgx 2 "guard: no env file with state to match: refused (no default lab)" 'no lab selected'
+env -u KEYFACTOR_ENV_FILE "$SG" check --dir "$T/sg/scan" > "$T/sg.out" 2>&1; sgrc=$?; sgx 2 "guard: no env file, even on empty state check cannot record a lab: refused" 'no lab selected'
+SG_ENV=$T/env.mixed FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 sgk check --dir "$L"
+sgx 3 "guard: Command and kube on different hosts: the preflight's exit 3 is passed through, nothing is matched" 'DIFFERENT LABS'
+jqok "guard: ... and the marker is untouched" "$L/.harness-lab" '.label == "kind-lab"'
+sgk check; sgx 2 "guard: no --dir is a usage error" 'at least one --dir'
+sgk bogus --dir "$L"; sgx 2 "guard: an unknown mode is a usage error"
+
+echo "== state-lab-guard through make (demo-common.mk's LAB_ENV, lab-destroy, <demo>-cleanup, harness, run.sh)"
+# A scratch copy of terraform/ (scripts, makefiles, one demo's GNUmakefile) so state files can be put in demo
+# directories without touching the repo, with a FAKE terraform on PATH that records what it was asked to do.
+TREE=$T/tree/terraform; mkdir -p "$TREE/certificate_collection_demo" "$TREE/zz_demo"
+cp -R "$HERE" "$TREE/harness"
+cp "$TFDIR/GNUmakefile" "$TFDIR/demo-common.mk" "$TFDIR/lab-env-guard.mk" "$TFDIR/kf-curl-auth.mk" "$TFDIR/lab-resolve.sh" "$TREE/"
+cp "$TFDIR/certificate_collection_demo/GNUmakefile" "$TREE/certificate_collection_demo/"
+DM=$TREE/certificate_collection_demo
+mkdir -p "$T/tfbin"
+cat > "$T/tfbin/terraform" <<'EOF'
+#!/bin/bash
+# FAKE terraform: logs every call; apply creates one resource, destroy empties the state, `state list` lists it.
+echo "$*" >> "$FAKETF_LOG"
+case " $* " in
+  *" destroy "*) [ "${FAKETF_DESTROY_RC:-0}" = 0 ] && printf '{"version":4,"resources":[]}\n' > terraform.tfstate; exit "${FAKETF_DESTROY_RC:-0}" ;;
+  *" apply "*)   printf '{"version":4,"resources":[{"mode":"managed","type":"keyfactor_certificate","name":"a","instances":[]}]}\n' > terraform.tfstate ;;
+  *" state list "*) [ -s terraform.tfstate ] && jq -r '.resources[]? | "\(.type).\(.name)"' terraform.tfstate ;;
+esac
+exit 0
+EOF
+chmod +x "$T/tfbin/terraform"
+export FAKETF_LOG=$T/faketf.log
+dm() { # dm <target> [make args...]   (the lab is kind unless SG_ENV says otherwise) -> $T/dm.out, $dmrc
+  local tgt=$1; shift
+  env PATH="$T/tfbin:$PATH" ${SG_ALLOW:+HARNESS_ALLOW_LAB_MISMATCH=$SG_ALLOW} make -C "$DM" "$tgt" KEYFACTOR_ENV_FILE="${SG_ENV:-$T/env.sg.kind}" "$@" > "$T/dm.out" 2>&1; dmrc=$?
+}
+dmx() { # dmx <0|fail> <description> [pattern]   (make turns a failing recipe into exit 2, so "fail" means non-zero)
+  local want=$1 d=$2 pat=${3:-} good=0
+  if [ "$want" = fail ]; then [ "$dmrc" -ne 0 ] && good=1; else [ "$dmrc" -eq "$want" ] && good=1; fi
+  if [ $good = 1 ] && { [ -z "$pat" ] || grep -q -- "$pat" "$T/dm.out"; }; then ok "$d"; else bad "$d" "exit $dmrc (want $want); wanted /$pat/ in: $(head -c 500 "$T/dm.out")"; fi
+}
+tfcalled() { [ -s "$FAKETF_LOG" ] && grep -q -- "$1" "$FAKETF_LOG"; }
+out=$(make -C "$DM" -n lab-plan KEYFACTOR_ENV_FILE="$T/env.sg.kind" 2>&1)
+echo "$out" | grep -q 'set +a && .*state-lab-guard.sh check --env-file ".*/env.sg.kind" --dir ".*/certificate_collection_demo" .*&& *unset KEYFACTOR_USERNAME' && ok "LAB_ENV runs the state guard after sourcing the env file and before anything else (unset, terraform)" || bad "LAB_ENV lacks the guard: $out"
+[ ! -e "$DM/.harness-lab" ] && ok "make -n lab-plan (a dry run that runs the guard) writes no marker" || bad "make -n wrote a marker"
+rm -f "$FAKETF_LOG" "$DM"/terraform.tfstate* "$DM"/.harness-lab*
+dm lab-plan; dmx 0 "lab-plan on a fresh demo directory runs terraform"
+{ tfcalled 'plan' && jq -e '.label == "kind-lab"' "$DM/.harness-lab" >/dev/null 2>&1; } && ok "... and the guard recorded the lab before it did" || bad "lab-plan: no marker or no plan: $(cat "$FAKETF_LOG" 2>/dev/null)"
+dm lab-apply; dmx 0 "lab-apply runs (state now holds a resource)"
+jq -e '.resources | length == 1' "$DM/terraform.tfstate" >/dev/null && ok "... the fake apply created a resource" || bad "fake apply created no state"
+cp "$DM/.harness-lab" "$T/dm.marker.before"
+rm -f "$FAKETF_LOG"; SG_ENV=$T/env.sg.remote FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 dm lab-plan
+dmx fail "lab-plan against ANOTHER lab than the state's is refused" 'REFUSING'
+for t in lab-apply lab-destroy lab-import-all lab-drift-check; do
+  rm -f "$FAKETF_LOG"; SG_ENV=$T/env.sg.remote FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 dm $t
+  { [ "$dmrc" -ne 0 ] && grep -q 'REFUSING' "$T/dm.out" && [ ! -e "$FAKETF_LOG" ]; } && ok "$t against another lab is refused and terraform never ran" || bad "$t against another lab: rc=$dmrc, terraform log: $(cat "$FAKETF_LOG" 2>/dev/null)"
+done
+cmp -s "$DM/.harness-lab" "$T/dm.marker.before" && jq -e '.resources | length == 1' "$DM/terraform.tfstate" >/dev/null && ok "... and neither the state nor the marker was touched" || bad "refused steps changed the state or marker"
+rm -f "$FAKETF_LOG"; SG_ALLOW=1 SG_ENV=$T/env.sg.remote FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 dm lab-plan
+{ [ "$dmrc" -eq 0 ] && grep -q 'WARNING' "$T/dm.out" && tfcalled plan; } && ok "HARNESS_ALLOW_LAB_MISMATCH=1 lets one lab-plan through, with a warning" || bad "override: rc=$dmrc $(head -c 300 "$T/dm.out")"
+# a failed destroy keeps the marker; a destroy that empties the state removes it
+rm -f "$FAKETF_LOG"; FAKETF_DESTROY_RC=1 dm lab-destroy
+{ [ "$dmrc" -ne 0 ] && [ -e "$DM/.harness-lab" ]; } && ok "lab-destroy that fails leaves the state and the marker" || bad "failed destroy: rc=$dmrc"
+rm -f "$FAKETF_LOG"; dm lab-destroy; dmx 0 "lab-destroy for the matching lab runs"
+{ tfcalled destroy && [ ! -e "$DM/.harness-lab" ]; } && ok "... and the marker is removed once the destroy left the state empty" || bad "destroy: marker left or destroy not run"
+# unmarked (legacy) state: refused, claimed through the make target, then fine
+printf '{"version":4,"resources":[{"mode":"managed","type":"keyfactor_certificate","name":"old","instances":[]}]}\n' > "$DM/terraform.tfstate"
+rm -f "$FAKETF_LOG"; dm lab-plan; dmx fail "state with no recorded lab: lab-plan refuses (exit 8)" 'no lab recorded'
+[ ! -e "$FAKETF_LOG" ] && ok "... terraform never ran" || bad "terraform ran against unmarked state"
+dm lab-state-scan; dmx fail "lab-state-scan shows the same refusal"
+dm lab-state-claim; dmx 0 "lab-state-claim records the lab for it"
+dm lab-plan; dmx 0 "... and lab-plan then runs"
+# <demo>-cleanup (cleanup.sh): never destroys another lab's state
+rm -f "$FAKETF_LOG"; printf '{"version":4,"resources":[{"mode":"managed","type":"keyfactor_certificate","name":"mine","instances":[]}]}\n' > "$DM/terraform.tfstate"
+cp "$DM/.harness-lab" "$T/dm.marker.before"
+env PATH="$T/tfbin:$PATH" make -C "$TREE" certificate_collection_demo-cleanup DEMOS=certificate_collection_demo KEYFACTOR_ENV_FILE="$T/env.sg.remote" FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 > "$T/dm.out" 2>&1; dmrc=$?
+{ [ "$dmrc" -ne 0 ] && grep -q 'REFUSING' "$T/dm.out" && grep -q 'HARNESS-CLEANUP: demo=certificate_collection_demo state_before=1 ran=0.*another lab' "$T/dm.out" && ! tfcalled destroy; } && ok "<demo>-cleanup against another lab's state: refused, exit 1, destroy never ran" || bad "cleanup of another lab's state: rc=$dmrc $(head -c 600 "$T/dm.out")"
+cmp -s "$DM/.harness-lab" "$T/dm.marker.before" && grep -q '"mine"' "$DM/terraform.tfstate" && ok "... state and marker untouched" || bad "cleanup refusal changed files"
+env PATH="$T/tfbin:$PATH" make -C "$TREE" certificate_collection_demo-cleanup DEMOS=certificate_collection_demo KEYFACTOR_ENV_FILE="$T/env.sg.kind" > "$T/dm.out" 2>&1; dmrc=$?
+{ [ "$dmrc" -eq 0 ] && grep -q 'ran=1 destroy_exit=0 state_after=0' "$T/dm.out" && tfcalled destroy && [ ! -e "$DM/.harness-lab" ]; } && ok "<demo>-cleanup for the matching lab destroys, and the marker goes with the state" || bad "cleanup for the right lab: rc=$dmrc $(head -c 600 "$T/dm.out")"
+# <demo>-claim-lab at the top level, harness-state-status, make harness
+printf '{"version":4,"resources":[{"mode":"managed","type":"keyfactor_certificate","name":"old","instances":[]}]}\n' > "$DM/terraform.tfstate"; rm -f "$DM/.harness-lab"
+make -C "$TREE" certificate_collection_demo-claim-lab DEMOS=certificate_collection_demo KEYFACTOR_ENV_FILE="$T/env.sg.kind" > "$T/dm.out" 2>&1; dmrc=$?
+{ [ "$dmrc" -eq 0 ] && jq -e '.label == "kind-lab"' "$DM/.harness-lab" >/dev/null; } && ok "make <demo>-claim-lab records the lab" || bad "claim-lab: rc=$dmrc $(head -c 300 "$T/dm.out")"
+printf '{"version":4,"resources":[{"mode":"managed","type":"t","name":"z","instances":[]}]}\n' > "$TREE/zz_demo/terraform.tfstate"
+make -C "$TREE" harness-state-status DEMOS="certificate_collection_demo zz_demo" KEYFACTOR_ENV_FILE="$T/env.sg.kind" > "$T/dm.out" 2>&1; dmrc=$?
+{ [ "$dmrc" -ne 0 ] && grep -q '^ok .*certificate_collection_demo' "$T/dm.out" && grep -q '^UNMARKED .*zz_demo' "$T/dm.out"; } && ok "make harness-state-status lists every demo (ok / UNMARKED) and fails on the unmarked one" || bad "harness-state-status: rc=$dmrc $(head -c 500 "$T/dm.out")"
+rm -f "$MARK" "$T/harness-results.sg"
+out=$(make -C "$TREE" harness DEMOS="certificate_collection_demo zz_demo" PROVIDER_MODE=dev RESULTS_FILE="$T/harness-results.sg" HARNESS_MAKE="$T/markmake" KEYFACTOR_ENV_FILE="$T/env.sg.kind" 2>&1); rc=$?
+{ [ "$rc" -ne 0 ] && echo "$out" | grep -q 'no lab recorded' && echo "$out" | grep -q 'NOT RUN'; } && ok "make harness: a demo's unmarked state stops the whole run up front (NOT RUN)" || bad "harness with unmarked state: rc=$rc $(echo "$out" | head -5)"
+{ [ ! -e "$MARK" ] && [ ! -e "$T/harness-results.sg" ]; } && ok "... no demo started and no results file written" || bad "harness started something"
+out=$(make -C "$TREE" harness DEMOS="certificate_collection_demo zz_demo" PROVIDER_MODE=dev RESULTS_FILE="$T/harness-results.sg" HARNESS_MAKE="$T/fakemake" FAKE_FIXTURE="$FIX/green.log" KEYFACTOR_ENV_FILE="$T/env.sg.remote" FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 2>&1); rc=$?
+{ [ "$rc" -ne 0 ] && echo "$out" | grep -q 'REFUSING' && [ ! -e "$T/harness-results.sg" ]; } && ok "make harness against a lab that is not the state's: refused before the first demo" || bad "harness against another lab: rc=$rc"
+rm -f "$TREE/zz_demo/terraform.tfstate"
+# run.sh (the quiet wrapper) checks its own demo
+RS=$TREE/harness/run.sh
+printf '{"version":4,"resources":[{"mode":"managed","type":"t","name":"z","instances":[]}]}\n' > "$TREE/zz_demo/terraform.tfstate"; cp "$L/.harness-lab" "$TREE/zz_demo/.harness-lab"
+rm -f "$MARK" "$T/results.sg"; nl_before=$(ls "$T/logs" | wc -l | tr -d ' ')
+env KEYFACTOR_ENV_FILE="$T/env.sg.remote" FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 HARNESS_MAKE="$T/markmake" HARNESS_MODE=dev HARNESS_RESULTS_TXT="$T/results.sg" "$RS" zz_demo > "$T/out.sg" 2>&1; rc=$?
+[ $rc -eq 7 ] && ok "run.sh: another lab's state is exit 7" || bad "run.sh with another lab's state: exit $rc, want 7"
+check "run.sh: ... it says REFUSING and LAB_STATE_MISMATCH" bash -c "grep -q 'REFUSING' '$T/out.sg' && grep -q 'LAB_STATE_MISMATCH' '$T/out.sg'"
+{ [ ! -e "$MARK" ] && [ "$(ls "$T/logs" | wc -l | tr -d ' ')" = "$nl_before" ]; } && ok "run.sh: ... make never started and no log was written" || bad "run.sh started something"
+check "run.sh: ... LAB_STATE_MISMATCH is recorded in the results table" grep -q '^zz_demo,LAB_STATE_MISMATCH,' "$T/results.sg"
+env HARNESS_ALLOW_LAB_MISMATCH=1 FAKE_FIXTURE="$FIX/green.log" KEYFACTOR_ENV_FILE="$T/env.sg.remote" FAKEKUBE_CONTEXTS="default named" FAKEKUBE_SERVER=https://10.0.0.25:6443 HARNESS_MAKE="$T/fakemake" HARNESS_MODE=dev "$RS" zz_demo > "$T/out.sg" 2>&1; rc=$?
+{ [ $rc -eq 0 ] && grep -q 'WARNING' "$T/out.sg"; } && ok "run.sh: HARNESS_ALLOW_LAB_MISMATCH=1 runs it, with the warning shown" || bad "run.sh with the override: exit $rc"
+rm -f "$TREE/zz_demo/.harness-lab"; rm -f "$TREE/zz_demo/terraform.tfstate"
+
+echo "== state-lab-guard: wiring invariants"
+# every demo that runs terraform through LAB_ENV gets the guard from demo-common.mk, and its destroy drops the marker
+for mk in "$TFDIR"/*_demo/GNUmakefile; do
+  dn=$(basename "$(dirname "$mk")")
+  grep -q 'LAB_ENV)' "$mk" || continue
+  grep -q '^include ../demo-common.mk' "$mk" && ok "$dn: gets LAB_ENV (with the state guard) from demo-common.mk" || bad "$dn uses LAB_ENV without including demo-common.mk"
+done
+grep -q '^LAB_ENV = .*\$(LAB_STATE_GUARD)' "$TFDIR/demo-common.mk" && ok "LAB_ENV includes LAB_STATE_GUARD" || bad "LAB_ENV does not include the state guard"
+for dn in application_demo ca_dcom_demo ca_ejbca_demo certificate_collection_demo certificate_csr_demo certificate_pfx_demo deployment_overwrite_demo enrollment_pattern_demo k8s_orchestrator_demo oauth_security_demo pam_provider_demo pam_provider_type_demo release_validation_demo security_identity_demo security_role_demo security_role_permissions_demo store_container_demo store_type_demo template_role_binding_demo; do
+  awk '/^lab-destroy/ {f=1; next} f && /^\t/ {print; next} f {exit}' "$TFDIR/$dn/GNUmakefile" | grep -q 'LAB_STATE_RELEASE' && ok "$dn: lab-destroy releases the lab marker" || bad "$dn: lab-destroy does not release the lab marker"
+done
+awk '/^destroy:/ {f=1; next} f && /^\t/ {print; next} f {exit}' "$TFDIR/ca_schedule_demo/GNUmakefile" | grep -q 'LAB_STATE_RELEASE' && ok "ca_schedule_demo: destroy releases the lab marker" || bad "ca_schedule_demo: destroy does not release the lab marker"
+# demos that run terraform in a second directory (with its own state) guard that one too
+grep -q '^LAB_STATE_EXTRA *=.*UPGRADE_DIR' "$TFDIR/k8s_orchestrator_demo/GNUmakefile" && ok "k8s_orchestrator_demo: the .ipk-upgrade state directory is guarded too" || bad "k8s_orchestrator_demo: LAB_STATE_EXTRA"
+grep -q '^LAB_STATE_EXTRA *=.*EXPIRY_DIR' "$TFDIR/certificate_csr_demo/GNUmakefile" && ok "certificate_csr_demo: the expiry_revoke_check state directory is guarded too" || bad "certificate_csr_demo: LAB_STATE_EXTRA"
+# <demo>-lifecycle checks the state before it asks the lab anything (the scan precedes lab-env-check)
+[ "$(grep -n 'lab-state-scan' "$TFDIR/GNUmakefile" | head -1 | cut -d: -f1)" -lt "$(grep -n 'lab-env-check' "$TFDIR/GNUmakefile" | grep -v '^[0-9]*:#' | head -1 | cut -d: -f1)" ] && ok "<demo>-lifecycle-body: lab-state-scan comes before lab-env-check" || bad "lifecycle-body order"
+git -C "$TFDIR/.." check-ignore -q terraform/application_demo/.harness-lab && ok ".harness-lab is gitignored" || bad ".harness-lab is not gitignored"
 
 echo "== make harness (streaming, results file, fake make)"
 rm -f "$T/results.txt"

@@ -82,6 +82,15 @@ harness checks the file declares them, that the kube context exists, and that Co
 resolve to the same host address (`make -C terraform lab-preflight KEYFACTOR_ENV_FILE=...` runs just that check). The
 lab it resolved is recorded in every demo's summary. Details: [`terraform/harness/README.md`](terraform/harness/README.md).
 
+A demo's Terraform state is local to the worktree, **not to a lab**, so it is tied to the lab it was created against
+(`terraform/<demo>/.harness-lab`, written next to the state). Pointing a demo at another lab while its state still
+holds the first lab's objects would have Terraform refresh, update or destroy them by ID on the wrong lab, so every
+`lab-*` step, `<demo>-cleanup`, `<demo>-run` and `make harness` refuse state that belongs to another lab, or that
+records none (state from before the marker existed), before terraform runs. `make -C terraform harness-state-status
+KEYFACTOR_ENV_FILE=...` shows what each demo's state belongs to; `make -C terraform <demo>-claim-lab
+KEYFACTOR_ENV_FILE=...` records the lab for state you have checked is on it; `HARNESS_ALLOW_LAB_MISMATCH=1` accepts a
+mismatch for one run. See "State belongs to a lab" in `terraform/harness/README.md`.
+
 ### Running Acceptance Tests
 The Terraform Acceptance tests can be run using
 ```bash

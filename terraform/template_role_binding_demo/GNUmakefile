@@ -97,6 +97,7 @@ lab-drift-check:
 ## lab-destroy: Destroy all managed resources using lab credentials
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
+	@$(LAB_STATE_RELEASE)
 
 ## lifecycle: Full lifecycle: apply → import-all → post-import-check → reconcile → drift-check → destroy
 ##

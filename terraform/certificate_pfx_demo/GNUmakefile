@@ -141,6 +141,7 @@ lab-drift-check:
 ## lab-destroy: Destroy using lab credentials
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy
+	@$(LAB_STATE_RELEASE)
 
 ## lifecycle: Full lifecycle: apply → update (apply+plan) → import-all → post-import-check → reconcile → drift-check → destroy
 lifecycle: terraformrc lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy

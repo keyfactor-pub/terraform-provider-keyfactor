@@ -92,6 +92,7 @@ lab-drift-check:
 
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
+	@$(LAB_STATE_RELEASE)
 
 ## lifecycle: Full lifecycle: apply → update → import-all → post-import-check → apply (reconcile) → drift-check → destroy
 ##   REQUIRES TF_VAR_ca_client_id/ca_client_secret/ca_token_url to be set.

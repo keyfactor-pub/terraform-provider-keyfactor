@@ -88,6 +88,7 @@ lab-drift-check:
 
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
+	@$(LAB_STATE_RELEASE)
 
 ## lifecycle: Full lifecycle: apply → import-all → post-import-check → reconcile → drift-check → destroy
 lifecycle: terraformrc lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy

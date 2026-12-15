@@ -73,6 +73,7 @@ lab-drift-check:
 
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
+	@$(LAB_STATE_RELEASE)
 
 ## lifecycle: Full lifecycle: apply → import-all → post-import-check → reconcile → drift-check → destroy
 ##   REQUIRES TF_VAR_vault_token and TF_VAR_vault_host, from KEYFACTOR_ENV_FILE or the environment.

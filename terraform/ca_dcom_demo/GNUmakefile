@@ -99,6 +99,7 @@ lab-drift-check:
 
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy SUFFIX=$(SUFFIX)
+	@$(LAB_STATE_RELEASE)
 
 ## lifecycle: Full lifecycle: apply → import-all → drift-check → destroy
 ##   Each step is individually SKIP-safe (see apply/import-all/drift-check/destroy above).

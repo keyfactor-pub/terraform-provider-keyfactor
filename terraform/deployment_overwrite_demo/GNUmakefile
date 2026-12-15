@@ -95,6 +95,7 @@ lab-ed25519-check: terraformrc
 ## lab-destroy: Destroy everything either check created
 lab-destroy: terraformrc
 	$(LAB_ENV) $(UNSET_BASIC) $(TF) destroy -input=false -no-color -auto-approve -var use_cert_b=true -var overwrite=true -var try_ed25519=true
+	@$(LAB_STATE_RELEASE)
 
 ## clean: Remove generated files
 clean:

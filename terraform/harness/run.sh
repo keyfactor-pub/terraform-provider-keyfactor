@@ -38,6 +38,10 @@
 # The resolved identity (label, Command host/version, kube server/context) goes into the summary.json
 # (`lab`), the results line and the first lines of the printed summary.
 #
+# Then state-lab-guard.sh checks that the demo's local Terraform state (terraform/<demo>/terraform.tfstate) was
+# created against THIS lab; state of another lab, or with no recorded lab, is exit 7 (status LAB_STATE_MISMATCH)
+# with nothing run and no log written. HARNESS_ALLOW_LAB_MISMATCH=1 accepts it for one run. See harness/README.md.
+#
 # Quiet flags exported to terraform (each verified against `terraform <cmd>
 # -help` on 1.17): TF_IN_AUTOMATION=1; -no-color and -input=false everywhere
 # they exist; -compact-warnings on plan/apply/destroy. They are injected with
@@ -48,7 +52,8 @@
 # 3 for DRIFT under DRIFT_FAIL=1; 4 for INVALID (dev mode, but terraform
 # installed the registry provider) and 5 for a strict drift-check.sh failure
 # (`DRIFT: N attrs ... mode=strict`, N > 0), both when the lifecycle itself exited 0; 6 when the lab
-# preflight failed (no env file named, identity keys missing, Command and kube on different hosts).
+# preflight failed (no env file named, identity keys missing, Command and kube on different hosts); 7 when the
+# demo's local Terraform state belongs to another lab or records none (LAB_STATE_MISMATCH).
 umask 077
 demo=${1:?usage: run.sh <demo>}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -77,6 +82,22 @@ if ! pf_msg=$("$HERE/lab-preflight.sh" --env-file "$envfile" --with-version --qu
   fi
   exit 6
 fi
+
+# Whose state is in the demo's directory? Terraform state is local to this worktree, not to a lab: state left by a
+# run against ANOTHER lab (or by one that never recorded its lab) would be refreshed and changed by ID on this
+# lab. state-lab-guard.sh scans it read-only and explains; exit 7 with nothing started and no log written.
+# HARNESS_ALLOW_LAB_MISMATCH=1 lets one run through (the guard warns).
+sg_rc=0
+sg_msg=$("$HERE/state-lab-guard.sh" scan --env-file "$envfile" --dir "$TFDIR/$demo" 2>&1) || sg_rc=$?
+if [ "$sg_rc" -ne 0 ]; then
+  printf '%s\n' "$sg_msg" >&2
+  echo "HARNESS $demo LAB_STATE_MISMATCH: not run; nothing was started and no log was written." >&2
+  if [ -n "${HARNESS_RESULTS_TXT:-}" ]; then
+    echo "$demo,LAB_STATE_MISMATCH,local Terraform state belongs to another lab or records none" >> "$HARNESS_RESULTS_TXT"
+  fi
+  exit 7
+fi
+[ -z "$sg_msg" ] || printf '%s\n' "$sg_msg" >&2
 
 logdir=${HARNESS_LOG_DIR:-$TFDIR/.harness-logs}
 results_jsonl=${HARNESS_RESULTS_JSONL:-$TFDIR/harness-results.jsonl}

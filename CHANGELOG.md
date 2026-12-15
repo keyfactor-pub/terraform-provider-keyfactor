@@ -49,6 +49,8 @@
 ### Fixes
 
 - fix: `dns_sans`/`ip_sans`/`uri_sans` no longer force a destroy+recreate on the first plan after `terraform import`. Fixes [#197](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/197)
+- fix: a PFX enrollment that a proxy or gateway in front of Command answers with an HTML 502, 503 or 504 page is now treated like a client-side timeout: Create searches Command for the certificate it may have issued and adopts it, instead of leaving it orphaned, and the error names the status instead of `http: ContentLength=N with Body length M`. Fixed in `keyfactor-go-client/v3` (see Chores).
+- fix: a CSR enrollment or certificate store create that times out, or gets a 502, 503 or 504, now says the object may exist in Command and points to `terraform import`, as the PFX enrollment already did.
 - fix: `owner_role_name` no longer clears ownership as a side effect of an unrelated `Update` when omitted from config; an explicit `owner_role_name = ""` is now the deliberate way to clear it
 - fix: PFX enrollment now recovers automatically when the client times out but Command actually issued the certificate, instead of leaving Terraform state empty while a real certificate exists. This recovery surfaces as a warning diagnostic
 - fix: `Update` no longer disagrees with `ImportState` on `friendly_name`/`use_cn_as_friendly_name`, fixing "provider produced inconsistent result after apply" on the first apply right after `terraform import`
@@ -93,6 +95,7 @@
 - fix: a `roles` entry that looks like a number (e.g. `"7"`) now resolves as a role ID first, with an apply-time warning whenever that happens. Existing configs with a numeric `roles` entry keep their old silent no-op behavior on upgrade rather than suddenly granting a real role without notice
 - security: role-lookup debug logging no longer lets an embedded newline in a declared role forge additional log lines
 - fix: the warning for a numeric `roles` entry no longer says the role "was not found by name". It says the value was looked up as a role ID first, names the role it resolved to, and notes that a role literally named like the number is not used while a role with that ID exists
+- fix: `keyfactor_identity` `Delete` is now retried with the same bounded retry as `keyfactor_application` (see Applications) when Command answers with a server error, since identities can be destroyed in parallel in the same way
 
 ## Security Roles
 
@@ -101,14 +104,23 @@
 - fix: `Update` no longer sends `permissions: null` (clearing every permission) when config omits the `permissions` attribute
 - fix: `Update` now surfaces real server-side permission drift instead of always trusting the plan's declared order, and resends current permissions explicitly when config omits them (Command's `PUT /Security/Roles` is a full-replace endpoint)
 - fix: `Read` now detects name/description/permission changes made outside Terraform instead of always re-asserting state
+- fix: `keyfactor_role` `Delete` is now retried with the same bounded retry as `keyfactor_application` (see Applications) when Command answers with a server error, since roles can be destroyed in parallel in the same way
+
+## Applications
+
+### Fixes
+
+- fix: `keyfactor_application` `Delete` is now retried when Command answers with a server error, so `terraform destroy` of several applications no longer fails on one of them. Command runs each delete as a SQL transaction, and when sibling applications are destroyed in parallel two of them can deadlock; SQL Server picks one as the victim and Command returns HTTP 500 with only "Keyfactor encountered an error processing the request" (seen on Command 25.5.1, where destroying 7 applications failed on one of them every time; the server log named the deadlock). The delete is tried up to 5 times in all, waiting about 2, 4, 8 and 16 seconds (with jitter, 30 seconds at most) between tries. Only a 5xx, Command's generic server error text, or a message that names a deadlock is retried; a 4xx is reported at once. A "not found" on a retry counts as success (an earlier try had completed the delete). When every try fails, the error says how many attempts were made and keeps Command's message. `Create` is not retried, since repeating it could create a duplicate.
 
 ## Certificate Stores
 
 ### Fixes
 
+- fix: the error shown when creating or updating a certificate store fails, and when the properties Command returns for a store cannot be parsed, no longer prints a literal `%s`, and no longer repeats the summary in the detail.
 - fix: `Update` no longer clears an existing container/application assignment when config doesn't declare it. Fixes [#175](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/175)
 - fix: container/application name lookup now retries instead of nulling the name on a single transient failure
 - fix: `store_type` no longer reads back as Command's display name after import, which was forcing every imported store into a spurious destroy+recreate. Fixes [#196](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/196)
+- fix: `keyfactor_certificate_store` `Delete` is now retried with the same bounded retry as `keyfactor_application` (see Applications) when Command answers with a server error, since stores can be destroyed in parallel in the same way
 
 ## Certificate Store Types
 
@@ -116,6 +128,7 @@
 
 - fix: `entry_parameters = []` (and `properties = []`) no longer reads back as `null`. Fixes [#192](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/192)
 - fix: boolean fields explicitly set to `false` (`local_store`, `server_required`, `power_shell`, `blueprint_allowed`) are now actually sent to Command instead of silently dropped
+- fix: `keyfactor_certificate_store_type` `Delete` is now retried with the same bounded retry as `keyfactor_application` (see Applications) when Command answers with a server error, since store types can be destroyed in parallel in the same way
 
 ## Provider Configuration
 
@@ -147,6 +160,7 @@
 
 - fix: `key_retention = "2"` no longer produces an inconsistent-result error on apply. Fixes [#191](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/191)
 - fix: destroying a client-certificate-auth CA no longer fails with an OAuth/client-certificate field conflict. Fixes [#194](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/194)
+- fix: listing certificate authorities no longer fails with `json: cannot unmarshal string into Go value of type int32` when any CA has a weekly schedule that Command returns with day names (`"Monday"`), which broke every CA lookup by name. Fixed in `keyfactor-go-client-sdk/v25` (see Chores).
 - fix: switching a CA between OAuth and client-certificate authentication in one apply no longer fails
 - fix: `properties` no longer shows a perpetual diff when Command's stored JSON differs from state only in key order or whitespace
 - fix: auth-certificate metadata (`auth_certificate_issued_dn`/`_issuer_dn`/`_thumbprint`) now reads as `null` instead of an empty string when no auth certificate is configured
@@ -156,9 +170,10 @@
 
 ## Chores
 
-- chore(deps): `keyfactor-go-client/v3` `v3.5.6-rc.1 → v3.6.0`
-- chore(deps): `keyfactor-auth-client-go` `v1.5.0 → v1.6.0`
-- chore(deps): `keyfactor-go-client-sdk` `v24.1.1 → v25.2.0-rc.4` (module path bumped `v24 → v25`)
+- chore(deps): `keyfactor-go-client/v3` `v3.5.6-rc.1 → v3.7.0-rc.0`. It returns a typed HTTP error for every non-2xx response, where `v3.6.0` lost the status of a response whose body was not Command's JSON error document. It also reads and closes every 200 and 204 response body before returning it, so a caller that does not close the body no longer leaks its connection; the 502, 503 and 504 handling and the `Delete` retry on any 5xx depend on it
+- chore(deps): `keyfactor-auth-client-go` `v1.5.0 → v1.7.0`
+- chore(deps): `keyfactor-go-client-sdk` `v24.1.1 → v25.2.0-rc.5` (module path bumped `v24 → v25`). It reads a weekly schedule's day of the week given as a name (`"Monday"`) as well as an integer, which the certificate authority listing fix depends on
+- chore(deps): `keyfactor-go-client/v3` `v3.7.0-rc.0` and `keyfactor-go-client-sdk/v25` `v25.2.0-rc.5` are release candidates: the provider's GA release must pin GA tags of both, never a release candidate
 - chore(deps): `golang.org/x/crypto` `v0.47.0 → v0.52.0`
 - chore(deps): `google.golang.org/grpc` `v1.79.3 → v1.82.1`
 - chore(deps): `golang.org/x/net` `v0.49.0 → v0.55.0`, plus transitive dependency updates

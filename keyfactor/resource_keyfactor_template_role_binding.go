@@ -44,8 +44,8 @@ func (r resourceCertificateTemplateRoleBindingType) GetSchema(_ context.Context)
 				Description: "A list of certificate template short name in Keyfactor that the role will be attached to.",
 			},
 		},
-		Description:         "Grants a Keyfactor security role enrollment permissions on one or more certificate templates by managing the template's allowed requesters list via the `/Templates` PUT API. On Command v25+, AllowedRequesters is deprecated at the template level and only affects the template's default enrollment pattern; for per-pattern role management use `keyfactor_enrollment_pattern` (provider v2.10.0+). See PUT /Templates docs: https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm",
-		MarkdownDescription: "\nGrants a Keyfactor security role enrollment permissions on one or more certificate templates by managing the template's allowed requesters list via the `/Templates` PUT API. On Keyfactor Command v25.0+, enrollment patterns provide an additional enrollment-configuration layer alongside certificate templates.\n\n**Deprecation (Command v25+):** AllowedRequesters is deprecated at the template level and only affects the template's default enrollment pattern; non-default enrollment patterns sharing the template are not updated. For per-pattern role management, use \"keyfactor_enrollment_pattern\" (provider v2.10.0+).\n",
+		Description:         "Grants a Keyfactor security role enrollment permissions on one or more certificate templates by managing the template's allowed requesters list via the `/Templates` PUT API. On Command v25+, AllowedRequesters is deprecated at the template level and only affects the template's default enrollment pattern; for per-pattern role management use `keyfactor_enrollment_pattern` (its `associated_role_names`) or `keyfactor_enrollment_pattern_role_binding`. See PUT /Templates docs: https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm",
+		MarkdownDescription: "\nGrants a Keyfactor security role enrollment permissions on one or more certificate templates by managing the template's allowed requesters list via the `/Templates` PUT API. On Keyfactor Command v25.0+, enrollment patterns provide an additional enrollment-configuration layer alongside certificate templates.\n\n**Deprecation (Command v25+):** AllowedRequesters is deprecated at the template level and only affects the template's default enrollment pattern; non-default enrollment patterns sharing the template are not updated. For per-pattern role management, use `keyfactor_enrollment_pattern` (its `associated_role_names`) or `keyfactor_enrollment_pattern_role_binding`. See the Command [PUT /Templates documentation](https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm).\n",
 	}, nil
 }
 
@@ -973,7 +973,7 @@ const allowedRequestersDeprecationDetail = "The AllowedRequesters field on PUT /
 	"and only applies to the template's default enrollment pattern. Non-default enrollment " +
 	"patterns referencing the same template are not updated by this resource. " +
 	"For per-pattern role management on Command v25+, use the keyfactor_enrollment_pattern " +
-	"resource (available in provider v2.10.0+). " +
+	"resource (its associated_role_names attribute) or the keyfactor_enrollment_pattern_role_binding resource. " +
 	"See: https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm"
 
 // addAllowedRequestersDeprecationWarning adds the Command v25+ deprecation warning.

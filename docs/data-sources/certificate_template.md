@@ -35,7 +35,7 @@ data "keyfactor_certificate_template" "by_id" {
 
 - `allow_one_click_renewals` (Boolean) Whether one-click renewals are allowed.
 - `allowed_enrollment_types` (Number) Bitmask of allowed enrollment types: 1=PFX enrollment, 2=CSR enrollment, 4=CSR generation. Add the values to combine them (0=none, 3=PFX and CSR enrollment, 7=all three). Command deprecates this template field in v25+ in favor of enrollment patterns.
-- `allowed_requesters` (List of String) Security roles allowed to enroll. Deprecated in Command v25+: only reflects the template's default enrollment pattern (use keyfactor_enrollment_pattern, provider v2.10.0+, for per-pattern roles). See PUT /Templates docs: https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm
+- `allowed_requesters` (List of String) Security roles allowed to enroll. Deprecated in Command v25+: only reflects the template's default enrollment pattern (for per-pattern roles use keyfactor_enrollment_pattern or keyfactor_enrollment_pattern_role_binding). See PUT /Templates docs: https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm
 - `certificate_cleanup_enabled` (Boolean) Whether expired certificate cleanup is enabled (Command v25+).
 - `common_name` (String) Short name (common name) of the template.
 - `configuration_tenant` (String) Configuration tenant the template belongs to, as reported by Command.

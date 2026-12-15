@@ -105,7 +105,7 @@ func (d dataSourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.S
 				Computed:    true,
 			},
 			"allowed_requesters": {
-				Description: "Security roles allowed to enroll. Deprecated in Command v25+: only reflects the template's default enrollment pattern (use keyfactor_enrollment_pattern, provider v2.10.0+, for per-pattern roles). See PUT /Templates docs: https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm",
+				Description: "Security roles allowed to enroll. Deprecated in Command v25+: only reflects the template's default enrollment pattern (for per-pattern roles use keyfactor_enrollment_pattern or keyfactor_enrollment_pattern_role_binding). See PUT /Templates docs: https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm",
 				Type:        types.ListType{ElemType: types.StringType},
 				Computed:    true,
 			},

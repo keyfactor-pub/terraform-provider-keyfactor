@@ -407,12 +407,49 @@ const (
 	// storeJobEffective: the store shows the wanted state (certificate present for an add, absent for a
 	// removal). The only outcome that confirms.
 	storeJobEffective
-	// storeJobFailed: Command reports the job as finally failed.
+	// storeJobFailed: Command reports the job as finally failed and the store does not show the wanted state.
 	storeJobFailed
 	// storeJobNoEffect: the job succeeded and a store inventory that ran after it does not show the
 	// wanted state, so waiting longer cannot help.
 	storeJobNoEffect
 )
+
+// preSubmitSnapshot is what the store showed just before a job was submitted. It is what lets a poll tell a
+// store state that the job produced from one that was already there: the store showing the wanted state is
+// evidence of the job only when it did not show it before.
+type preSubmitSnapshot struct {
+	// HeldBefore: the store already showed the wanted state when the job was submitted (for an add, the
+	// certificate was already at the alias; for a removal, the store had never listed the certificate there).
+	// Showing it again then proves nothing about the job, so it is accepted only together with a settled job
+	// or an inventory that ran after the submission (see storeJobWait.poll).
+	HeldBefore bool
+	// InventoryBaseline is the id of the newest successful Inventory row of the store at that moment; an
+	// inventory row with a higher id ran after the submission. It is only read (and BaselineKnown only set)
+	// when HeldBefore, the one case that needs it.
+	InventoryBaseline int64
+	BaselineKnown     bool
+}
+
+// snapshotBeforeSubmit records the pre-submit state a poll needs. heldBefore is whether the store already
+// showed the wanted state; the inventory baseline is read only in that case, and only when the store is
+// identified (storeKnown), since JobHistory is matched to a store by its identity. A baseline that cannot be
+// read leaves BaselineKnown false: the wait then accepts the held state only once the job has settled.
+func snapshotBeforeSubmit(ctx context.Context, conn *api.Client, store storeIdentity, storeKnown, heldBefore bool) preSubmitSnapshot {
+	snap := preSubmitSnapshot{HeldBefore: heldBefore}
+	if !heldBefore || !storeKnown {
+		return snap
+	}
+	row, err := latestSuccessfulInventoryRow(conn, store)
+	if err != nil {
+		tflog.Warn(ctx, "Cannot read the inventory job history before submitting the job: "+err.Error())
+		return snap
+	}
+	snap.BaselineKnown = true
+	if row != nil {
+		snap.InventoryBaseline = row.JobHistoryId
+	}
+	return snap
+}
 
 // storeJobWait is the poll of a deployment (add) or removal job. effective reports whether the store
 // already shows the wanted state; it is evidence from the store, and the job's own result never replaces it.
@@ -422,6 +459,9 @@ type storeJobWait struct {
 	store storeIdentity
 	// effective is evidence from the store, never the job's own result.
 	effective func(ctx context.Context) (bool, error)
+	// before is what the store showed before the job was submitted. The zero value (the wanted state did
+	// not hold) means the store showing it is evidence of the job on its own.
+	before preSubmitSnapshot
 
 	// Observations, kept for the diagnostics and the state the caller writes.
 	Outcome     storeJobOutcome
@@ -431,43 +471,68 @@ type storeJobWait struct {
 	freshRounds int
 }
 
-// poll is the check function of waitUntil.
+// poll is the check function of waitUntil. The store is read first, every time; the job is only a fallback
+// for what the store cannot settle:
+//
+//  1. The store shows the wanted state: effective (confirmed), whatever the job's listing or phase says
+//     (Command keeps finished jobs listed for hours or days, and JobHistory's end time is minute-granular, so
+//     a job can look unfinished long after the store shows its result). The exception is a state that was
+//     already held before the job was submitted (before.HeldBefore): that is not evidence of the job, so it
+//     counts only once the job has succeeded, or an inventory that ran after the submission shows it. A job
+//     that failed (or is still queued, running or retried) with no such inventory leaves it to the job.
+//  2. The job finally failed: failed.
+//  3. The job succeeded and consecutiveFreshInventoryPolls inventories that ran after it still do not show
+//     the wanted state: no effect.
+//  4. Otherwise keep polling; the wait's timeout is the last fallback.
+//
+// When the job cannot be followed (no job id, or its lists cannot be read, for example without the
+// permission), the store contents alone decide, held before or not.
 func (w *storeJobWait) poll(ctx context.Context) (bool, error) {
-	if w.jobID != "" && w.trackingErr == nil {
-		obs, err := observeJob(w.conn, w.jobID)
-		if err != nil {
-			// Job tracking is a refinement: when Command's job lists cannot be read (for example the
-			// API user lacks the permission), fall back to waiting on the store contents alone.
-			tflog.Warn(ctx, "Cannot read the orchestrator job lists; waiting on the store contents only: "+err.Error())
-			w.trackingErr = err
-		} else {
-			w.Phase, w.Row = obs.Phase, obs.Row
-			switch obs.Phase {
-			case jobPhaseFailed:
-				w.Outcome = storeJobFailed
-				return true, nil
-			case jobPhaseQueued, jobPhaseRunning, jobPhaseRetrying:
-				// Phase 1: the job has to write its final history row first. Once it has, a listing that is a
-				// leftover of that row no longer makes the job pending (see jobPhaseOf).
-				return false, nil
-			}
-		}
-	}
-	ok, err := w.effective(ctx)
+	shown, err := w.effective(ctx)
 	if err != nil {
 		return false, err
 	}
-	if ok {
+	followJob := w.jobID != "" && w.trackingErr == nil
+	if shown && (!w.before.HeldBefore || !followJob) {
 		w.Outcome = storeJobEffective
 		return true, nil
 	}
-	if w.Phase == jobPhaseSucceeded && w.Row != nil && w.trackingErr == nil {
+	if !followJob {
+		return false, nil
+	}
+
+	obs, err := observeJob(w.conn, w.jobID)
+	if err != nil {
+		// Job tracking is a refinement: when Command's job lists cannot be read (for example the
+		// API user lacks the permission), fall back to waiting on the store contents alone.
+		tflog.Warn(ctx, "Cannot read the orchestrator job lists; waiting on the store contents only: "+err.Error())
+		w.trackingErr = err
+		if shown {
+			w.Outcome = storeJobEffective
+			return true, nil
+		}
+		return false, nil
+	}
+	w.Phase, w.Row = obs.Phase, obs.Row
+
+	if shown {
+		// The state was already held before the job was submitted (see above): the store alone is no evidence.
+		if obs.Phase == jobPhaseSucceeded || w.inventoryRanAfterSubmit(ctx) {
+			w.Outcome = storeJobEffective
+			return true, nil
+		}
+	}
+	if obs.Phase == jobPhaseFailed {
+		w.Outcome = storeJobFailed
+		return true, nil
+	}
+	if obs.Phase == jobPhaseSucceeded && obs.Row != nil {
 		fresh, err := latestSuccessfulInventoryRow(w.conn, w.store)
 		switch {
 		case err != nil:
 			tflog.Warn(ctx, "Cannot read the inventory job history: "+err.Error())
 			w.freshRounds = 0
-		case fresh != nil && fresh.JobHistoryId > w.Row.JobHistoryId:
+		case fresh != nil && fresh.JobHistoryId > obs.Row.JobHistoryId:
 			w.freshRounds++
 		default:
 			w.freshRounds = 0
@@ -478,6 +543,40 @@ func (w *storeJobWait) poll(ctx context.Context) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// inventoryRanAfterSubmit reports whether a successful inventory of the store ran after the job was
+// submitted: its row is newer than the baseline taken before the submission. False when the baseline is
+// unknown or the inventory history cannot be read (no evidence).
+func (w *storeJobWait) inventoryRanAfterSubmit(ctx context.Context) bool {
+	if !w.before.BaselineKnown {
+		return false
+	}
+	row, err := latestSuccessfulInventoryRow(w.conn, w.store)
+	if err != nil {
+		tflog.Warn(ctx, "Cannot read the inventory job history: "+err.Error())
+		return false
+	}
+	return row != nil && row.JobHistoryId > w.before.InventoryBaseline
+}
+
+// observeAfterConfirm reads the job once more after the store has confirmed the deployment, best effort, so
+// that its history row can be recorded when the job has already completed (see tracking). The store decides
+// the outcome, so a job that cannot be read or has not completed changes nothing: the row is then recorded by
+// a later refresh (evaluateDeploymentOnRead records it while the certificate is present).
+func (w *storeJobWait) observeAfterConfirm(ctx context.Context) {
+	if w.jobID == "" || w.trackingErr != nil || (w.Phase.final() && w.Row != nil) {
+		return
+	}
+	obs, err := observeJob(w.conn, w.jobID)
+	if err != nil {
+		tflog.Debug(ctx, "Cannot read the job after the store confirmed the deployment: "+err.Error())
+		return
+	}
+	w.Phase, w.Row = obs.Phase, obs.Row
+	if obs.Phase == jobPhaseFailed {
+		tflog.Info(ctx, "The store shows the certificate although deployment job '"+w.jobID+"' is recorded as failed; the deployment is confirmed from the store")
+	}
 }
 
 // run waits, for at most timeout, for the job. It returns an error wrapping errDeploymentWaitTimedOut or

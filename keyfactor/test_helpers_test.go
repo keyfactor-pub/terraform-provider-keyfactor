@@ -1550,6 +1550,10 @@ func newVCRProviderFactoriesOpts(t *testing.T, cassetteName string, replayable b
 			t.Skipf("No cassette found for %q. Run with RECORD_CASSETTES=1 against a live lab to record.", cassetteName)
 		}
 
+		// Replay only: do not sleep the real poll backoff of the deployment wait between cassette
+		// interactions. Recording (below) keeps the real sleeps so new cassettes capture real timing.
+		fastDeploymentPollsForReplay(t)
+
 		vcrAuth := &vcrAuthConfig{
 			httpClient: r.GetDefaultClient(),
 			server: &auth_providers.Server{

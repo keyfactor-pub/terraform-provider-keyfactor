@@ -324,7 +324,7 @@ Note:  Command deprecates this parameter as of Keyfactor Command v25.1.0 and it 
 - `organizational_unit` (String) Subject organizational unit (OU) of the certificate
 - `owner_role_name` (String) A string containing the name of the security role assigned as the certificate owner. This name must match the existing name of the security role.
 
-**Note:** Omitting `owner_role_name` from config leaves ownership unmanaged; Terraform never sends a clearing value, though drift from an out-of-band owner change is still surfaced on plan/refresh. Setting it to an explicit empty string (`owner_role_name = ""`) clears the certificate's owner.
+**Note:** Omitting `owner_role_name` from config leaves ownership unmanaged: the attribute reports the owner the server holds (for example one assigned by default at enrollment, set outside Terraform, or present when the certificate was imported), and Terraform never sends a value to change or clear it. A change made outside Terraform is shown as a difference only when `owner_role_name` is declared. Setting it to an explicit empty string (`owner_role_name = ""`) clears the certificate's owner.
 
 Expanded Change Owner Permission: A user who holds the Certificates > Expanded Change Owner permission can set the certificate owner to any role within the permission sets they are a member of. This permission setting overrides the Certificates > Collections > Change Owner permission (both Global and Collection-level) if both are set.
 

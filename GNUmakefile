@@ -367,6 +367,27 @@ testunit-repro-f9:
 	@echo "==> Re-running test on fixed code (expected to PASS)"
 	go test ./keyfactor/ -run "TestUnitCertificateCollectionDataSourceIdNameCaseInsensitiveMatchSucceeds" -v -count=1 -timeout 5m
 
+## testunit-repro-gh158: Reproduce GH-158 (keyfactor_certificate_store sending a Secret
+## property, such as a jsonencode()d ServerPassword, to Command as a bare string instead of
+## {"value":{"SecretValue":"..."}}, which Command 25.1.1 rejects) by temporarily patching
+## buildStoreProperties back to sending every value bare, confirming the regression tests
+## FAIL, then restoring the fix. The tests run the real Create and Update against an
+## in-process fake Command: no network, no lab. A scoped sed patch is used because the
+## regression (commit 7612b90) predates the helper the fix introduced.
+testunit-repro-gh158:
+	@echo "==> Reproducing GH-158: patching buildStoreProperties back to bare strings (buggy)"
+	sed -i.bak \
+	  -e 's/secretNames := secretStorePropertyNames(csType)/secretNames := map[string]bool{}/' \
+	  -e 's/properties\["ServerUsername"\] = newStoreSecretProperty(plan.ServerUsername.Value)/properties["ServerUsername"] = plan.ServerUsername.Value/' \
+	  -e 's/properties\["ServerPassword"\] = newStoreSecretProperty(plan.ServerPassword.Value)/properties["ServerPassword"] = plan.ServerPassword.Value/' \
+	  keyfactor/resource_keyfactor_certificate_store.go
+	@echo "==> Running the GH-158 regression tests (expected to FAIL on buggy code)"
+	-go test ./keyfactor/ -run "TestUnitCertificateStore_GH158|TestUnitCertificateStore_SecretProperties_WireShape" -v -count=1 -timeout 5m
+	@echo "==> Restoring fixed resource_keyfactor_certificate_store.go"
+	mv keyfactor/resource_keyfactor_certificate_store.go.bak keyfactor/resource_keyfactor_certificate_store.go
+	@echo "==> Re-running tests on fixed code (expected to PASS)"
+	go test ./keyfactor/ -run "TestUnitCertificateStore_GH158|TestUnitCertificateStore_SecretProperties_WireShape" -v -count=1 -timeout 5m
+
 # Re-record ALL unit test cassettes (requires lab connection and Command v25+ for enrollment-pattern).
 # This is the primary target to run when the Command API changes break existing cassettes.
 testunit-record-all:
@@ -556,6 +577,28 @@ api-probe-removal-methods:
 	set -a && . $(KEYFACTOR_ENV_FILE) && set +a && \
 	KEYFACTOR_K8S_CREDENTIALS_FILE=$(DEPLOY_K8S_CREDENTIALS_FILE) KEYFACTOR_K8S_IN_CLUSTER_AUTH=$(if $(DEPLOY_K8S_CREDENTIALS_FILE),,1) PROBE_REMOVAL_METHODS=1 PROBE_CASE=$(PROBE_CASE) TF_ACC=1 \
 	go test ./keyfactor/ -run '^TestProbe_RemovalMethods$$' -v -count=1 -timeout 120m
+
+# Investigation probe (not a test), GH-158: which shapes does Command accept for the ServerPassword (and ServerUsername,
+# and the top-level store Password) of a certificate store when the value is a PAM reference rather than a plain
+# password? Creates two throwaway PAM providers of the lab's CyberArk provider type (remote and local) and throwaway
+# K8S stores that are never approved nor assigned to an orchestrator (tf-int-test-gh158-*), sends each shape to POST
+# and PUT /CertificateStores the way the provider's go client does (Properties is a JSON string), and records as
+# "PROBE" lines the HTTP status, Command's answer and what a GET returns afterwards. The values are made up. All of it
+# is deleted again and each delete is verified by a GET; a PAM provider that could not be deleted fails the run.
+#   KEYFACTOR_ENV_FILE is REQUIRED: there is no default lab. The agent is the first approved one with K8SCluster
+#   (pin one with KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID=<guid>); the full go test log is PROBE_LOG.
+#   PROBE_CASES=<regexp on the case names, e.g. '^(F|L|M)_'> runs only those cases (each store delete takes a while on
+#   a lab with high latency, so a narrow run is much faster); the case names are in probe_store_server_password_test.go.
+#   The case S_put_without_serverpassword runs only when PROBE_CASES names it, because it leaves a PAM provider behind that
+#   cannot be deleted afterwards (Command keeps the dropped reference's instance values; see the test file).
+#   make api-probe-store-server-password KEYFACTOR_ENV_FILE=~/.env_kfclab
+PROBE_LOG ?= $(or $(TMPDIR),/tmp)/api-probe-store-server-password.log
+api-probe-store-server-password:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-probe-store-server-password: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	@set -a && . $(KEYFACTOR_ENV_FILE) && set +a && \
+	PROBE_STORE_SERVER_PASSWORD=1 go test ./keyfactor/ -run '^TestProbe_StoreServerPassword$$' -v -count=1 -timeout 20m > "$(PROBE_LOG)" 2>&1; RC=$$?; \
+	grep -E 'PROBE|^(--- |FAIL|ok |PASS|panic)' "$(PROBE_LOG)" | sed -E 's/^ *[A-Za-z_0-9]+\.go:[0-9]+: //'; \
+	echo "full log: $(PROBE_LOG)"; exit $$RC
 
 # Read-only: the certificate stores of a lab that have NO inventory schedule (none of Interval, Daily, ExactlyOnce,
 # Immediate), with their store type, client machine, orchestrator agent and whether an agent is assigned. Nothing is
@@ -919,6 +962,63 @@ api-delete-store-raw:
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
 		-H "Authorization: Bearer $$TOKEN"
+
+# Read-only: GET any Command API path (relative to the API root, query string allowed) and print the body through a jq
+# filter. Meant for looking at one object or at the Swagger document without a throwaway curl. Credentials reach curl
+# through KF_CURL_AUTH (never on the command line); a non-2xx answer prints Command's body and exits non-zero.
+#   KEYFACTOR_ENV_FILE is REQUIRED: there is no default lab. API_PATH is required; API_JQ defaults to '.'.
+#   make api-get-raw API_PATH='CertificateStores/<guid>' KEYFACTOR_ENV_FILE=~/.env_kfclab
+#   make api-get-raw API_PATH='PamProviders' API_JQ='[.[] | {Id, Name, Remote}]' KEYFACTOR_ENV_FILE=~/.env_kfclab
+# The Swagger (OpenAPI 3) document is API_PATH=swagger/v1/swagger.json; save it to a file (stdout) and query that, it is
+# 1.5 MB. A "$" in API_JQ must be written "$$" on the make command line (make expands it before jq sees it).
+API_PATH ?=
+API_JQ ?= .
+export API_JQ
+api-get-raw:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-get-raw: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	@if [ -z "$(API_PATH)" ]; then echo "Usage: make api-get-raw API_PATH=<path below the API root> [API_JQ=<jq filter>] KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
+	@. $(KEYFACTOR_ENV_FILE) && \
+	$(KF_CURL_AUTH) \
+	URL="https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-KeyfactorAPI}/$(API_PATH)" && \
+	RESPFILE=$$(mktemp) && \
+	HTTP_STATUS=$$(curl -s $$CURL_TLS -o "$$RESPFILE" -w "%{http_code}" "$$URL" \
+		-H "x-keyfactor-requested-with: APIClient" \
+		-H "x-keyfactor-api-version: 1" \
+		-K "$$KFCFG") && \
+	echo "HTTP_STATUS: $$HTTP_STATUS" >&2 && \
+	case "$$HTTP_STATUS" in \
+		2??) jq "$$API_JQ" "$$RESPFILE"; RC=$$?;; \
+		*) echo "api-get-raw: GET $$URL failed with HTTP $$HTTP_STATUS. Response body:" >&2; cat "$$RESPFILE" >&2; RC=22;; \
+	esac; \
+	rm -f "$$RESPFILE" "$$KFCFG"; exit $$RC
+
+# Send one request with a JSON body from stdin to any Command API path: for experiments the typed targets above do not
+# cover. The HTTP status goes to stderr, the body (through jq when it is JSON) to stdout; a non-2xx answer exits non-zero.
+# Credentials reach curl through KF_CURL_AUTH. It changes the lab for any method but GET: name what you create
+# (tf-int-test-*) and delete it again. KEYFACTOR_ENV_FILE is REQUIRED: there is no default lab.
+#   jq -n '{...}' | make api-send-raw API_METHOD=POST API_PATH=CertificateStores KEYFACTOR_ENV_FILE=~/.env_kfclab
+#   make api-send-raw API_METHOD=DELETE API_PATH=CertificateStores/<guid> KEYFACTOR_ENV_FILE=~/.env_kfclab
+API_METHOD ?= POST
+api-send-raw:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-send-raw: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	@if [ -z "$(API_PATH)" ]; then echo "Usage: [<json body> |] make api-send-raw API_METHOD=POST|PUT|DELETE API_PATH=<path below the API root> KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
+	@. $(KEYFACTOR_ENV_FILE) && \
+	$(KF_CURL_AUTH) \
+	RESPFILE=$$(mktemp) && BODYFILE=$$(mktemp) && \
+	if [ "$(API_METHOD)" = "DELETE" ] || [ "$(API_METHOD)" = "GET" ]; then : > "$$BODYFILE"; else cat > "$$BODYFILE"; fi && \
+	HTTP_STATUS=$$(curl -s $$CURL_TLS -o "$$RESPFILE" -w "%{http_code}" -X "$(API_METHOD)" \
+		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-KeyfactorAPI}/$(API_PATH)" \
+		-H "x-keyfactor-requested-with: APIClient" \
+		-H "x-keyfactor-api-version: 1" \
+		-H "Content-Type: application/json" \
+		-K "$$KFCFG" \
+		$$([ -s "$$BODYFILE" ] && echo "--data-binary @$$BODYFILE")) && \
+	echo "HTTP_STATUS: $$HTTP_STATUS" >&2 && \
+	case "$$HTTP_STATUS" in \
+		2??) if [ -s "$$RESPFILE" ]; then jq . "$$RESPFILE" 2>/dev/null || cat "$$RESPFILE"; fi; RC=0;; \
+		*) echo "api-send-raw: $(API_METHOD) $(API_PATH) failed with HTTP $$HTTP_STATUS. Response body:" >&2; cat "$$RESPFILE" >&2; RC=22;; \
+	esac; \
+	rm -f "$$RESPFILE" "$$BODYFILE" "$$KFCFG"; exit $$RC
 
 # ---------------------------------------------------------------------------
 # Certificate Store Type API debugging targets

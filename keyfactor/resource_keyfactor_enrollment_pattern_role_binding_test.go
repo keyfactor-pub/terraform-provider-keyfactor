@@ -95,14 +95,16 @@ func TestIntKeyfactorEnrollmentPatternRoleBindingResource(t *testing.T) {
 					resource.TestCheckResourceAttr(bindingPath, "role_name", roleName),
 				),
 			},
-			// Step 2: import by composite key "<patternName>:<roleName>" and
-			// verify the state round-trip matches.
+			// Step 2: import by composite key "<patternName>//<roleName>" and
+			// verify the state round-trip matches. (The delimiter has been "//"
+			// since a8c4582, which moved it off ":" so a pattern name containing a
+			// colon is not ambiguous.)
 			{
 				ResourceName:      bindingPath,
 				ImportState:       true,
 				ImportStateVerify: true,
 				ImportStateIdFunc: func(*terraform.State) (string, error) {
-					return patternName + ":" + roleName, nil
+					return patternName + "//" + roleName, nil
 				},
 			},
 		},

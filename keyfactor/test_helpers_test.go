@@ -2041,6 +2041,7 @@ resource "keyfactor_certificate" "test" {
   certificate_authority  = "%s"
   certificate_template   = "%s"
   key_password           = "Tftest123456"
+  use_cn_as_friendly_name          = false
   dns_sans               = ["%s"]%s
 }
 `, cn, ca, templateName, cn, formatLine)
@@ -2090,6 +2091,7 @@ resource "keyfactor_certificate" "test" {
   common_name          = "%s"
   certificate_template = "%s"
   key_password         = "Tftest123456"
+  use_cn_as_friendly_name          = false
 }
 `, cn, templateName)
 }
@@ -2122,6 +2124,7 @@ resource "keyfactor_certificate" "test" {
   certificate_authority            = "%s"
   certificate_enrollment_pattern   = "%s"
   key_password                     = "Tftest123456"%s
+  use_cn_as_friendly_name          = false
 }
 `, cn, ca, enrollmentPattern, formatLine)
 }
@@ -2137,6 +2140,7 @@ resource "keyfactor_certificate" "test" {
   certificate_template             = "%s"
   certificate_enrollment_pattern   = "%s"
   key_password                     = "Tftest123456"
+  use_cn_as_friendly_name          = false
 }
 `, cn, ca, templateName, enrollmentPattern)
 }
@@ -2729,6 +2733,7 @@ resource "keyfactor_certificate" "test" {
   certificate_authority  = "%s"
   certificate_template   = "%s"
   key_password           = "Tftest123456"%s
+  use_cn_as_friendly_name          = false
 }
 `, cn, ca, templateName, extra)
 }
@@ -3266,6 +3271,7 @@ resource "keyfactor_certificate" "test" {
   certificate_template  = %q
   certificate_format    = "PEM"
   key_password          = "Tftest123456"
+  use_cn_as_friendly_name          = false
   dns_sans              = %s
   ip_sans               = %s
   uri_sans              = %s
@@ -3283,6 +3289,7 @@ resource "keyfactor_certificate" "test" {
   certificate_enrollment_pattern = %q
   certificate_format       = "PEM"
   key_password             = "Tftest123456"
+  use_cn_as_friendly_name          = false
   dns_sans                 = %s
   ip_sans                  = %s
   uri_sans                 = %s
@@ -3300,6 +3307,7 @@ resource "keyfactor_certificate" "test" {
   certificate_template  = %q
   certificate_format    = "PEM"
   key_password          = "Tftest123456"
+  use_cn_as_friendly_name          = false
   locality              = %q
   organization          = %q
   state                 = %q
@@ -3321,6 +3329,7 @@ resource "keyfactor_certificate" "test" {
   certificate_enrollment_pattern = %q
   certificate_format       = "PEM"
   key_password             = "Tftest123456"
+  use_cn_as_friendly_name          = false
   locality                 = %q
   organization             = %q
   state                    = %q
@@ -3378,6 +3387,7 @@ resource "keyfactor_certificate" "test" {
   certificate_template  = %q
   certificate_format    = "PEM"
   key_password          = "Tftest123456"
+  use_cn_as_friendly_name          = false
   metadata              = %s
 }
 `, cn, ca, templateName, hclMetadataMap(metadata))
@@ -3393,6 +3403,7 @@ resource "keyfactor_certificate" "test" {
   certificate_enrollment_pattern = %q
   certificate_format             = "PEM"
   key_password                   = "Tftest123456"
+  use_cn_as_friendly_name          = false
   metadata                       = %s
 }
 `, cn, ca, enrollmentPattern, hclMetadataMap(metadata))
@@ -3408,6 +3419,7 @@ resource "keyfactor_certificate" "test" {
   certificate_enrollment_pattern = %q
   certificate_format             = "PEM"
   key_password                   = "Tftest123456"
+  use_cn_as_friendly_name          = false
   metadata                       = %s
 }
 `, cn, enrollmentPattern, hclMetadataMap(metadata))
@@ -3507,6 +3519,7 @@ resource "keyfactor_certificate" "test" {
   certificate_authority          = %q
   certificate_enrollment_pattern = %q
   key_password                   = "Tftest123456"%s
+  use_cn_as_friendly_name          = false
 }
 `, cn, ca, enrollmentPattern, extra)
 }
@@ -3531,6 +3544,7 @@ resource "keyfactor_certificate" "test" {
   common_name                    = %q
   certificate_enrollment_pattern = %q
   key_password                   = "Tftest123456"%s
+  use_cn_as_friendly_name          = false
 }
 `, cn, enrollmentPattern, extra)
 }

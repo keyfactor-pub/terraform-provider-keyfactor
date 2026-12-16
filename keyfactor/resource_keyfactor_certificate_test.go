@@ -3334,6 +3334,7 @@ resource "keyfactor_certificate" "test" {
   certificate_authority            = "%s"
   certificate_enrollment_pattern   = "%s"
   key_password                     = "Tftest123456"%s
+  use_cn_as_friendly_name          = false
 }
 `, cn, ca, enrollmentPattern, collectionLine)
 	}
@@ -3343,6 +3344,7 @@ resource "keyfactor_certificate" "test" {
   certificate_authority            = "%s"
   certificate_template             = "%s"
   key_password                     = "Tftest123456"%s
+  use_cn_as_friendly_name          = false
 }
 `, cn, ca, templateName, collectionLine)
 }

@@ -55,6 +55,28 @@ data "keyfactor_role" "owner" {
   name = var.owner_role_name
 }
 
+# ---------------------------------------------------------------------------
+# The demo's own spare role. A role that is neither the bootstrap role
+# (associated_role_name) nor the default binding role (binding_role_name) is
+# needed for two steps, and the demo creates it instead of looking for one in
+# the lab (Command 26 ships with only InstanceAdmin and Administrator):
+#
+#   lab-update              switches the role binding from binding_role_name to
+#                           this role (binding_use_spare_role = true), then back
+#   lab-ignore-changes-race binds it as the second binding
+#                           (second_binding_use_spare_role = true) and removes
+#                           that binding again in the same apply that updates the
+#                           pattern
+#
+# It grants one read permission only and is destroyed with the demo, after the
+# bindings that reference it.
+# ---------------------------------------------------------------------------
+resource "keyfactor_role" "spare" {
+  name        = "EnrollmentPatternDemoSpare${var.suffix}"
+  description = "Terraform-managed spare role (enrollment_pattern_demo role-binding update and ignore_changes race steps)"
+  permissions = ["Certificates:Read"]
+}
+
 data "keyfactor_certificate_authority" "restrict" {
   identifier = var.ca_name
 }
@@ -128,8 +150,9 @@ resource "keyfactor_enrollment_pattern" "demo" {
 # keyfactor_enrollment_pattern_role_binding is the non-authoritative,
 # additive resource for role membership (GCP iam_member analog). It adds
 # exactly one role to the pattern's membership without touching any other
-# roles. This resource manages var.binding_role_name, which is a different
-# role from the bootstrap role in associated_role_names above.
+# roles. This resource manages var.binding_role_name (or, while lab-update
+# exercises the in-place change, the demo's own keyfactor_role.spare), which is
+# a different role from the bootstrap role in associated_role_names above.
 #
 # Each binding is independently importable by composite key
 # "<pattern_name>//<role_name>", and concurrent creates/deletes are safe
@@ -143,7 +166,7 @@ resource "keyfactor_enrollment_pattern" "demo" {
 # ---------------------------------------------------------------------------
 resource "keyfactor_enrollment_pattern_role_binding" "demo" {
   enrollment_pattern_name = keyfactor_enrollment_pattern.demo.name
-  role_name               = data.keyfactor_role.binding.name
+  role_name               = var.binding_use_spare_role ? keyfactor_role.spare.name : data.keyfactor_role.binding.name
 }
 
 # Optional second binding for the lab-ignore-changes-race scenario (PR #219
@@ -152,10 +175,10 @@ resource "keyfactor_enrollment_pattern_role_binding" "demo" {
 # the pattern must leave the role removed (the pattern's PUT must not resurrect
 # it from the refresh-time plan).
 resource "keyfactor_enrollment_pattern_role_binding" "second" {
-  count = var.second_binding_role_name != "" ? 1 : 0
+  count = var.second_binding_use_spare_role ? 1 : 0
 
   enrollment_pattern_name = keyfactor_enrollment_pattern.demo.name
-  role_name               = var.second_binding_role_name
+  role_name               = keyfactor_role.spare.name
 }
 
 # ---------------------------------------------------------------------------
@@ -166,6 +189,11 @@ data "keyfactor_enrollment_pattern" "demo" {
   identifier = keyfactor_enrollment_pattern.demo.name
 
   depends_on = [keyfactor_enrollment_pattern.demo]
+}
+
+output "spare_role_name" {
+  description = "Name of the demo's own spare role (keyfactor_role.spare); the targets that bind it read it from here."
+  value       = keyfactor_role.spare.name
 }
 
 output "pattern_id" {

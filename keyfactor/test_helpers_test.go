@@ -239,26 +239,48 @@ type caTenant struct {
 	ConfigurationTenant string
 }
 
+// caNameTokens returns the lowercase alphanumeric words of s that are at least three characters long.
+func caNameTokens(s string) map[string]bool {
+	tokens := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9')
+	}) {
+		if len(w) >= 3 {
+			tokens[w] = true
+		}
+	}
+	return tokens
+}
+
 // pickCAForTenant returns the logical name of a CA whose ConfigurationTenant is tenant (case-insensitive), and
-// whether there is one. preferred wins when it has that tenant, so a default that already fits is kept; else
-// the first CA of the tenant in the given order. An empty tenant matches nothing: there is nothing to match.
-func pickCAForTenant(cas []caTenant, tenant, preferred string) (string, bool) {
+// whether there is one. An empty tenant matches nothing: there is nothing to match.
+//
+// A tenant can hold several CAs, and Command's API does not say which of them has a template mapping for the
+// template (the gateway holds it): enrolling through the wrong one fails with "CA 'OpenBao PKI' does not have a
+// template mapping for certificate profile 'lab-root-role'". So among the CAs of the tenant the one whose name
+// shares the most words with hint (the pattern and template names: "OpenBao Root CA" for "AnyCA
+// (lab-root-role)") wins; on a tie preferred wins when it is one of them, else the first in the given order.
+func pickCAForTenant(cas []caTenant, tenant, preferred, hint string) (string, bool) {
 	if tenant == "" {
 		return "", false
 	}
-	first := ""
+	hintTokens := caNameTokens(hint)
+	best, bestScore := "", -1
 	for _, c := range cas {
 		if !strings.EqualFold(c.ConfigurationTenant, tenant) || c.LogicalName == "" {
 			continue
 		}
-		if preferred != "" && c.LogicalName == preferred {
-			return c.LogicalName, true
+		score := 0
+		for w := range caNameTokens(c.LogicalName) {
+			if hintTokens[w] {
+				score++
+			}
 		}
-		if first == "" {
-			first = c.LogicalName
+		if score > bestScore || (score == bestScore && preferred != "" && c.LogicalName == preferred) {
+			best, bestScore = c.LogicalName, score
 		}
 	}
-	return first, first != ""
+	return best, best != ""
 }
 
 // discoverCAForEnrollmentPattern is discoverCA for a test that enrolls through an enrollment pattern (or the
@@ -271,7 +293,7 @@ func pickCAForTenant(cas []caTenant, tenant, preferred string) (string, bool) {
 // defaultCA is what discoverCA returned and is kept when the KEYFACTOR_CERTIFICATE_CA_DOMAIN / _NAME override
 // is set (the override wins), when there is no pattern, when the template reports no tenant (a single-backend
 // lab), or when no CA of the tenant can be found (logged; the enrollment then fails with Command's own error).
-// A CA the pattern restricts to is preferred, then defaultCA if it fits, then the first CA of the tenant.
+// A CA the pattern restricts to is preferred; within a tenant the CA whose name best matches the pattern and template names wins (pickCAForTenant), then defaultCA if it fits, then the first CA of the tenant.
 func discoverCAForEnrollmentPattern(t *testing.T, client *api.Client, defaultCA, patternName string) string {
 	t.Helper()
 
@@ -322,6 +344,8 @@ func chooseCAForEnrollmentPattern(
 		return defaultCA
 	}
 	tenant := pattern.Template.ConfigurationTenant
+	// The pattern and template names say which of the tenant's CAs maps the template (see pickCAForTenant).
+	hint := strings.Join([]string{pattern.Name, pattern.Template.TemplateName, pattern.Template.CommonName}, " ")
 
 	// A pattern that restricts its CAs says which CAs it accepts.
 	if pattern.RestrictCAs {
@@ -329,7 +353,7 @@ func chooseCAForEnrollmentPattern(
 		for _, c := range pattern.CertificateAuthorities {
 			restricted = append(restricted, caTenant{LogicalName: c.LogicalName, ConfigurationTenant: c.ConfigurationTenant})
 		}
-		if name, ok := pickCAForTenant(restricted, tenant, defaultCA); ok {
+		if name, ok := pickCAForTenant(restricted, tenant, defaultCA, hint); ok {
 			logf("CA %s matches the configuration tenant %q of enrollment pattern %q (restricted CAs)", name, tenant, patternName)
 			return name
 		}
@@ -340,7 +364,7 @@ func chooseCAForEnrollmentPattern(
 		logf("Warning: could not list certificate authorities to match the tenant %q (%s); keeping CA %s", tenant, err, defaultCA)
 		return defaultCA
 	}
-	name, ok := pickCAForTenant(cas, tenant, defaultCA)
+	name, ok := pickCAForTenant(cas, tenant, defaultCA, hint)
 	if !ok {
 		logf("Warning: no CA has the configuration tenant %q of enrollment pattern %q; keeping CA %s", tenant, patternName, defaultCA)
 		return defaultCA

@@ -31,39 +31,58 @@ func TestUnitPickCAForTenant(t *testing.T) {
 	}
 
 	t.Run("the first CA of the tenant, not the first CA of the lab (the reported failure)", func(t *testing.T) {
-		name, ok := pickCAForTenant(lab, "openbao", "Lab-EJBCA-Int-CA")
+		name, ok := pickCAForTenant(lab, "openbao", "Lab-EJBCA-Int-CA", "")
 		assert.True(t, ok)
 		assert.Equal(t, "OpenBao PKI", name)
 	})
 	t.Run("a default that already fits is kept", func(t *testing.T) {
-		name, ok := pickCAForTenant(lab, "openbao", "OpenBao Root CA")
+		name, ok := pickCAForTenant(lab, "openbao", "OpenBao Root CA", "")
 		assert.True(t, ok)
 		assert.Equal(t, "OpenBao Root CA", name)
 	})
 	t.Run("the default of another tenant is not kept", func(t *testing.T) {
-		name, ok := pickCAForTenant(lab, "ejbca", "OpenBao PKI")
+		name, ok := pickCAForTenant(lab, "ejbca", "OpenBao PKI", "")
 		assert.True(t, ok)
 		assert.Equal(t, "Lab-EJBCA-Int-CA", name)
 	})
 	t.Run("tenant match ignores case", func(t *testing.T) {
-		name, ok := pickCAForTenant(lab, "OpenBao", "")
+		name, ok := pickCAForTenant(lab, "OpenBao", "", "")
 		assert.True(t, ok)
 		assert.Equal(t, "OpenBao PKI", name)
 	})
 	t.Run("no CA of the tenant", func(t *testing.T) {
-		_, ok := pickCAForTenant(lab, "does-not-exist", "Lab-EJBCA-Int-CA")
+		_, ok := pickCAForTenant(lab, "does-not-exist", "Lab-EJBCA-Int-CA", "")
 		assert.False(t, ok)
 	})
 	t.Run("an empty tenant matches nothing, even a CA without a tenant", func(t *testing.T) {
-		_, ok := pickCAForTenant([]caTenant{{LogicalName: "plain-ca"}}, "", "plain-ca")
+		_, ok := pickCAForTenant([]caTenant{{LogicalName: "plain-ca"}}, "", "plain-ca", "")
 		assert.False(t, ok, "nothing to match: the caller keeps the default CA")
 	})
 	t.Run("a CA without a name is never picked", func(t *testing.T) {
-		_, ok := pickCAForTenant([]caTenant{{LogicalName: "", ConfigurationTenant: "openbao"}}, "openbao", "")
+		_, ok := pickCAForTenant([]caTenant{{LogicalName: "", ConfigurationTenant: "openbao"}}, "openbao", "", "")
 		assert.False(t, ok)
 	})
+	t.Run("the CA whose name matches the template wins over the first of the tenant (CA 'OpenBao PKI' has no mapping for lab-root-role)", func(t *testing.T) {
+		name, ok := pickCAForTenant(lab, "openbao", "Lab-EJBCA-Int-CA", "Lab - AnyCA (lab-root-role) AnyCA (lab-root-role) AnyCA_lab-root-role")
+		assert.True(t, ok)
+		assert.Equal(t, "OpenBao Root CA", name)
+	})
+	t.Run("no name matches: the default if it is one of the tenant's, else the first", func(t *testing.T) {
+		hint := "Lab - AnyCA (lab-role) AnyCA (lab-role) AnyCA_lab-role"
+		name, _ := pickCAForTenant(lab, "openbao", "OpenBao Root CA", hint)
+		assert.Equal(t, "OpenBao Root CA", name)
+		name, _ = pickCAForTenant(lab, "openbao", "Lab-EJBCA-Int-CA", hint)
+		assert.Equal(t, "OpenBao PKI", name)
+	})
+	t.Run("a better name match beats the preferred default", func(t *testing.T) {
+		name, _ := pickCAForTenant(lab, "openbao", "OpenBao PKI", "AnyCA (lab-root-role)")
+		assert.Equal(t, "OpenBao Root CA", name)
+	})
+	t.Run("short words and case do not count", func(t *testing.T) {
+		assert.Equal(t, map[string]bool{"root": true, "openbao": true}, caNameTokens("OpenBao ROOT CA #1"))
+	})
 	t.Run("no CAs", func(t *testing.T) {
-		_, ok := pickCAForTenant(nil, "openbao", "")
+		_, ok := pickCAForTenant(nil, "openbao", "", "")
 		assert.False(t, ok)
 	})
 }
@@ -95,7 +114,7 @@ func TestUnitChooseCAForEnrollmentPattern(t *testing.T) {
 	const labDefault = "Lab-EJBCA-Int-CA"
 
 	t.Run("a pattern of another tenant than the default CA gets a CA of its own tenant (the reported failure)", func(t *testing.T) {
-		assert.Equal(t, "OpenBao PKI",
+		assert.Equal(t, "OpenBao Root CA",
 			chooseCAForEnrollmentPattern(noLogs, patterns, "Lab - AnyCA (lab-root-role)", labDefault, listLab))
 	})
 	t.Run("a pattern of the default CA's tenant keeps the default", func(t *testing.T) {

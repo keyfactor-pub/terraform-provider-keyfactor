@@ -101,6 +101,14 @@ func (r resourceOAuthSecurityRoleClaimAssociation) Read(
 		tflog.Debug(ctx, fmt.Sprintf("HTTP Status code: %d", httpReq.StatusCode))
 	}
 
+	if remoteState == nil {
+		response.Diagnostics.Append(nilAPIResponseDiagnostics(
+			"Unknown OAuth security role error.",
+			fmt.Sprintf("fetching OAuth security role ID %d", roleId),
+		)...)
+		return
+	}
+
 	// See if the claim is associated with the role
 	remoteClaimFound := false
 	for _, claim := range remoteState.Claims {
@@ -179,6 +187,13 @@ func (r resourceOAuthSecurityRoleClaimAssociation) Delete(
 			)
 			return reconcileFatal, nil, 0
 		}
+		if remoteState == nil {
+			response.Diagnostics.Append(nilAPIResponseDiagnostics(
+				"Unknown OAuth security role error.",
+				fmt.Sprintf("fetching OAuth security role ID %d", roleId),
+			)...)
+			return reconcileFatal, nil, 0
+		}
 
 		if !oauthRoleHasClaim(remoteState, claimId) {
 			// Already removed (either a prior attempt's PUT stuck, or someone
@@ -236,6 +251,13 @@ func (r resourceOAuthSecurityRoleClaimAssociation) Delete(
 				"Unknown OAuth security role error.",
 				fmt.Sprintf("Unknown error while trying to verify removal of claim ID %d from OAuth security role ID %d from Keyfactor. ", claimId, roleId)+err.Error(),
 			)
+			return reconcileFatal, nil, 0
+		}
+		if verifyState == nil {
+			response.Diagnostics.Append(nilAPIResponseDiagnostics(
+				"Unknown OAuth security role error.",
+				fmt.Sprintf("verifying removal of claim ID %d from OAuth security role ID %d", claimId, roleId),
+			)...)
 			return reconcileFatal, nil, 0
 		}
 
@@ -315,25 +337,24 @@ func (r resourceOAuthSecurityRoleClaimAssociation) Create(
 		return
 	}
 
-	provider := *remoteClaimState.Provider
-	claimTypeEnum, err := v2.ParseCSSCMSCoreEnumsClaimType(*remoteClaimState.ClaimType.Get())
-
-	if err != nil {
-		response.Diagnostics.AddError(
-			"Error creating security identity.",
-			"Could not create identity role claim association, error parsing claim type "+err.Error(),
-		)
+	// The claim definition to add. Built once, since it doesn't change
+	// across reconcile attempts. Command leaves optional fields of the claim
+	// out in some configurations (see oauthClaimRequestFromFields): a claim
+	// without a claim type or value is an error and nothing is sent.
+	var providerAuthScheme *string
+	if remoteClaimState.Provider != nil {
+		providerAuthScheme = remoteClaimState.Provider.AuthenticationScheme.Get()
+	}
+	claimToAdd, ok := oauthClaimRequestFromFields(
+		&response.Diagnostics, claimId,
+		remoteClaimState.ClaimType.Get(), remoteClaimState.ClaimValue.Get(), remoteClaimState.Description.Get(),
+		remoteClaimState.Provider != nil, providerAuthScheme,
+		oauthClaimToAddWording,
+	)
+	if !ok {
 		return
 	}
-
-	// The claim definition to add. Built once, since it doesn't change
-	// across reconcile attempts.
-	temp := v2.SecurityRoleClaimDefinitionsRoleClaimDefinitionRequest{
-		ClaimType:                    *claimTypeEnum,
-		ClaimValue:                   *remoteClaimState.ClaimValue.Get(),
-		ProviderAuthenticationScheme: *provider.AuthenticationScheme.Get(),
-		Description:                  *remoteClaimState.Description.Get(),
-	}
+	temp := *claimToAdd
 
 	// GET-modify-PUT-verify retry loop: see reconcileWithRetry in helpers.go
 	// for why this is necessary (Command's role PUT has no optimistic-
@@ -356,6 +377,13 @@ func (r resourceOAuthSecurityRoleClaimAssociation) Create(
 					fmt.Sprintf("Unknown error while trying to read OAuth security role ID %d from Keyfactor. Read failed. ", roleId)+err.Error(),
 				)
 			}
+			return reconcileFatal, nil, 0
+		}
+		if remoteRoleState == nil {
+			response.Diagnostics.Append(nilAPIResponseDiagnostics(
+				"Unknown OAuth security role error.",
+				fmt.Sprintf("fetching OAuth security role ID %d", roleId),
+			)...)
 			return reconcileFatal, nil, 0
 		}
 
@@ -413,6 +441,13 @@ func (r resourceOAuthSecurityRoleClaimAssociation) Create(
 				"Unknown OAuth security role error.",
 				fmt.Sprintf("Unknown error while trying to verify addition of claim ID %d to OAuth security role ID %d from Keyfactor. ", claimId, roleId)+err.Error(),
 			)
+			return reconcileFatal, nil, 0
+		}
+		if verifyState == nil {
+			response.Diagnostics.Append(nilAPIResponseDiagnostics(
+				"Unknown OAuth security role error.",
+				fmt.Sprintf("verifying addition of claim ID %d to OAuth security role ID %d", claimId, roleId),
+			)...)
 			return reconcileFatal, nil, 0
 		}
 
@@ -503,6 +538,13 @@ func (r resourceOAuthSecurityRoleClaimAssociation) ImportState(
 			"Error reading role",
 			fmt.Sprintf("Could not read OAuth security role ID %d: %s", roleId, err.Error()),
 		)
+		return
+	}
+	if remoteState == nil {
+		response.Diagnostics.Append(nilAPIResponseDiagnostics(
+			"Error reading role",
+			fmt.Sprintf("fetching OAuth security role ID %d", roleId),
+		)...)
 		return
 	}
 

@@ -2169,6 +2169,8 @@ func TestIntKeyfactorCertificateResource_SANs(t *testing.T) {
 		return resource.ComposeAggregateTestCheckFunc(checks...)
 	}
 
+	uriGate := &sanURIStepGate{}
+
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		// EJBCA labs reject the multi-DNS-SAN step ("Wrong number of DNSNAME
@@ -2181,7 +2183,13 @@ func TestIntKeyfactorCertificateResource_SANs(t *testing.T) {
 		// tests adapt to backend limits). Steps 1-7 (DNS and IP SANs, and zero URI SANs) have run and passed by then,
 		// because ErrorCheck only sees an error after the steps before it succeeded; the skip message has the
 		// backend's text.
-		ErrorCheck: skipOnKnownLabConstraint(t, sanLabConstraintPatterns...),
+		//
+		// Some backends do not say why (kfclab's remote Command 25.5.1 gives the CA's generic "invalid custom
+		// extension or certificate policy OIDs" for the same refusal; checked by hand: the same pattern and CA refuse a
+		// PFX enrollment with one URI SAN and accept it without). The generic text is skipped only at the first URI SAN
+		// step and only because the step before it, the same enrollment without URI SANs, passed (uriGate): the CA
+		// accepted that and refused what differs from it by the URI SAN.
+		ErrorCheck: skipOpaqueURISANRefusal(t, uriGate, skipOnKnownLabConstraint(t, sanLabConstraintPatterns...)),
 		Steps: []resource.TestStep{
 			// DNS SANs: 0, 1, 10
 			{
@@ -2215,6 +2223,7 @@ func TestIntKeyfactorCertificateResource_SANs(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet("keyfactor_certificate.test", "id"),
 					resource.TestCheckResourceAttr("keyfactor_certificate.test", "uri_sans.#", "0"),
+					uriGate.armAfterURIFreeStep(),
 				),
 			},
 			{
@@ -2222,6 +2231,7 @@ func TestIntKeyfactorCertificateResource_SANs(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet("keyfactor_certificate.test", "id"),
 					resource.TestCheckResourceAttrSet("keyfactor_certificate.test", "uri_sans.#"),
+					uriGate.disarmOnURIStepPassed(),
 				),
 			},
 			{

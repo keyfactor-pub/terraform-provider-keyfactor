@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestUnitSANLabConstraintPatterns(t *testing.T) {
@@ -40,5 +41,47 @@ func TestUnitSANLabConstraintPatterns(t *testing.T) {
 	})
 	t.Run("no patterns match nothing", func(t *testing.T) {
 		assert.False(t, knownLabConstraintMatches(uriRefusal))
+	})
+}
+
+func TestUnitOpaqueURISANRefusal(t *testing.T) {
+	// remote Command 25.5.1 for the same refusal the OpenBao role words explicitly on v26
+	generic := errors.New("Could not create certificate tf-int-sans-1.example.com on Keyfactor: Unable to enroll for certificate.\n" +
+		"        Step 'Keyfactor-Enroll' failed: The certificate request failed with the reason 'An error occurred while\n" +
+		"        performing the operation. This may be due to invalid custom extension or\n" +
+		"        certificate policy OIDs. Please see CA logs for more information.'.")
+
+	t.Run("the generic refusal counts only once the zero-URI-SAN step passed", func(t *testing.T) {
+		g := &sanURIStepGate{}
+		assert.False(t, opaqueURISANRefusal(generic, g), "no step passed yet: a CA that refuses everything says the same")
+
+		require.NoError(t, g.armAfterURIFreeStep()(nil))
+		assert.True(t, opaqueURISANRefusal(generic, g), "the same enrollment without URI SANs was accepted: the URI SAN is what it refuses")
+	})
+	t.Run("once a URI SAN step passed a later refusal is not this one", func(t *testing.T) {
+		g := &sanURIStepGate{}
+		require.NoError(t, g.armAfterURIFreeStep()(nil))
+		require.NoError(t, g.disarmOnURIStepPassed()(nil))
+		assert.False(t, opaqueURISANRefusal(generic, g), "step 9 or later failing with the generic text is a failure")
+	})
+	t.Run("only the CA's generic text, never another error", func(t *testing.T) {
+		g := &sanURIStepGate{uriFreeStepPassed: true}
+		for _, err := range []error{
+			errors.New("net/http: timeout awaiting response headers"),
+			errors.New("Client.Timeout exceeded while awaiting headers"),
+			errors.New("Invalid Metadata Name: 'Owner'"),
+			errors.New("After applying this test step, the plan was not empty."),
+			nil,
+		} {
+			assert.False(t, opaqueURISANRefusal(err, g), "%v", err)
+		}
+		assert.False(t, opaqueURISANRefusal(generic, nil), "no gate, no skip")
+	})
+	t.Run("everything else goes to the wrapped ErrorCheck", func(t *testing.T) {
+		g := &sanURIStepGate{} // not armed
+		var seen error
+		check := skipOpaqueURISANRefusal(t, g, func(err error) error { seen = err; return err })
+		assert.Equal(t, generic, check(generic), "not armed: the generic text fails the test")
+		assert.Equal(t, generic, seen)
 	})
 }

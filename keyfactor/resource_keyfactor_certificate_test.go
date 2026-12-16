@@ -2796,9 +2796,13 @@ func TestIntKeyfactorCertificateResource_PFX_Metadata(t *testing.T) {
 	res := "keyfactor_certificate.test"
 	var originalID string
 
-	meta1 := map[string]string{"Owner": "tf-meta-owner", "Email-Contact": "test@example.com"}
-	meta2 := map[string]string{"Owner": "tf-meta-owner-updated"}
-	meta3 := map[string]string{}
+	// Lab limit (v2.10 decision: the integration tests adapt to lab limits): the test hardcoded the metadata field
+	// "Owner" and the lab only has the fields its administrators configured (kfclab: Email-Contact alone, so
+	// enrolling with Owner fails with "Invalid Metadata Name: 'Owner'"). The fields are discovered; on a lab with
+	// Owner and Email-Contact they are the original two and the steps and assertions are the original ones. Skips
+	// when the lab has no field a test can set.
+	md := discoverCertMetadata(t, client, "tf-meta-owner", "test@example.com")
+	meta1, meta2, meta3 := md.Create, md.Update, md.Remove
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -2809,9 +2813,7 @@ func TestIntKeyfactorCertificateResource_PFX_Metadata(t *testing.T) {
 					metaIDStabilityCheck(res, &originalID),
 					resource.TestCheckResourceAttrSet(res, "serial_number"),
 					resource.TestCheckResourceAttrSet(res, "certificate_pem"),
-					resource.TestCheckResourceAttr(res, "metadata.%", "2"),
-					resource.TestCheckResourceAttr(res, "metadata.Owner", "tf-meta-owner"),
-					resource.TestCheckResourceAttr(res, "metadata.Email-Contact", "test@example.com"),
+					metadataAttrChecks(res, meta1),
 					testCheckCertPEMIsLeaf(res, "certificate_pem"),
 					testCheckCertPEMCommonName(res, "certificate_pem", cn),
 				),
@@ -2820,8 +2822,7 @@ func TestIntKeyfactorCertificateResource_PFX_Metadata(t *testing.T) {
 				Config: certMetadataConfig(enrollmentPattern, templateName, ca, cn, meta2),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					metaIDStabilityCheck(res, &originalID),
-					resource.TestCheckResourceAttr(res, "metadata.%", "1"),
-					resource.TestCheckResourceAttr(res, "metadata.Owner", "tf-meta-owner-updated"),
+					metadataAttrChecks(res, meta2),
 				),
 			},
 			{
@@ -2859,9 +2860,13 @@ func TestIntKeyfactorCertificateResource_CSR_Metadata(t *testing.T) {
 	res := "keyfactor_certificate.test_csr"
 	var originalID string
 
-	meta1 := map[string]string{"Owner": "tf-csr-meta-owner", "Email-Contact": "csr-test@example.com"}
-	meta2 := map[string]string{"Owner": "tf-csr-meta-owner-updated"}
-	meta3 := map[string]string{}
+	// Lab limit (v2.10 decision: the integration tests adapt to lab limits): the test hardcoded the metadata field
+	// "Owner" and the lab only has the fields its administrators configured (kfclab: Email-Contact alone, so
+	// enrolling with Owner fails with "Invalid Metadata Name: 'Owner'"). The fields are discovered; on a lab with
+	// Owner and Email-Contact they are the original two and the steps and assertions are the original ones. Skips
+	// when the lab has no field a test can set.
+	md := discoverCertMetadata(t, client, "tf-csr-meta-owner", "csr-test@example.com")
+	meta1, meta2, meta3 := md.Create, md.Update, md.Remove
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -2871,17 +2876,14 @@ func TestIntKeyfactorCertificateResource_CSR_Metadata(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					metaIDStabilityCheck(res, &originalID),
 					resource.TestCheckResourceAttrSet(res, "serial_number"),
-					resource.TestCheckResourceAttr(res, "metadata.%", "2"),
-					resource.TestCheckResourceAttr(res, "metadata.Owner", "tf-csr-meta-owner"),
-					resource.TestCheckResourceAttr(res, "metadata.Email-Contact", "csr-test@example.com"),
+					metadataAttrChecks(res, meta1),
 				),
 			},
 			{
 				Config: testAccCertCSRConfigWithMetadata(templateName, ca, csr, meta2),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					metaIDStabilityCheck(res, &originalID),
-					resource.TestCheckResourceAttr(res, "metadata.%", "1"),
-					resource.TestCheckResourceAttr(res, "metadata.Owner", "tf-csr-meta-owner-updated"),
+					metadataAttrChecks(res, meta2),
 				),
 			},
 			{

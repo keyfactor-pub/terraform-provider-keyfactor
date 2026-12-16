@@ -376,9 +376,14 @@ func chooseCAForEnrollmentPattern(
 }
 
 // discoverEnrollmentPattern returns an enrollment pattern name.
-// Checks KEYFACTOR_ENROLLMENT_PATTERN env var first, then discovers from the lab.
-// Prefers the "Default" pattern if present, then a TemplateDefault pattern that
-// isn't backed by a short-lived "lab-role" issuer (see kfclab note below).
+// Checks KEYFACTOR_ENROLLMENT_PATTERN env var first (no probe: the pin wins), then probes the lab: it enrolls a
+// throwaway CSR through each candidate pattern, in the preference order below, and returns the first one the CA
+// accepts (see test_helpers_enrollment_probe_test.go; the result is cached for the test process). The test is
+// skipped when no pattern is accepted. Candidates are ordered by preference:
+// the "Default" pattern, then a TemplateDefault pattern that isn't backed by a short-lived "lab-role" issuer
+// (kfclab: "Lab - AnyCA (lab-role)" is an OpenBao role whose TTL is short enough that certificates enrolled
+// through it can appear expired (is_expired=true) within the few minutes a test takes), then the other
+// TemplateDefault patterns, then the rest (enrollmentPatternRank).
 // Returns empty string if enrollment patterns are not available (pre-v25).
 func discoverEnrollmentPattern(t *testing.T, client *api.Client) string {
 	t.Helper()
@@ -388,56 +393,7 @@ func discoverEnrollmentPattern(t *testing.T, client *api.Client) string {
 		return name
 	}
 
-	patterns, err := client.GetEnrollmentPatterns()
-	if err != nil {
-		// Enrollment patterns are only available in Command v25+
-		t.Logf("Warning: Failed to list enrollment patterns (may require Command v25+): %s", err)
-		return ""
-	}
-
-	if len(patterns) == 0 {
-		t.Logf("Warning: No enrollment patterns available in the lab")
-		return ""
-	}
-
-	// Prefer the "Default" pattern (case-insensitive match on name containing "default")
-	for _, p := range patterns {
-		if strings.EqualFold(p.Name, "Default Pattern") || strings.EqualFold(p.Name, "Default") {
-			t.Logf("Discovered default enrollment pattern: %s (ID: %d)", p.Name, p.ID)
-			return p.Name
-		}
-	}
-
-	// Among TemplateDefault patterns, avoid short-lived "lab-role" backends: on
-	// kfclab, "Lab - AnyCA (lab-role)" is backed by an OpenBao PKI role with a
-	// TTL short enough that certificates enrolled through it can appear expired
-	// (is_expired=true) within the few minutes a test takes to enroll and read
-	// them back. "Lab - AnyCA (lab-root-role)" (or any other pattern whose name
-	// doesn't contain "lab-role") uses a longer-lived backend and is safe for
-	// tests that assert on certificate validity shortly after enrollment.
-	var fallbackTemplateDefault string
-	var fallbackTemplateDefaultID int
-	for _, p := range patterns {
-		if !p.TemplateDefault {
-			continue
-		}
-		lower := strings.ToLower(p.Name)
-		if strings.Contains(lower, "root") || !strings.Contains(lower, "lab-role") {
-			t.Logf("Discovered enrollment pattern (template default, non-short-lived): %s (ID: %d)", p.Name, p.ID)
-			return p.Name
-		}
-		if fallbackTemplateDefault == "" {
-			fallbackTemplateDefault = p.Name
-			fallbackTemplateDefaultID = p.ID
-		}
-	}
-	if fallbackTemplateDefault != "" {
-		t.Logf("Discovered enrollment pattern (template default): %s (ID: %d)", fallbackTemplateDefault, fallbackTemplateDefaultID)
-		return fallbackTemplateDefault
-	}
-
-	t.Logf("Discovered enrollment pattern: %s (ID: %d)", patterns[0].Name, patterns[0].ID)
-	return patterns[0].Name
+	return discoverEnrollmentPatternByProbe(t, client)
 }
 
 // discoverEnrollmentPatternTemplate returns the template short name associated

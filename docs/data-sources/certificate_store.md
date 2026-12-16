@@ -34,7 +34,7 @@ data "keyfactor_certificate_store" "k8s_cluster_store_lookup" {
 
 ### Optional
 
-- `agent_assigned` (Boolean) Bool indicating if there is an orchestrator assigned to the certificate store.
+- `agent_assigned` (Boolean) Bool indicating if there is an orchestrator assigned to the certificate store, as returned by Command. Command 26 and later assign certificate stores to orchestrator pools rather than to an agent and return `false` here for every store.
 - `application_name` (String) Name of the certificate store's associated application (formerly 'container'). Preferred field as of Keyfactor Command v25.x. Functionally equivalent to `container_name`.
 - `approved` (Boolean) Bool that indicates the approval status of the certificate store.
 - `client_machine` (String) Client machine name; value depends on certificate store type. Required when `id` is not set. See API reference guide
@@ -48,8 +48,8 @@ data "keyfactor_certificate_store" "k8s_cluster_store_lookup" {
 
 ### Read-Only
 
-- `agent_id` (String) String indicating the Keyfactor Command GUID of the orchestrator assigned to the certificate store.
-- `agent_identifier` (String) Keyfactor Command GUID of the orchestrator assigned to the certificate store, as returned by Command (read-only). This is the same value as `agent_id`.
+- `agent_id` (String) String indicating the Keyfactor Command GUID of the orchestrator assigned to the certificate store, as returned by Command. Command 26 and later assign certificate stores to orchestrator pools and do not return the agent of a store, so on Command 26+ this is an empty string.
+- `agent_identifier` (String) Keyfactor Command GUID of the orchestrator assigned to the certificate store, as returned by Command (read-only). This is the same value as `agent_id`, and is an empty string on Command 26 and later, which assign certificate stores to orchestrator pools and do not return the agent of a store.
 - `container_id` (Number) Container identifier of the store's associated certificate store container.
 - `display_name` (String) Display name of the certificate store.
 - `server_password` (String, Sensitive) The password to access the host of the certificate store. In Keyfactor Command this is the `ServerPassword` field found in the store type `Properties`. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.

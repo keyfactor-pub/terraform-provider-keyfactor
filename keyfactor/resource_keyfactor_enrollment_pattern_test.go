@@ -75,27 +75,45 @@ func TestIntKeyfactorEnrollmentPatternResource_Import(t *testing.T) {
 }
 
 // testAccEnrollmentPatternResourceConfig returns a minimal HCL configuration
-// for a keyfactor_enrollment_pattern resource. It creates a supporting
-// keyfactor_oauth_security_role and a keyfactor_enrollment_pattern_role_binding
-// because some Command deployments require at least one associated role when
-// an enrollment pattern exists. Role membership is now managed via the
-// dedicated binding resource rather than the pattern's own schema.
+// for a keyfactor_enrollment_pattern resource, a
+// keyfactor_enrollment_pattern_role_binding for it, and the roles they need.
+//
+// Command rejects an enrollment pattern that has no associated role (400
+// 0xA011000F, "Enrollment Pattern needs to have at least one associated role"),
+// and the binding cannot add one before the pattern exists, so the pattern is
+// created with a bootstrap role that the binding does not touch.
+// lifecycle.ignore_changes hands role membership to the binding resource after
+// that first apply, as terraform/enrollment_pattern_demo does. The pattern
+// references the bootstrap role, so on destroy Terraform deletes the binding,
+// then the pattern, then the roles: the pattern is never left without a role.
 func testAccEnrollmentPatternResourceConfig(patternName, roleName string, templateID int) string {
 	return fmt.Sprintf(`
 data "keyfactor_permission_set" "ep_import_global" {
   name = "Global"
 }
 
+resource "keyfactor_oauth_security_role" "ep_import_bootstrap_role" {
+  name              = "%[1]s-boot"
+  description       = "Created by terraform-provider integration test (bootstrap)"
+  permission_set_id = data.keyfactor_permission_set.ep_import_global.id
+  permissions       = ["/metadata/types/read/"]
+}
+
 resource "keyfactor_oauth_security_role" "ep_import_test_role" {
-  name              = %q
+  name              = %[1]q
   description       = "Created by terraform-provider integration test"
   permission_set_id = data.keyfactor_permission_set.ep_import_global.id
   permissions       = ["/metadata/types/read/"]
 }
 
 resource "keyfactor_enrollment_pattern" "import_test" {
-  name        = %q
-  template_id = %d
+  name                  = %[2]q
+  template_id           = %[3]d
+  associated_role_names = [keyfactor_oauth_security_role.ep_import_bootstrap_role.name]
+
+  lifecycle {
+    ignore_changes = [associated_role_names]
+  }
 }
 
 resource "keyfactor_enrollment_pattern_role_binding" "import_test_binding" {

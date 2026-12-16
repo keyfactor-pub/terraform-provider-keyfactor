@@ -79,19 +79,19 @@ func (r resourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Schema
 			"agent_identifier": {
 				Type:        types.StringType,
 				Required:    true,
-				Description: "Can be either ClientMachine or the Keyfactor Command GUID of the orchestrator to use for managing the certificate store. The agent must support the certificate store type and be approved.",
+				Description: "Can be either ClientMachine or the Keyfactor Command GUID of the orchestrator to use for managing the certificate store. The agent must support the certificate store type and be approved. Once the store is in state the value is kept as configured; refresh, create and update never overwrite it with what Command returns. Command 26 and later assign certificate stores to orchestrator pools and do not return the agent of a store, so after `terraform import` of a store on Command 26+ this attribute is null (it cannot be learned from Command); the next plan shows it changing to the configured value and an apply sets it.",
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"agent_id": {
 				Type:          types.StringType,
 				Computed:      true,
-				Description:   "String indicating the Keyfactor Command GUID of the orchestrator for the created store.",
+				Description:   "String indicating the Keyfactor Command GUID of the orchestrator for the created store, as returned by Command. Command 26 and later assign certificate stores to orchestrator pools and do not return the agent of a store, so on Command 26+ this is an empty string even though the store is managed by the configured `agent_identifier`.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"agent_assigned": {
 				Type:          types.BoolType,
 				Computed:      true,
-				Description:   "Bool indicating if there is an orchestrator assigned to the new certificate store.",
+				Description:   "Bool indicating if there is an orchestrator assigned to the new certificate store, as returned by Command. Command 26 and later assign certificate stores to orchestrator pools rather than to an agent and return `false` here for every store, whatever its `agent_identifier`.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"container_name": {
@@ -375,13 +375,16 @@ func (r resourceCertificateStore) Create(
 			Null:  plan.ContainerID.Null,
 			Value: int64(createStoreResponse.ContainerId),
 		},
-		DisplayName:           types.String{Value: fmt.Sprintf("%s - %s", createStoreResponse.ClientMachine, createStoreResponse.Storepath)},
-		ClientMachine:         types.String{Value: createStoreResponse.ClientMachine},
-		StorePath:             types.String{Value: createStoreResponse.Storepath},
-		StoreType:             plan.StoreType,
-		Approved:              types.Bool{Value: createStoreResponse.Approved},
-		CreateIfMissing:       types.Bool{Value: createStoreResponse.CreateIfMissing},
-		Properties:            plan.Properties,
+		DisplayName:     types.String{Value: fmt.Sprintf("%s - %s", createStoreResponse.ClientMachine, createStoreResponse.Storepath)},
+		ClientMachine:   types.String{Value: createStoreResponse.ClientMachine},
+		StorePath:       types.String{Value: createStoreResponse.Storepath},
+		StoreType:       plan.StoreType,
+		Approved:        types.Bool{Value: createStoreResponse.Approved},
+		CreateIfMissing: types.Bool{Value: createStoreResponse.CreateIfMissing},
+		Properties:      plan.Properties,
+		// agent_id / agent_assigned mirror Command (Command 26+ returns AgentId null and AgentAssigned false
+		// for every store, see agentIdentifierFromImport); agent_identifier is the configured value, never
+		// replaced by what the response carries.
 		AgentId:               types.String{Value: createStoreResponse.AgentId},
 		AgentIdentifier:       plan.AgentIdentifier,
 		AgentAssigned:         types.Bool{Value: createStoreResponse.AgentAssigned},
@@ -446,6 +449,9 @@ func (r resourceCertificateStore) Read(
 		Approved:        types.Bool{Value: sResp.Approved},
 		CreateIfMissing: state.CreateIfMissing,
 		Properties:      state.Properties, //TODO: Parse this w/o special properties included
+		// agent_id / agent_assigned mirror Command (empty / false on Command 26+, which routes stores through
+		// orchestrator pools); agent_identifier stays what the state already holds, so a Command that does not
+		// return the agent can not turn the configured value into a diff.
 		AgentId:         types.String{Value: sResp.AgentId},
 		AgentIdentifier: state.AgentIdentifier,
 		AgentAssigned:   types.Bool{Value: sResp.AgentAssigned},
@@ -799,13 +805,14 @@ func (r resourceCertificateStore) Update(
 			Null:  plan.ContainerID.Null,
 			Value: int64(updateResponse.ContainerId),
 		},
-		DisplayName:           types.String{Value: fmt.Sprintf("%s - %s", updateResponse.ClientMachine, updateResponse.Storepath)},
-		ClientMachine:         types.String{Value: updateResponse.ClientMachine},
-		StorePath:             types.String{Value: updateResponse.Storepath},
-		StoreType:             plan.StoreType,
-		Approved:              types.Bool{Value: updateResponse.Approved},
-		CreateIfMissing:       types.Bool{Value: updateResponse.CreateIfMissing},
-		Properties:            plan.Properties,
+		DisplayName:     types.String{Value: fmt.Sprintf("%s - %s", updateResponse.ClientMachine, updateResponse.Storepath)},
+		ClientMachine:   types.String{Value: updateResponse.ClientMachine},
+		StorePath:       types.String{Value: updateResponse.Storepath},
+		StoreType:       plan.StoreType,
+		Approved:        types.Bool{Value: updateResponse.Approved},
+		CreateIfMissing: types.Bool{Value: updateResponse.CreateIfMissing},
+		Properties:      plan.Properties,
+		// Same rule as Create and Read: agent_id / agent_assigned mirror Command, agent_identifier is the plan's.
 		AgentId:               types.String{Value: updateResponse.AgentId},
 		AgentIdentifier:       plan.AgentIdentifier,
 		AgentAssigned:         types.Bool{Value: updateResponse.AgentAssigned},
@@ -1082,7 +1089,7 @@ func (r resourceCertificateStore) ImportState(
 		CreateIfMissing:       types.Bool{Value: readResponse.CreateIfMissing},
 		Properties:            importedPropsMap,
 		AgentId:               types.String{Value: readResponse.AgentId},
-		AgentIdentifier:       types.String{Value: readResponse.AgentId},
+		AgentIdentifier:       agentIdentifierFromImport(readResponse.AgentId),
 		AgentAssigned:         types.Bool{Value: readResponse.AgentAssigned},
 		DisplayName:           types.String{Value: fmt.Sprintf("%s - %s", readResponse.ClientMachine, readResponse.StorePath)},
 		InventorySchedule:     importedScheduleVal,
@@ -1102,6 +1109,23 @@ func (r resourceCertificateStore) ImportState(
 	if response.Diagnostics.HasError() {
 		return
 	}
+}
+
+// agentIdentifierFromImport is the agent_identifier ImportState records for a store whose Command response
+// carries agentID in AgentId. agent_identifier is a Required attribute the practitioner configures (a
+// ClientMachine name or the agent GUID), and import can only recover it from what Command returns.
+//
+// Command 25 returns the agent GUID, which is a valid agent_identifier, so it is used. Command 26 and later
+// assign certificate stores to orchestrator pools and return "AgentId": null (and "AgentAssigned": false)
+// for every store, so the agent can not be learned. The value is then null, not the empty string: null is
+// "not known", while "" would read as a configured value that Command has rejected. Either way the first
+// plan after import shows agent_identifier changing to the configured value (a documented post-import gap,
+// terraform/known-drift/store-import.txt); an apply sets it.
+func agentIdentifierFromImport(agentID string) types.String {
+	if agentID == "" {
+		return types.String{Null: true}
+	}
+	return types.String{Value: agentID}
 }
 
 // resolveInventoryScheduleState returns a known types.String for inventory_schedule.

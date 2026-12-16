@@ -8,7 +8,7 @@ interactions:
         proto_minor: 1
         content_length: 110
         host: command.lab.local
-        body: '{"Name":"TFEPOptFix_TFU493000","Description":"TF F7 regression test role","Permissions":["Certificates:Read"]}'
+        body: '{"Name":"TFEPOptFix_TFU271000","Description":"TF F7 regression test role","Permissions":["Certificates:Read"]}'
         headers:
             Accept:
                 - application/json
@@ -25,7 +25,7 @@ interactions:
         proto_major: 1
         proto_minor: 1
         content_length: 273
-        body: '{"Id":59,"Description":"TF F7 regression test role","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPOptFix_TFU493000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":88,"Description":"TF F7 regression test role","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPOptFix_TFU271000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -36,16 +36,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:12:21 GMT
+                - Wed, 16 Dec 2026 02:16:55 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - ca39fc06-ac3c-41a0-bb6a-66364f9e31fa
+                - de370f69-ef09-46d6-96e4-878f0dc9c5d0
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 5.200252525s
+        duration: 5.058691709s
     - id: 1
       request:
         proto: HTTP/1.1
@@ -54,7 +54,7 @@ interactions:
         content_length: 229
         host: command.lab.local
         body: |
-            {"AssociatedRoles":["TFEPOptFix_TFU493000"],"Description":"TF F7 regression test pattern","EnrollmentFields":[{"DataType":1,"Name":"probefield"}],"Name":"TFEPOptFix_TFU493000","Policies":{},"Template":6,"UseADPermissions":false}
+            {"AssociatedRoles":["TFEPOptFix_TFU271000"],"Description":"TF F7 regression test pattern","EnrollmentFields":[{"DataType":1,"Name":"probefield"}],"Name":"TFEPOptFix_TFU271000","Policies":{},"Template":6,"UseADPermissions":false}
         headers:
             Accept:
                 - application/json
@@ -72,28 +72,28 @@ interactions:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 957
-        body: '{"Id":27,"Name":"TFEPOptFix_TFU493000","Description":"TF F7 regression test pattern","Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":"Terraform Harness Demo (6)"},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":59,"Name":"TFEPOptFix_TFU493000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":null,"DefaultCertificateOwnerRoleId":null,"DefaultCertificateOwnerRoleName":null,"DefaultCertificateOwnerOverride":false,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[{"Name":"probefield","DataType":1,"Options":[]}]}'
+        content_length: 935
+        body: '{"Id":1069,"Name":"TFEPOptFix_TFU271000","Description":"TF F7 regression test pattern","Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":null},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":88,"Name":"TFEPOptFix_TFU271000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":null,"DefaultCertificateOwnerRoleId":null,"DefaultCertificateOwnerRoleName":null,"DefaultCertificateOwnerOverride":false,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[{"Name":"probefield","DataType":1,"Options":[]}]}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
             Connection:
                 - keep-alive
             Content-Length:
-                - "957"
+                - "935"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:12:26 GMT
+                - Wed, 16 Dec 2026 02:17:00 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - d809f060-7da6-4499-8354-233f2109dff8
+                - 056bc24b-8232-4462-bab7-e1ebc536d355
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 56.308769ms
+        duration: 60.363125ms
     - id: 2
       request:
         proto: HTTP/1.1
@@ -111,14 +111,14 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/59
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/88
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 273
-        body: '{"Id":59,"Description":"TF F7 regression test role","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPOptFix_TFU493000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":88,"Description":"TF F7 regression test role","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPOptFix_TFU271000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -129,16 +129,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:12:26 GMT
+                - Wed, 16 Dec 2026 02:17:00 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 73de8a94-51b6-4424-953a-537fcaa82974
+                - dae25e2c-42a5-4b05-b7d5-03e40bbdccea
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 25.063149ms
+        duration: 25.129667ms
     - id: 3
       request:
         proto: HTTP/1.1
@@ -155,34 +155,34 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/27
+        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/1069
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 957
-        body: '{"Id":27,"Name":"TFEPOptFix_TFU493000","Description":"TF F7 regression test pattern","Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":"Terraform Harness Demo (6)"},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":59,"Name":"TFEPOptFix_TFU493000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":null,"DefaultCertificateOwnerRoleId":null,"DefaultCertificateOwnerRoleName":null,"DefaultCertificateOwnerOverride":false,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[{"Name":"probefield","DataType":1,"Options":[]}]}'
+        content_length: 935
+        body: '{"Id":1069,"Name":"TFEPOptFix_TFU271000","Description":"TF F7 regression test pattern","Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":null},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":88,"Name":"TFEPOptFix_TFU271000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":null,"DefaultCertificateOwnerRoleId":null,"DefaultCertificateOwnerRoleName":null,"DefaultCertificateOwnerOverride":false,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[{"Name":"probefield","DataType":1,"Options":[]}]}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
             Connection:
                 - keep-alive
             Content-Length:
-                - "957"
+                - "935"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:12:26 GMT
+                - Wed, 16 Dec 2026 02:17:01 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 48eed00a-cd93-441f-98c1-a289eb3df943
+                - 38f42b95-86a0-43b4-8ad3-395c9b776448
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 37.046286ms
+        duration: 23.814417ms
     - id: 4
       request:
         proto: HTTP/1.1
@@ -200,14 +200,14 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/59
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/88
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 273
-        body: '{"Id":59,"Description":"TF F7 regression test role","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPOptFix_TFU493000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":88,"Description":"TF F7 regression test role","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPOptFix_TFU271000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -218,16 +218,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:12:27 GMT
+                - Wed, 16 Dec 2026 02:17:01 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - ef17ed96-3158-4b3c-860b-e64b2db51bb1
+                - ec597b81-ab31-42e9-be9e-ae3600bd83ef
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 22.620125ms
+        duration: 29.825542ms
     - id: 5
       request:
         proto: HTTP/1.1
@@ -244,34 +244,34 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/27
+        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/1069
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 957
-        body: '{"Id":27,"Name":"TFEPOptFix_TFU493000","Description":"TF F7 regression test pattern","Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":"Terraform Harness Demo (6)"},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":59,"Name":"TFEPOptFix_TFU493000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":null,"DefaultCertificateOwnerRoleId":null,"DefaultCertificateOwnerRoleName":null,"DefaultCertificateOwnerOverride":false,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[{"Name":"probefield","DataType":1,"Options":[]}]}'
+        content_length: 935
+        body: '{"Id":1069,"Name":"TFEPOptFix_TFU271000","Description":"TF F7 regression test pattern","Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":null},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":88,"Name":"TFEPOptFix_TFU271000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":null,"DefaultCertificateOwnerRoleId":null,"DefaultCertificateOwnerRoleName":null,"DefaultCertificateOwnerOverride":false,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[{"Name":"probefield","DataType":1,"Options":[]}]}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
             Connection:
                 - keep-alive
             Content-Length:
-                - "957"
+                - "935"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:12:27 GMT
+                - Wed, 16 Dec 2026 02:17:01 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 6082e60e-cf8a-4500-97fb-8ca5569a199e
+                - e870e6e9-c863-4e41-a693-7efa13afba08
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 23.278538ms
+        duration: 19.741584ms
     - id: 6
       request:
         proto: HTTP/1.1
@@ -288,43 +288,43 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/27
+        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/1069
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 957
-        body: '{"Id":27,"Name":"TFEPOptFix_TFU493000","Description":"TF F7 regression test pattern","Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":"Terraform Harness Demo (6)"},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":59,"Name":"TFEPOptFix_TFU493000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":null,"DefaultCertificateOwnerRoleId":null,"DefaultCertificateOwnerRoleName":null,"DefaultCertificateOwnerOverride":false,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[{"Name":"probefield","DataType":1,"Options":[]}]}'
+        content_length: 935
+        body: '{"Id":1069,"Name":"TFEPOptFix_TFU271000","Description":"TF F7 regression test pattern","Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":null},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":88,"Name":"TFEPOptFix_TFU271000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":null,"DefaultCertificateOwnerRoleId":null,"DefaultCertificateOwnerRoleName":null,"DefaultCertificateOwnerOverride":false,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[{"Name":"probefield","DataType":1,"Options":[]}]}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
             Connection:
                 - keep-alive
             Content-Length:
-                - "957"
+                - "935"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:12:27 GMT
+                - Wed, 16 Dec 2026 02:17:01 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 59c41bf7-9c74-4c54-9fc8-e6190b9a9054
+                - 20e29a18-7f8a-461e-9ad2-afcb41d7c8ea
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 22.370076ms
+        duration: 22.285334ms
     - id: 7
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 439
+        content_length: 467
         host: command.lab.local
         body: |
-            {"AllowedEnrollmentTypes":0,"AssociatedRoles":["TFEPOptFix_TFU493000"],"Defaults":[],"Description":"TF F7 regression test pattern (updated)","EnrollmentFields":[{"DataType":1,"Name":"probefield"}],"MetadataFields":[],"Name":"TFEPOptFix_TFU493000","Policies":{"AlternativeKeyAlgorithms":[],"DefaultCertificateOwnerOverride":false,"PrimaryKeyAlgorithms":[]},"Regexes":[],"RestrictCAs":false,"TemplateDefault":false,"UseADPermissions":false}
+            {"AllowedEnrollmentTypes":0,"AssociatedRoles":["TFEPOptFix_TFU271000"],"CertificateAuthorities":[],"Defaults":[],"Description":"TF F7 regression test pattern (updated)","EnrollmentFields":[{"DataType":1,"Name":"probefield"}],"MetadataFields":[],"Name":"TFEPOptFix_TFU271000","Policies":{"AlternativeKeyAlgorithms":[],"DefaultCertificateOwnerOverride":false,"PrimaryKeyAlgorithms":[]},"Regexes":[],"RestrictCAs":false,"TemplateDefault":false,"UseADPermissions":false}
         headers:
             Accept:
                 - application/json
@@ -336,34 +336,34 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/27
+        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/1069
         method: PUT
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 967
-        body: '{"Id":27,"Name":"TFEPOptFix_TFU493000","Description":"TF F7 regression test pattern (updated)","Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":"Terraform Harness Demo (6)"},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":59,"Name":"TFEPOptFix_TFU493000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":null,"DefaultCertificateOwnerRoleId":null,"DefaultCertificateOwnerRoleName":null,"DefaultCertificateOwnerOverride":false,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[{"Name":"probefield","DataType":1,"Options":[]}]}'
+        content_length: 945
+        body: '{"Id":1069,"Name":"TFEPOptFix_TFU271000","Description":"TF F7 regression test pattern (updated)","Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":null},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":88,"Name":"TFEPOptFix_TFU271000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":null,"DefaultCertificateOwnerRoleId":null,"DefaultCertificateOwnerRoleName":null,"DefaultCertificateOwnerOverride":false,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[{"Name":"probefield","DataType":1,"Options":[]}]}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
             Connection:
                 - keep-alive
             Content-Length:
-                - "967"
+                - "945"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:12:28 GMT
+                - Wed, 16 Dec 2026 02:17:01 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 65ca8992-c416-4839-89f2-d4f97c3a53c3
+                - 86a1cfe9-fbdc-42a3-bd86-f83df28e3d44
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 98.637667ms
+        duration: 71.5245ms
     - id: 8
       request:
         proto: HTTP/1.1
@@ -381,14 +381,14 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/59
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/88
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 273
-        body: '{"Id":59,"Description":"TF F7 regression test role","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPOptFix_TFU493000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":88,"Description":"TF F7 regression test role","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPOptFix_TFU271000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -399,16 +399,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:12:28 GMT
+                - Wed, 16 Dec 2026 02:17:01 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - ac9ca61e-4b18-4175-a6d6-5a107b03332e
+                - 77cf0416-cf3a-44ef-af80-ba5f6939362b
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 126.981397ms
+        duration: 23.505292ms
     - id: 9
       request:
         proto: HTTP/1.1
@@ -425,34 +425,34 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/27
+        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/1069
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 967
-        body: '{"Id":27,"Name":"TFEPOptFix_TFU493000","Description":"TF F7 regression test pattern (updated)","Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":"Terraform Harness Demo (6)"},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":59,"Name":"TFEPOptFix_TFU493000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":null,"DefaultCertificateOwnerRoleId":null,"DefaultCertificateOwnerRoleName":null,"DefaultCertificateOwnerOverride":false,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[{"Name":"probefield","DataType":1,"Options":[]}]}'
+        content_length: 945
+        body: '{"Id":1069,"Name":"TFEPOptFix_TFU271000","Description":"TF F7 regression test pattern (updated)","Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":null},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":88,"Name":"TFEPOptFix_TFU271000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":null,"DefaultCertificateOwnerRoleId":null,"DefaultCertificateOwnerRoleName":null,"DefaultCertificateOwnerOverride":false,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[{"Name":"probefield","DataType":1,"Options":[]}]}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
             Connection:
                 - keep-alive
             Content-Length:
-                - "967"
+                - "945"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:12:28 GMT
+                - Wed, 16 Dec 2026 02:17:01 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 44bd3e21-2554-45f7-b036-472b99a833f1
+                - eeb8f268-d4ba-49f0-ae5a-e3c3f1dc6713
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 19.963433ms
+        duration: 52.788166ms
     - id: 10
       request:
         proto: HTTP/1.1
@@ -460,6 +460,9 @@ interactions:
         proto_minor: 1
         content_length: 0
         host: command.lab.local
+        form:
+            force:
+                - "true"
         headers:
             User-Agent:
                 - OpenAPI-Generator/1.0.0/go
@@ -467,7 +470,7 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/27
+        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/1069?force=true
         method: DELETE
       response:
         proto: HTTP/1.1
@@ -481,16 +484,16 @@ interactions:
             Connection:
                 - keep-alive
             Date:
-                - Thu, 03 Sep 2026 17:12:29 GMT
+                - Wed, 16 Dec 2026 02:17:02 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - bf7704d1-3837-42b5-ba53-881d4c47736d
+                - cb317c34-96d7-46cd-8caa-11fa625d46d8
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 204 No Content
         code: 204
-        duration: 35.617638ms
+        duration: 45.364541ms
     - id: 11
       request:
         proto: HTTP/1.1
@@ -508,7 +511,7 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/59
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/88
         method: DELETE
       response:
         proto: HTTP/1.1
@@ -522,13 +525,13 @@ interactions:
             Connection:
                 - keep-alive
             Date:
-                - Thu, 03 Sep 2026 17:12:29 GMT
+                - Wed, 16 Dec 2026 02:17:02 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - cfe3bed4-89c3-4349-9ce7-a56b1828c376
+                - 220286e1-42d1-4d67-ac97-7d7e75df7a40
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 204 No Content
         code: 204
-        duration: 35.342329ms
+        duration: 35.060959ms

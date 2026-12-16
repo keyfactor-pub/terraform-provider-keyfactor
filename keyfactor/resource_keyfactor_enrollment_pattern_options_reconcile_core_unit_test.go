@@ -70,6 +70,7 @@ resource "keyfactor_enrollment_pattern" "test" {
   template_id        = %d
   description        = %q
   use_ad_permissions = false
+  associated_role_names = [keyfactor_role.test.name]
 
   enrollment_fields = [
     {

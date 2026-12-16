@@ -2986,6 +2986,11 @@ func TestIntKeyfactorCertificateResource_PFX_KeyTypes(t *testing.T) {
 		{name: "Ed448", keyType: "Ed448"},
 	}
 
+	// Backend limit (v2.10 decision: the integration tests adapt to backend limits): kfclab's OpenBao backend refuses
+	// the ECC and Ed cases with the CA's "invalid custom extension or certificate policy OIDs". A non-RSA case is
+	// skipped on that message only after the RSA-2048 case enrolled through the same pattern and CA (baselineRSA),
+	// so a CA that refuses everything still fails. An RSA case, a timeout and any other error are never skipped.
+	baselineRSA := &keyTypeBaseline{}
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
@@ -3004,6 +3009,7 @@ func TestIntKeyfactorCertificateResource_PFX_KeyTypes(t *testing.T) {
 				resource.TestCheckResourceAttrSet(resourceName, "serial_number"),
 				resource.TestCheckResourceAttrSet(resourceName, "thumbprint"),
 				resource.TestCheckResourceAttr(resourceName, "key_type", tc.keyType),
+				baselineRSA.check(tc.name),
 			)
 			if !tc.skipPEMCheck {
 				checks = resource.ComposeAggregateTestCheckFunc(
@@ -3022,6 +3028,7 @@ func TestIntKeyfactorCertificateResource_PFX_KeyTypes(t *testing.T) {
 					return base(err)
 				}
 			}
+			errorCheck = skipKeyTypeRefusedByBackend(t, tc.name, tc.keyType, baselineRSA, errorCheck)
 
 			resource.Test(t, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -3072,6 +3079,10 @@ func TestIntKeyfactorCertificateResource_CSR_KeyTypes(t *testing.T) {
 		// Ed448 omitted: Go stdlib does not support Ed448 key/CSR generation.
 	}
 
+	// Backend limit (v2.10 decision: the integration tests adapt to backend limits): see
+	// TestIntKeyfactorCertificateResource_PFX_KeyTypes. A non-RSA case the CA refuses with "invalid custom extension or
+	// certificate policy OIDs" is skipped only after the RSA-2048 case enrolled through the same pattern and CA.
+	baselineRSA := &keyTypeBaseline{}
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
@@ -3085,6 +3096,7 @@ func TestIntKeyfactorCertificateResource_CSR_KeyTypes(t *testing.T) {
 				resource.TestCheckResourceAttrSet(resourceName, "id"),
 				resource.TestCheckResourceAttrSet(resourceName, "serial_number"),
 				resource.TestCheckResourceAttrSet(resourceName, "thumbprint"),
+				baselineRSA.check(tc.name),
 			)
 			if !tc.skipPEMCheck {
 				checks = resource.ComposeAggregateTestCheckFunc(
@@ -3095,7 +3107,9 @@ func TestIntKeyfactorCertificateResource_CSR_KeyTypes(t *testing.T) {
 
 			resource.Test(t, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-				ErrorCheck:               labKeyTypePolicyErrorCheck(t, tc.name, &labPolicySkip),
+				ErrorCheck: skipKeyTypeRefusedByBackend(
+					t, tc.name, tc.keyType, baselineRSA, labKeyTypePolicyErrorCheck(t, tc.name, &labPolicySkip),
+				),
 				Steps: []resource.TestStep{
 					{
 						Config: config,

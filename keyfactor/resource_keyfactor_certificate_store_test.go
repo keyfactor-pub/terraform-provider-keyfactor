@@ -173,7 +173,7 @@ func TestUnitKeyfactorCertificateStoreResource(t *testing.T) {
 	if os.Getenv("RECORD_CASSETTES") == "1" {
 		// Recording mode: auto-discover lab resources and save params for replay.
 		client := newTestClient(t)
-		agentID, clientMachine = discoverAgent(t, client)
+		agentID, clientMachine = discoverStoreAgent(t, client)
 		storeType = discoverStoreTypeForAgent(t, client, agentID)
 		// Use a K8S-compatible path format: namespace/name (no leading slash).
 		storePath = "default/tf-unit-test-1000000"
@@ -232,7 +232,7 @@ func TestUnitKeyfactorCertificateStoreResource_Import(t *testing.T) {
 
 	if os.Getenv("RECORD_CASSETTES") == "1" {
 		client := newTestClient(t)
-		agentID, clientMachine = discoverAgent(t, client)
+		agentID, clientMachine = discoverStoreAgent(t, client)
 		storeType = discoverStoreTypeForAgent(t, client, agentID)
 		storePath = "default/tf-unit-import-1000000"
 		writeStoreTestParams(cassettePath, storeTestParams{
@@ -413,7 +413,7 @@ func TestUnitKeyfactorCertificateStoreResource_Import_ContainersPath(t *testing.
 
 	if os.Getenv("RECORD_CASSETTES") == "1" {
 		client := newTestClient(t)
-		agentID, clientMachine = discoverAgent(t, client)
+		agentID, clientMachine = discoverStoreAgent(t, client)
 		storeType = discoverStoreTypeForAgent(t, client, agentID)
 		storePath = fmt.Sprintf("default/tf-unit-import-cnt-%d", time.Now().UnixNano())
 		containerName = discoverApplication(t, client)
@@ -541,7 +541,7 @@ func TestUnitKeyfactorCertificateStoreResource_ApplicationName(t *testing.T) {
 	if os.Getenv("RECORD_CASSETTES") == "1" {
 		// Recording mode: auto-discover lab resources.
 		client := newTestClient(t)
-		agentID, clientMachine = discoverAgent(t, client)
+		agentID, clientMachine = discoverStoreAgent(t, client)
 		storeType = discoverStoreTypeForAgent(t, client, agentID)
 		storePath = "default/tf-unit-appname-1000000"
 		containerName = discoverApplication(t, client)
@@ -600,7 +600,7 @@ func TestUnitKeyfactorCertificateStoreResource_NoContainer(t *testing.T) {
 
 	if os.Getenv("RECORD_CASSETTES") == "1" {
 		client := newTestClient(t)
-		agentID, clientMachine = discoverAgent(t, client)
+		agentID, clientMachine = discoverStoreAgent(t, client)
 		storeType = discoverStoreTypeForAgent(t, client, agentID)
 		storePath = "default/tf-unit-test-1000000"
 		writeStoreTestParams(cassettePath, storeTestParams{
@@ -646,7 +646,7 @@ func TestUnitKeyfactorCertificateStoreResource_NoContainer(t *testing.T) {
 
 func TestIntKeyfactorCertificateStoreResource(t *testing.T) {
 	client := testAccIntegrationPreCheck(t)
-	agentID, clientMachine := discoverAgent(t, client)
+	agentID, clientMachine := discoverStoreAgent(t, client)
 
 	// Use a store type from the agent's capabilities for best compatibility
 	storeType := discoverStoreTypeForAgent(t, client, agentID)
@@ -663,10 +663,13 @@ func TestIntKeyfactorCertificateStoreResource(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "store_path", storePath),
 					resource.TestCheckResourceAttr(resourceName, "store_type", storeType),
 					resource.TestCheckResourceAttr(resourceName, "client_machine", clientMachine),
-					resource.TestCheckResourceAttrSet(resourceName, "agent_id"),
+					// agent_id / agent_assigned are what Command returns: the agent and true on Command 25 and
+					// earlier, but "AgentId": null and false on Command 26+, which assigns stores to orchestrator
+					// pools. On 26+ only agent_identifier (kept as configured) and approved are asserted.
+					checkStoreAgentAttrSet(client, resourceName, "agent_id"),
 					resource.TestCheckResourceAttr(resourceName, "agent_identifier", agentID),
 					resource.TestCheckResourceAttr(resourceName, "approved", "true"),
-					resource.TestCheckResourceAttr(resourceName, "agent_assigned", "true"),
+					checkStoreAgentAttr(client, resourceName, "agent_assigned", "true"),
 					resource.TestCheckResourceAttrSet(resourceName, "properties.%"),
 				),
 			},
@@ -678,7 +681,7 @@ func TestIntKeyfactorCertificateStoreResource(t *testing.T) {
 // certificate store can be imported by its GUID and that state is populated.
 func TestIntKeyfactorCertificateStoreResource_Import(t *testing.T) {
 	client := testAccIntegrationPreCheck(t)
-	agentID, clientMachine := discoverAgent(t, client)
+	agentID, clientMachine := discoverStoreAgent(t, client)
 	storeType := discoverStoreTypeForAgent(t, client, agentID)
 	storePath := fmt.Sprintf("default/tf-import-test-%d", time.Now().UnixNano())
 	resourceName := "keyfactor_certificate_store.test"
@@ -695,7 +698,10 @@ func TestIntKeyfactorCertificateStoreResource_Import(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "store_type", storeType),
 					resource.TestCheckResourceAttr(resourceName, "client_machine", clientMachine),
 					resource.TestCheckResourceAttr(resourceName, "approved", "true"),
-					resource.TestCheckResourceAttr(resourceName, "agent_assigned", "true"),
+					resource.TestCheckResourceAttr(resourceName, "agent_identifier", agentID),
+					// agent_assigned is true on Command 25 and earlier, false on 26+ (stores belong to
+					// orchestrator pools there).
+					checkStoreAgentAttr(client, resourceName, "agent_assigned", "true"),
 					resource.TestCheckResourceAttrSet(resourceName, "properties.%"),
 				),
 			},
@@ -712,9 +718,12 @@ func TestIntKeyfactorCertificateStoreResource_Import(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "store_path", storePath),
 					resource.TestCheckResourceAttr(resourceName, "store_type", storeType),
 					resource.TestCheckResourceAttr(resourceName, "client_machine", clientMachine),
-					resource.TestCheckResourceAttrSet(resourceName, "agent_id"),
+					checkStoreAgentAttrSet(client, resourceName, "agent_id"),
 					resource.TestCheckResourceAttr(resourceName, "approved", "true"),
-					resource.TestCheckResourceAttr(resourceName, "agent_assigned", "true"),
+					// Import learns the agent GUID only where Command returns it (25 and earlier); on 26+ the
+					// agent_identifier is left null and the first plan sets it (documented known drift).
+					checkImportedStoreAgentIdentifier(client, resourceName, agentID),
+					checkStoreAgentAttr(client, resourceName, "agent_assigned", "true"),
 				),
 			},
 		},
@@ -727,7 +736,7 @@ func TestIntKeyfactorCertificateStoreResource_Import(t *testing.T) {
 // (backwards-compat alias) and verifies both remain in sync.
 func TestIntKeyfactorCertificateStoreResource_ApplicationName(t *testing.T) {
 	client := testAccIntegrationPreCheck(t)
-	agentID, clientMachine := discoverAgent(t, client)
+	agentID, clientMachine := discoverStoreAgent(t, client)
 	storeType := discoverStoreTypeForAgent(t, client, agentID)
 
 	containerName := discoverApplication(t, client)
@@ -773,7 +782,7 @@ func TestIntKeyfactorCertificateStoreResource_ApplicationName(t *testing.T) {
 // application_name is also populated in state (sync guarantee).
 func TestIntKeyfactorCertificateStoreResource_ContainerNameBackwardsCompat(t *testing.T) {
 	client := testAccIntegrationPreCheck(t)
-	agentID, clientMachine := discoverAgent(t, client)
+	agentID, clientMachine := discoverStoreAgent(t, client)
 	storeType := discoverStoreTypeForAgent(t, client, agentID)
 
 	containerName := discoverApplication(t, client)
@@ -813,7 +822,7 @@ func TestIntKeyfactorCertificateStoreResource_ContainerNameBackwardsCompat(t *te
 // accidentally bind to a leftover artifact from a previous test run.
 func TestIntKeyfactorCertificateStoreResource_Import_ViaContainer(t *testing.T) {
 	client := testAccIntegrationPreCheck(t)
-	agentID, clientMachine := discoverAgent(t, client)
+	agentID, clientMachine := discoverStoreAgent(t, client)
 	storeType := discoverStoreTypeForAgent(t, client, agentID)
 
 	unix := time.Now().UnixNano()

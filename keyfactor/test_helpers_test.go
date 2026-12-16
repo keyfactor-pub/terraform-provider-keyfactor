@@ -402,19 +402,165 @@ func discoverStoreTypeForAgent(t *testing.T, client *api.Client, agentID string)
 		return capabilities[0]
 	}
 
-	// Find a store type whose short name matches an agent capability
-	for _, cap := range capabilities {
-		for _, st := range *storeTypes {
-			if strings.EqualFold(st.ShortName, cap) {
-				t.Logf("Matched store type %s (short: %s) with agent capability %s", st.Name, st.ShortName, cap)
-				return st.ShortName
-			}
+	// Find a store type whose short name matches an agent capability, preferring one that testAccCertStoreConfig
+	// can configure (a store type that needs a store password or server credentials the config does not supply,
+	// such as the remote-file RF* types, is refused by Command with "A password is required for certificate
+	// stores of type RFDER"). Without such a type the first match is used, as before.
+	if st, usable, ok := pickConfigurableStoreType(deployStoreTypeCandidates(capabilities, *storeTypes)); ok {
+		if !usable {
+			t.Logf("Warning: every store type agent %s supports needs credentials the test config does not supply; using %s", agentID, st.ShortName)
 		}
+		t.Logf("Matched store type %s (short: %s) with an agent capability", st.Name, st.ShortName)
+		return st.ShortName
 	}
 
 	// Fall back to first capability
 	t.Logf("No store type matched agent capabilities, using first capability: %s", capabilities[0])
 	return capabilities[0]
+}
+
+// storeTypeNeedsCredentialsTestConfigLacks reports whether a certificate store of this type needs a store
+// password or server credentials that testAccCertStoreConfig does not supply, so Command refuses the create
+// ("A password is required for certificate stores of type RFDER"). testAccCertStoreConfig builds the K8S store
+// types completely (the server credentials, and a store password for K8SPKCS12 only) and any other type with
+// nothing but the client machine, path and agent. So a type needs more than it gets when
+//   - its PasswordOptions require a store password and it is not K8SPKCS12 (the remote-file RF* types, K8SJKS), or
+//   - it is not a K8S type and defines ServerUsername or ServerPassword as a required property.
+func storeTypeNeedsCredentialsTestConfigLacks(st api.CertificateStoreType) bool {
+	if st.PasswordOptions != nil && st.PasswordOptions.StoreRequired && !strings.EqualFold(st.ShortName, "K8SPKCS12") {
+		return true
+	}
+	if strings.HasPrefix(strings.ToLower(st.ShortName), "k8s") || st.Properties == nil {
+		return false
+	}
+	for _, p := range *st.Properties {
+		if p.Required && (p.Name == "ServerUsername" || p.Name == "ServerPassword") {
+			return true
+		}
+	}
+	return false
+}
+
+// pickConfigurableStoreType returns the first candidate testAccCertStoreConfig can configure (usable is true).
+// If none can, it returns the first candidate with usable false, and ok is false only when there are no
+// candidates. Candidates keep the caller's order, so a lab whose first choice is usable picks what it always did.
+func pickConfigurableStoreType(candidates []api.CertificateStoreType) (st api.CertificateStoreType, usable, ok bool) {
+	if len(candidates) == 0 {
+		return api.CertificateStoreType{}, false, false
+	}
+	for _, c := range candidates {
+		if !storeTypeNeedsCredentialsTestConfigLacks(c) {
+			return c, true, true
+		}
+	}
+	return candidates[0], false, true
+}
+
+// pickStoreTestAgent returns the first approved agent (Status 2), most recently seen first, whose capabilities
+// include a store type testAccCertStoreConfig can configure. discoverAgent takes the most recently seen
+// approved agent whatever it can manage, so a lab with both a K8S orchestrator and a remote-file one picked one
+// or the other from run to run, and the store tests failed whenever the remote-file one checked in last.
+func pickStoreTestAgent(agents []api.Agent, storeTypes []api.CertificateStoreType) (api.Agent, bool) {
+	sorted := append([]api.Agent(nil), agents...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Status != sorted[j].Status {
+			return sorted[i].Status > sorted[j].Status
+		}
+		return sorted[i].LastSeen > sorted[j].LastSeen
+	})
+	for _, agent := range sorted {
+		if agent.Status != 2 {
+			continue
+		}
+		if _, usable, ok := pickConfigurableStoreType(deployStoreTypeCandidates(agent.Capabilities, storeTypes)); ok && usable {
+			return agent, true
+		}
+	}
+	return api.Agent{}, false
+}
+
+// discoverStoreAgent is discoverAgent for the certificate store tests: it prefers an approved agent that can
+// manage a store type testAccCertStoreConfig can configure (see storeTypeNeedsCredentialsTestConfigLacks), and
+// falls back to discoverAgent when there is none. The KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID
+// override still wins.
+func discoverStoreAgent(t *testing.T, client *api.Client) (agentID, clientMachine string) {
+	t.Helper()
+
+	if os.Getenv("KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID") != "" {
+		return discoverAgent(t, client)
+	}
+
+	agents, err := client.GetAgentList()
+	if err != nil {
+		t.Fatalf("Failed to list agents for discovery: %s", err)
+	}
+	storeTypes, err := client.ListCertificateStoreTypes()
+	if err != nil || storeTypes == nil || len(*storeTypes) == 0 {
+		t.Logf("Warning: Could not list store types (%v), using the regular agent discovery", err)
+		return discoverAgent(t, client)
+	}
+
+	agent, ok := pickStoreTestAgent(agents, *storeTypes)
+	if !ok {
+		t.Logf("No approved agent manages a store type the test config can configure, using the regular agent discovery")
+		return discoverAgent(t, client)
+	}
+	t.Logf("Discovered approved agent for store tests: %s (machine: %s, capabilities: %v)", agent.AgentId, agent.ClientMachine, agent.Capabilities)
+	return agent.AgentId, agent.ClientMachine
+}
+
+// parseCommandMajorVersion returns the major version of a Command product version such as "26.2.2.0" (0 when
+// it is empty or does not start with a number).
+func parseCommandMajorVersion(version string) int {
+	major := strings.SplitN(strings.TrimSpace(version), ".", 2)[0]
+	n, err := strconv.Atoi(major)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+// commandMajorVersion is the major version of the Command the client is connected to, as detected when the
+// client authenticated (the x-keyfactor-product-version header); 0 when unknown.
+func commandMajorVersion(client *api.Client) int {
+	if client == nil || client.AuthClient == nil {
+		return 0
+	}
+	return parseCommandMajorVersion(client.AuthClient.GetCommandVersion())
+}
+
+// commandReturnsStoreAgent reports whether the connected Command returns the orchestrator agent of a
+// certificate store (AgentId, AgentAssigned true). Command 25 and earlier do. Command 26 assigns stores to
+// orchestrator pools and returns "AgentId": null, "AgentAssigned": false for every store, so the provider's
+// agent_id is empty and agent_assigned false there.
+func commandReturnsStoreAgent(client *api.Client) bool {
+	return commandMajorVersion(client) < 26
+}
+
+// checkStoreAgentAttr asserts attr of the store (data source) resource name to be value on a Command that
+// returns the agent of a store, and asserts nothing on Command 26+, where Command does not return it.
+func checkStoreAgentAttr(client *api.Client, name, attr, value string) sdkresource.TestCheckFunc {
+	if !commandReturnsStoreAgent(client) {
+		return func(*terraform.State) error { return nil }
+	}
+	return sdkresource.TestCheckResourceAttr(name, attr, value)
+}
+
+// checkStoreAgentAttrSet is checkStoreAgentAttr for an attribute that must merely be set.
+func checkStoreAgentAttrSet(client *api.Client, name, attr string) sdkresource.TestCheckFunc {
+	if !commandReturnsStoreAgent(client) {
+		return func(*terraform.State) error { return nil }
+	}
+	return sdkresource.TestCheckResourceAttrSet(name, attr)
+}
+
+// checkImportedStoreAgentIdentifier asserts the agent_identifier a store has right after import: the agent GUID
+// on a Command that returns the agent of a store, and no value on Command 26+, where import can not learn it.
+func checkImportedStoreAgentIdentifier(client *api.Client, name, agentGUID string) sdkresource.TestCheckFunc {
+	if !commandReturnsStoreAgent(client) {
+		return sdkresource.TestCheckNoResourceAttr(name, "agent_identifier")
+	}
+	return sdkresource.TestCheckResourceAttr(name, "agent_identifier", agentGUID)
 }
 
 // storeTypeRequiresAlias reports whether every entry of a store of this type must carry an alias: the store

@@ -48,7 +48,13 @@ variable "associated_role_name" {
 variable "binding_role_name" {
   type        = string
   default     = "Administrator"
-  description = "Security role name for keyfactor_enrollment_pattern_role_binding. This is the second role, managed additively via the binding resource. Changed during lab-update to exercise role membership management through the binding resource."
+  description = "Security role name for keyfactor_enrollment_pattern_role_binding. This is the second role, managed additively via the binding resource. lab-update switches the binding to the demo's own spare role instead (binding_use_spare_role) to exercise role membership management through the binding resource."
+}
+
+variable "binding_use_spare_role" {
+  type        = bool
+  default     = false
+  description = "When true, keyfactor_enrollment_pattern_role_binding.demo binds the demo's own keyfactor_role.spare instead of binding_role_name. lab-update sets it to exercise the binding's in-place role change, then reverts it."
 }
 
 variable "owner_role_name" {
@@ -65,12 +71,12 @@ variable "ca_name" {
 
 # ---------------------------------------------------------------------------
 # PR #219 finding #4 scenario (see GNUmakefile's lab-ignore-changes-race).
-# When non-empty, a SECOND role_binding is created for this role. Default ""
-# (no second binding) leaves the rest of the lifecycle unchanged. The make
-# target discovers an unused role through the Command API and passes it in.
+# When true, a SECOND role_binding is created for the demo's own spare role
+# (keyfactor_role.spare, created by this configuration). Default false (no
+# second binding) leaves the rest of the lifecycle unchanged.
 # ---------------------------------------------------------------------------
-variable "second_binding_role_name" {
-  type        = string
-  default     = ""
-  description = "Optional name of a second security role to bind to the pattern via a second keyfactor_enrollment_pattern_role_binding. Empty disables the second binding."
+variable "second_binding_use_spare_role" {
+  type        = bool
+  default     = false
+  description = "When true, a second keyfactor_enrollment_pattern_role_binding binds the demo's own keyfactor_role.spare to the pattern. False disables the second binding."
 }

@@ -573,7 +573,16 @@ func certStoreTypeDefToAPIRequest(plan KeyfactorCertStoreTypeDef) api.Certificat
 		},
 	}
 
-	if len(plan.Properties) > 0 {
+	// Properties / EntryParameters: distinguish an explicit empty list (the user
+	// wrote `properties = []` / `entry_parameters = []` -- send an empty list so
+	// Update clears the existing definitions server-side) from an attribute that
+	// is null/unset (nil slice -- omit the field so existing definitions are
+	// left untouched). The request fields are pointers with omitempty, so a
+	// pointer to a zero-length slice serializes as [] while a nil pointer is
+	// omitted. A bare `len(x) > 0` guard collapsed both cases into "omit", so an
+	// explicit empty list silently no-op'd. (Unknown never reaches here: the
+	// nullIfUnknownListModifier plan modifier turns it into null.)
+	if plan.Properties != nil {
 		props := make([]api.StoreTypePropertyDefinition, len(plan.Properties))
 		for i, p := range plan.Properties {
 			props[i] = api.StoreTypePropertyDefinition{
@@ -588,7 +597,7 @@ func certStoreTypeDefToAPIRequest(plan KeyfactorCertStoreTypeDef) api.Certificat
 		req.Properties = &props
 	}
 
-	if len(plan.EntryParameters) > 0 {
+	if plan.EntryParameters != nil {
 		eps := make([]api.EntryParameter, len(plan.EntryParameters))
 		for i, ep := range plan.EntryParameters {
 			eps[i] = api.EntryParameter{

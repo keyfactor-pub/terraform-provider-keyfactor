@@ -2,9 +2,6 @@
 
 ## Upgrade notes
 
-- **`request_timeout` is now enforced.** It was previously accepted in config but ignored; the real timeout was always the `KEYFACTOR_CLIENT_TIMEOUT` env var, or 60s. If a small `request_timeout` seemed to work before, it may now time out for real on long operations like PFX enrollment. Raise it if `terraform apply` runs that used to succeed start timing out. A timed-out request now surfaces immediately as a Terraform error instead of retrying silently.
-- **Omitting an attribute from config now means "leave unmanaged," not "clear it."** Affects `keyfactor_certificate.owner_role_name`, `keyfactor_identity.roles`, `keyfactor_role.permissions`, `keyfactor_certificate_store.container_name`/`application_name`, and `keyfactor_certificate_template.allowed_requesters`/`template_regexes`/`template_defaults`/`enrollment_fields`/`metadata_fields`. If your config relied on simply omitting one of these to keep it cleared, set it explicitly to `""` or `[]` instead. Related: `keyfactor_certificate`'s `dns_sans`/`ip_sans`/`uri_sans` are now Optional+Computed, so omitting one is also a no-op rather than forcing a replace.
-- **Refresh behavior changed for three resources.** `keyfactor_role` and `keyfactor_identity` now detect changes made outside Terraform on `Read` instead of always re-asserting state. `keyfactor_certificate_store_type` now correctly detects out-of-band deletion without misreading gateway/5xx errors as deletion. `keyfactor_certificate_deployment`'s `Delete` now succeeds with a warning if the certificate was already removed outside Terraform.
 - **An explicit `skip_tls_verify` now always beats `KEYFACTOR_SKIP_VERIFY`.** Only `skip_tls_verify = true` used to be honoured, so `skip_tls_verify = false` could not override `KEYFACTOR_SKIP_VERIFY=true`: the environment variable silently turned TLS verification off. If a provider block sets `skip_tls_verify = false` and you rely on that environment variable to reach a server with an untrusted certificate, TLS verification is now enforced and the connection fails; remove the attribute or set it to `true`.
 - **`auth_ca_certificate` is now applied.** It was accepted but never used. When it (or `KEYFACTOR_AUTH_CA_CERT`) is set, the CA is trusted when the provider connects to the OAuth identity provider's token endpoint. The provider has one trust store for the Command API and the identity provider, so the CA is trusted for both, together with `command_ca_certificate` if set; as with `command_ca_certificate`, a configured CA replaces the system CA certificates. Setting only `auth_ca_certificate` therefore means the Command certificate must also chain to it. The schema used to name `KEYFACTOR_CA_CERT` as its environment variable; that variable still sets `command_ca_certificate` only. An unreadable or invalid value is an error. It has no effect with an access token, basic or Kerberos authentication.
 - **A `keyfactor_certificate_deployment` is now updated in place when `certificate_id` changes and `overwrite = true`,** instead of being destroyed and re-created. This applies only when `certificate_alias` is set and `include_private_key` is not `false`; every other `certificate_id` change still replaces the deployment. In place, the new certificate is deployed to the same alias with overwrite, replacing the existing entry, and nothing is removed first. Plans that used to show a replacement for such a change now show an update.
@@ -21,6 +18,10 @@
 - feat: `keyfactor_enrollment_pattern` can be imported by name as well as by numeric ID: an `import` ID that is not a number is looked up as the pattern name.
 - feat: HTTP 429 (Too Many Requests) responses are retried by `keyfactor_enrollment_pattern_role_binding` and `keyfactor_oauth_security_role_claim_association`, waiting the `Retry-After` time the server asks for (capped at 60 seconds per wait, and within the provider's maximum client timeout overall) instead of failing; other retries use a jittered exponential backoff.
 - feat: The `keyfactor_enrollment_pattern` data source gains the `template_short_name` lookup (with the optional `template_default` filter, to select the default or a non-default pattern for a template); `identifier` is now optional, and exactly one of `identifier` and `template_short_name` must be set. An `identifier` lookup lists up to 10000 patterns in one request, so a pattern beyond the API's default first page is found (with a warning if the list may be truncated), matches an exact name first and then the numeric ID, and fails if the value matches two different patterns. The pattern's `enrollment_fields` are read with one extra GET by ID (only for a pattern that has enrollment fields), because the listing carries only each field's name, data type and options.
+
+### Fixes
+
+- fix: **behavior change (for review):** destroying a `keyfactor_enrollment_pattern` now deletes it with Command's `force` option. It used to fail with HTTP 400 (`0xA0110045`, "enrollment pattern is associated with certificates") for any pattern that had a certificate enrolled through it, so such a pattern could not be destroyed. The pattern is now removed even if certificates still reference it; per the Command documentation those certificates are updated to remove the association, and requests pending at the CA, or enrollment workflows suspended, when the pattern is deleted complete without an association to any pattern. Command still refuses to delete the default enrollment pattern of a template that has more than one pattern.
 
 ## Certificate Collections
 
@@ -39,15 +40,11 @@
 ### Fixes
 
 - fix: changing `keyfactor_template_role_binding`'s `role_name` to a different role now replaces the binding instead of updating it in place; a change that only differs in letter case (Command matches role names case-insensitively) is still applied in place
-- fix: `keyfactor_template_role_binding` no longer fails with `'Policies' cannot be empty` on Command 25.x, and no longer clears a template's retention, enrollment/metadata, regex, approval, or `KeyUsage` settings as a side effect of an unrelated binding change. Fixes [#190](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/190)
 
 ## Certificate Templates
 
 ### Fixes
 
-- fix: `keyfactor_certificate_template` `Update` no longer clears `allowed_requesters` (or other undeclared attributes on Command 25.x) when config doesn't set them. Fixes [#195](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/195)
-- fix: explicit empty lists (`allowed_requesters`, `template_regexes`, `template_defaults`, `enrollment_fields`, `metadata_fields`) now clear correctly instead of silently refilling or getting stuck in a permanent diff
-- fix: `Update` no longer re-grants a role that `keyfactor_template_role_binding` already revoked earlier in the same apply
 - fix: on the `keyfactor_certificate_template` data source, `template_policy` and every attribute nested beneath it (`key_info` and its `rsa`, `ecdsa`, `ed25519` and `ed448` attributes) are now declared output-only in the schema, and the `template_policy` description says so. The nested attributes were declared optional, so the generated documentation listed them as arguments you can set. They never were: the data source does not read a configured value, and Terraform already rejected any configuration that sets `template_policy` on it ("Invalid Configuration for Read-Only Attribute"). No working configuration changes; a configuration that sets `template_policy` on the data source has never validated, and the argument should be removed. Terraform now also reports an error for each nested attribute you set
 - fix: the `keyfactor_certificate_template` data source, looked up by name (`common_name`, `template_name` or `display_name`), now reads the template list page by page instead of only Command's default first page of 50, so a template beyond the first 50 is found instead of reported as not found. `/Templates` cannot filter by name, so the match is still made by the provider, on the same three fields and still ignoring case. A lookup by ID is unchanged. If Command ignores the paging parameter, or the list is not exhausted after 1000 pages of 100, the lookup now fails saying so instead of reporting the template missing
 
@@ -55,14 +52,11 @@
 
 ### Fixes
 
-- fix: `dns_sans`/`ip_sans`/`uri_sans` no longer force a destroy+recreate on the first plan after `terraform import`. Fixes [#197](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/197)
 - fix: a PFX enrollment that a proxy or gateway in front of Command answers with an HTML 502, 503 or 504 page is now treated like a client-side timeout: Create searches Command for the certificate it may have issued and adopts it, instead of leaving it orphaned, and the error names the status instead of `http: ContentLength=N with Body length M`. Fixed in `keyfactor-go-client/v3` (see Chores).
 - fix: a CSR enrollment or certificate store create that times out, or gets a 502, 503 or 504, now says the object may exist in Command and points to `terraform import`, as the PFX enrollment already did.
-- fix: `owner_role_name` no longer clears ownership as a side effect of an unrelated `Update` when omitted from config; an explicit `owner_role_name = ""` is now the deliberate way to clear it
-- fix: PFX enrollment now recovers automatically when the client times out but Command actually issued the certificate, instead of leaving Terraform state empty while a real certificate exists. This recovery surfaces as a warning diagnostic
+- fix: **behavior change (for review):** `keyfactor_certificate`'s `owner_role_name` is now Optional+Computed. When the server held an owner and the config did not declare `owner_role_name` (it was removed from config, set outside Terraform, assigned by default at enrollment, or present when the certificate was imported), every plan showed `owner_role_name: "<owner>" -> null` and no apply could settle it: an undeclared owner is never changed, so the next refresh wrote the owner back. An undeclared `owner_role_name` now reports the owner the server holds and plans no change. A declared value is still compared with the server and still applied, and `""` still clears the owner. The consequence is that a change made outside Terraform is shown as a difference only while `owner_role_name` is declared; an omitted attribute follows the server. `ImportState` now also reports the owner for every kind of import (it read the owner only when it had to build the PEM from the certificate record, so an import that downloaded or recovered the certificate left it null until the refresh that follows).
 - fix: the recovery of an orphaned certificate after a PFX enrollment times out (or gets a 502, 503 or 504) now keeps searching Command for up to 5 minutes instead of searching once. A slow enrollment (an RSA-8192 certificate took about 4.6 minutes on a lab) can still be running in Command when the proxy in front of it gives up at about 3 minutes, so a single search right after the failure found nothing and the certificate Command issued moments later was left orphaned. The search is repeated about 15, 30 and then every 60 seconds (each wait varied by up to 20%) until it finds the certificate or the 5 minutes pass, and it stops at once if the apply is cancelled. The match rules are unchanged on every attempt (identity, subject, SANs, template, CA and the issued-after time), and an ambiguous result still fails at once rather than being waited out. When it gives up, the error says how long it searched and how many attempts it made.
 - fix: a CSR enrollment that times out (or gets a 502, 503 or 504) is now recovered the way a PFX enrollment is: Create searches Command for the certificate it may have issued and adopts it, instead of failing and leaving the next apply to enroll the same CSR again and pile up a duplicate. It uses the same search (repeated for up to 5 minutes, about 15, 30 and then 60 seconds apart) and the same rules (subject, SANs, template or enrollment pattern, certificate authority, requester identity, and issued after the request started), and requires one more: the certificate must carry the CSR's public key, so a certificate for the same name but another key is never adopted. More than one match is not adopted and is not retried. The adopted certificate fills state exactly as a normal CSR enrollment does, and the adoption is reported as a warning. When nothing is adopted, the error says how long the search ran and how many attempts it made.
-- fix: `Update` no longer disagrees with `ImportState` on `friendly_name`/`use_cn_as_friendly_name`, fixing "provider produced inconsistent result after apply" on the first apply right after `terraform import`
 - security: the random passwords the provider generates for PFX enrollment and private key recovery now come from `crypto/rand`, with unbiased character selection and a cryptographically random shuffle, instead of the predictable `math/rand`. Length and composition rules are unchanged. If the system random number generator fails, the operation fails with an error and, for enrollment, nothing is submitted
 - fix: an Ed25519 `private_key` is now a valid PKCS#8 `PRIVATE KEY` block (see Upgrade notes), and an Ed448 key recovered in PEM format no longer fails with "Unsupported private key type"
 - fix: the `keyfactor_certificate` data source now accepts `certificate_format` in any case, as the resource does, and stops with an error on an invalid value instead of continuing to read; `STORE` is treated as `PEM`, as in the resource, instead of leaving every certificate, chain, private key and keystore attribute empty
@@ -103,7 +97,6 @@
 
 ### Fixes
 
-- fix: `Create`'s deployment-validation failure diagnostic now reports the actual validation error instead of the initial pre-check result
 - fix: `overwrite` now keeps a `certificate_id` change in place (see Upgrade notes). The plan modifier that was meant to do this was defined but never attached, so `certificate_id` always replaced the deployment. A planned `certificate_id` that is not yet known still counts as a change.
 - fix: a refresh no longer reports a deployment as removed (and so redeploys it on the next apply) merely because the store has not been inventoried since the deployment, for example after a Create whose wait timed out, or while the deployment job is still queued or retrying.
 - fix: the Create warning "Deployment submitted without inventory schedule." (which also appeared when the schedule could not be read) is gone along with the schedule check.
@@ -114,12 +107,7 @@
 
 ### Fixes
 
-- fix: `Update` no longer clears `roles` when config omits the attribute
-- fix: `Read` now detects roles added/removed outside Terraform instead of always re-asserting state
-- fix: `Read` no longer manufactures an unresolvable diff from role-name casing or ID-vs-name differences when the actual role set is unchanged; genuinely different role sets still surface as drift
-- fix: a `roles` entry that looks like a number (e.g. `"7"`) now resolves as a role ID first, with an apply-time warning whenever that happens. Existing configs with a numeric `roles` entry keep their old silent no-op behavior on upgrade rather than suddenly granting a real role without notice
-- security: role-lookup debug logging no longer lets an embedded newline in a declared role forge additional log lines
-- fix: the warning for a numeric `roles` entry no longer says the role "was not found by name". It says the value was looked up as a role ID first, names the role it resolved to, and notes that a role literally named like the number is not used while a role with that ID exists
+- fix: the warning for a numeric `roles` entry no longer says the role "was not found by name". It says the value was looked up as a role ID first, names the role it resolved to, and notes that a role literally named like the number is not used while a role with that ID exists. The warning is raised at apply, when the role is resolved during create or update, never at plan time (the 2.9.2 release notes and the attribute description said plan/apply)
 - fix: `keyfactor_identity` `Delete` is now retried with the same bounded retry as `keyfactor_application` (see Applications) when Command answers with a server error, since identities can be destroyed in parallel in the same way
 - fix: `keyfactor_identity` `Read` now removes the identity from state when no identity in Command matches its `account_name` (deleted or renamed outside Terraform), so the next plan recreates it. It used to write the prior state back, so a missing identity was never noticed. **behavior change:** a configuration whose plan was clean while the identity was missing now plans to create it again. `Read` and `ImportState` also now stop at a failure to list identities and report only that error; `ImportState` used to add a second "Unable to find identity" error on top of it, and a list failure must not be read as "the identity is gone"
 - fix: `keyfactor_identity` now matches `account_name` without regard to case, in `Read`, `ImportState` and the data source. Active Directory account names are case-insensitive, and the resource's role handling already treated them so, but `Read` and `ImportState` compared them exactly, so an identity that Command lists with different casing (`DOMAIN\User` for `domain\user`) would have read as missing. When `Read` finds the identity under different casing it keeps the `account_name` already in state, so the plan does not show a replacement over a difference in case, and an imported identity keeps the casing of the import ID
@@ -129,9 +117,6 @@
 
 ### Fixes
 
-- fix: `Update` no longer sends `permissions: null` (clearing every permission) when config omits the `permissions` attribute
-- fix: `Update` now surfaces real server-side permission drift instead of always trusting the plan's declared order, and resends current permissions explicitly when config omits them (Command's `PUT /Security/Roles` is a full-replace endpoint)
-- fix: `Read` now detects name/description/permission changes made outside Terraform instead of always re-asserting state
 - fix: `keyfactor_role` `Delete` is now retried with the same bounded retry as `keyfactor_application` (see Applications) when Command answers with a server error, since roles can be destroyed in parallel in the same way
 
 ## Applications
@@ -145,9 +130,6 @@
 ### Fixes
 
 - fix: the error shown when creating or updating a certificate store fails, and when the properties Command returns for a store cannot be parsed, no longer prints a literal `%s`, and no longer repeats the summary in the detail.
-- fix: `Update` no longer clears an existing container/application assignment when config doesn't declare it. Fixes [#175](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/175)
-- fix: container/application name lookup now retries instead of nulling the name on a single transient failure
-- fix: `store_type` no longer reads back as Command's display name after import, which was forcing every imported store into a spurious destroy+recreate. Fixes [#196](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/196)
 - fix: creating or updating a `keyfactor_certificate_store` no longer crashes the provider with a nil-pointer panic when the orchestrator agent lookup returns no agent and no error. It reports "Agent Not Found" and names the `agent_identifier` that matched no orchestrator agent.
 - fix: `keyfactor_certificate_store` `Delete` is now retried with the same bounded retry as `keyfactor_application` (see Applications) when Command answers with a server error, since stores can be destroyed in parallel in the same way
 - fix: `Create` and `Update` now send `server_username`, `server_password`, and every `properties` entry that the store type defines with type `Secret`, to Command as a secret value (`{"value":{"SecretValue":"<the string>"}}`) instead of as a bare string, which is how they have been sent since v2.8.0 (`Create` always sent them that way; v2.7.1's `Update` sent `server_username` and `server_password` as secret values, and a change in v2.8.0 dropped that). A `server_password` that is a JSON document, such as a `jsonencode()`d CyberArk reference, was rejected on Command 25.1.1 with `The 'ServerPassword' property with the value '...' is invalid`. Other `properties` entries and `server_use_ssl` are sent as before. The string is sent as it is and never parsed, so this does not add support for PAM provider references in these attributes. A `properties` entry sent as a secret value is also redacted from `Update`'s debug log, whatever its name. Regression reported in [#158](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/158)
@@ -156,16 +138,13 @@
 
 ### Fixes
 
-- fix: `entry_parameters = []` (and `properties = []`) no longer reads back as `null`. Fixes [#192](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/192)
-- fix: boolean fields explicitly set to `false` (`local_store`, `server_required`, `power_shell`, `blueprint_allowed`) are now actually sent to Command instead of silently dropped
 - fix: `keyfactor_certificate_store_type` `Delete` is now retried with the same bounded retry as `keyfactor_application` (see Applications) when Command answers with a server error, since store types can be destroyed in parallel in the same way
+- fix: `properties = []` and `entry_parameters = []` on an existing `keyfactor_certificate_store_type` are now sent to Command as empty lists on `Update`, so removing every property or entry parameter clears them. They were omitted from the request, so the existing definitions were left in place. An attribute that is not set in config is still omitted and leaves the definitions untouched
 
 ## Provider Configuration
 
 ### Fixes
 
-- fix: `request_timeout` is now honored on long-running Command API calls (e.g. PFX enrollment) instead of silently falling back to the SDK's ~60s default
-- fix: corrected the `request_timeout` config/env/default precedence logic and its logging
 - fix: `skip_tls_verify = false` now overrides `KEYFACTOR_SKIP_VERIFY=true` (precedence is the configured value, then the environment variable, then `false`; see Upgrade notes). The environment variable is also normalised for the process, because the authentication library re-reads it and let it override the configured value, including for the API clients the provider builds. Only `skip_tls_verify = true` was honoured before. This closes a way for an environment variable to silently disable TLS verification against what the configuration said
 - fix: `auth_ca_certificate` is now applied to the connection to the OAuth identity provider (see Upgrade notes), and its schema description names the correct environment variable, `KEYFACTOR_AUTH_CA_CERT`. A CA the provider cannot load is an error and nothing is contacted
 - chore: the provider's `appkey` attribute is deprecated. It never had an effect: API key authentication was never implemented, the `KEYFACTOR_APPKEY` environment variable was never read, and neither the authentication library nor Command has an API key mechanism. It is still accepted so existing configurations keep working, and now produces a deprecation warning
@@ -174,9 +153,10 @@
 
 ### Fixes
 
-- fix: `keyfactor_oauth_security_role_claim_association` `Read`/`Create`/`Delete` no longer crash the provider on a transport-level API failure (DNS, connection, or TLS errors). This now surfaces as a normal Terraform diagnostic
 - fix: `keyfactor_oauth_security_role_claim_association` `Create` and `Delete` no longer lose a claim when another apply changes the same role at the same time. Command replaces a role's whole claim list in one call and has no concurrency check, so each operation now re-reads the role, changes only its own claim and verifies the result, retrying with backoff (up to 8 attempts, honouring `Retry-After` on HTTP 429). That narrows, but does not eliminate, the lost-update window, so avoid running more than one `terraform apply` at the same time against the same role.
-- fix: `Create`/`Delete` no longer panic when the associated role's name, description, or permission set is null on the server
+- fix: `keyfactor_oauth_security_role` `Update` and `keyfactor_oauth_security_role_claim_association` `Create`/`Delete` no longer crash the provider when Command returns one of the role's claims without a `Provider` sub-object (for example, Command 25.5.1 with Authentik OIDC). Because those operations re-send the role's whole claim list, such a claim goes out with an empty provider authentication scheme, which can clear a provider association Command had but omitted from its response, so the provider now adds a warning naming the claim (ID, type and value) and asks you to check its provider association in Command after applying
+- fix: the same operations no longer crash the provider when Command returns one of the role's claims without a description, an `Id`, a claim type or a claim value. A claim without a description is sent back with an empty description, which is how a claim without one is sent anyway. A claim without an `Id` is kept. A claim without a claim type or a claim value cannot be rewritten safely, because the update replaces the whole claim list, so the operation now stops with an error naming the claim (ID) and changes nothing instead of crashing. The state mapping of a single Active Directory claim no longer crashes when Command returns it without a claim value
+- fix: `keyfactor_oauth_security_role_claim_association` `Create` no longer crashes the provider when the claim it adds, as Command returns it, leaves out an optional field. A claim without a `Provider` sub-object (or without an authentication scheme in it) is added with an empty provider authentication scheme, and the missing `Provider` adds a warning naming the claim (ID, type and value) because Command may have omitted a provider association the claim really has. A claim without a description is added with an empty description. A claim without a claim type or a claim value cannot be added safely, because a blank would add a different claim, so `Create` stops with an error naming the claim (ID) before it sends anything to the role. `Create`, `Delete`, `Read` and import no longer crash when Command answers a role request with a success status and an empty body; they report an error instead (`Read` and `Delete` keep the association in state)
 
 ## Name and Value Lookups
 
@@ -188,15 +168,7 @@
 
 ### Fixes
 
-- fix: `key_retention = "2"` no longer produces an inconsistent-result error on apply. Fixes [#191](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/191)
-- fix: destroying a client-certificate-auth CA no longer fails with an OAuth/client-certificate field conflict. Fixes [#194](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/194)
 - fix: listing certificate authorities no longer fails with `json: cannot unmarshal string into Go value of type int32` when any CA has a weekly schedule that Command returns with day names (`"Monday"`), which broke every CA lookup by name. Fixed in `keyfactor-go-client-sdk/v25` (see Chores).
-- fix: switching a CA between OAuth and client-certificate authentication in one apply no longer fails
-- fix: `properties` no longer shows a perpetual diff when Command's stored JSON differs from state only in key order or whitespace
-- fix: auth-certificate metadata (`auth_certificate_issued_dn`/`_issuer_dn`/`_thumbprint`) now reads as `null` instead of an empty string when no auth certificate is configured
-- fix: `enforce_unique_dn`/`new_end_entity_on_renew_and_reissue` conflicts and HTTPS CA requirements are now caught at plan time instead of failing on apply
-- fix: `allowed_enrollment_types`/`use_allowed_requesters`/`allowed_requesters` are no longer rejected just because `standalone = false`
-- docs: `explicit_password`, `auth_certificate`, `auth_certificate_password`, and `client_secret` now note that removing them from config clears the credential on the next apply
 - fix: the `keyfactor_certificate_authority` data source, looked up by name, now reads the certificate authority list page by page instead of only Command's default first page of 50, so a certificate authority beyond the first 50 is found instead of reported as not found. The name is still matched by the provider, ignoring case. A lookup by ID is unchanged. If Command ignores the paging parameter, or the list is not exhausted after 1000 pages of 100, the lookup now fails saying so instead of reporting the certificate authority missing
 
 ## Agents
@@ -211,13 +183,117 @@
 
 - fix: the `keyfactor_pam_provider` data source now reports `remote` and `area` as null when Command's response omits them, as the `keyfactor_pam_provider` resource does. It used to report `remote = false` and `area = 0`, values Command did not return. A value Command does return, including an explicit `false` or `0`, is reported as returned
 - fix: the `keyfactor_pam_provider` data source, looked up by name, now reads the PAM provider list page by page instead of only Command's default first page of 50, so a PAM provider beyond the first 50 is found instead of reported as not found. The name is still matched exactly, including its case. A lookup by ID is unchanged. If Command ignores the paging parameter, or the list is not exhausted after 1000 pages of 100, the lookup now fails saying so instead of reporting the PAM provider missing
+- fix: `keyfactor_pam_provider_type` `parameters[].data_type` now reads as null when Command's response omits it, instead of `0`, a real data type value Command did not return. A value Command does return, including `0`, is reported as returned
 
 ## Chores
 
-- chore(deps): `keyfactor-go-client/v3` `v3.5.6-rc.1 → v3.7.0-rc.2`. It returns a typed HTTP error for every non-2xx response, where `v3.6.0` lost the status of a response whose body was not Command's JSON error document. It also reads and closes every 200 and 204 response body before returning it, so a caller that does not close the body no longer leaks its connection; the 502, 503 and 504 handling and the `Delete` retry on any 5xx depend on it. `v3.7.0-rc.2` also adds `GetJobHistory` and `GetScheduledJobs`, which `keyfactor_certificate_deployment` uses to follow the Command job, and a `CommandError` with Command's error codes, reached with `errors.As` through the `HTTPError`
-- chore(deps): `keyfactor-auth-client-go` `v1.5.0 → v1.7.0`
-- chore(deps): `keyfactor-go-client-sdk` `v24.1.1 → v25.2.0-rc.5` (module path bumped `v24 → v25`). It reads a weekly schedule's day of the week given as a name (`"Monday"`) as well as an integer, which the certificate authority listing fix depends on
+- chore(deps): `keyfactor-go-client/v3` `v3.6.0 → v3.7.0-rc.2`. It returns a typed HTTP error for every non-2xx response, where `v3.6.0` lost the status of a response whose body was not Command's JSON error document. It also reads and closes every 200 and 204 response body before returning it, so a caller that does not close the body no longer leaks its connection; the 502, 503 and 504 handling and the `Delete` retry on any 5xx depend on it. `v3.7.0-rc.2` also adds `GetJobHistory` and `GetScheduledJobs`, which `keyfactor_certificate_deployment` uses to follow the Command job, and a `CommandError` with Command's error codes, reached with `errors.As` through the `HTTPError`
+- chore(deps): `keyfactor-auth-client-go` `v1.6.0 → v1.7.0`
+- chore(deps): `keyfactor-go-client-sdk` `v24.1.2-rc.4 → v25.2.0-rc.5` (module path bumped `v24 → v25`). It reads a weekly schedule's day of the week given as a name (`"Monday"`) as well as an integer, which the certificate authority listing fix depends on
 - chore(deps): `keyfactor-go-client/v3` `v3.7.0-rc.2` and `keyfactor-go-client-sdk/v25` `v25.2.0-rc.5` are release candidates: the provider's GA release must pin GA tags of both, never a release candidate
+
+# v2.9.2
+
+## Upgrade notes
+
+- **`request_timeout` is now actually enforced.** It was previously accepted in config but ignored — the real timeout was always the `KEYFACTOR_CLIENT_TIMEOUT` env var, or 60s. If a small `request_timeout` seemed to "work" before, it may now time out for real on long operations like PFX enrollment — raise it if applies that used to succeed start failing. A timed-out request also no longer retries silently; it now surfaces immediately as a Terraform error.
+- **Omitting an attribute from config now means "leave unmanaged," not "clear it."** Affects `keyfactor_certificate.owner_role_name`, `keyfactor_identity.roles`, `keyfactor_security_role.permissions`, `keyfactor_certificate_store.container_name`/`application_name`, and `keyfactor_certificate_template.allowed_requesters`/`template_regexes`/`template_defaults`/`enrollment_fields`/`metadata_fields`. If your config relied on simply omitting one of these to keep it cleared, set it explicitly to `""` or `[]` instead. Related: `keyfactor_certificate`'s `dns_sans`/`ip_sans`/`uri_sans` are now Optional+Computed, so omitting one is also a no-op rather than forcing a replace.
+- **Refresh behavior changed for three resources.** `keyfactor_security_role` and `keyfactor_security_identity` now detect changes made outside Terraform on `Read` instead of always re-asserting state. `keyfactor_certificate_store_type` now correctly detects out-of-band deletion without misreading gateway/5xx errors as deletion. `keyfactor_certificate_deployment`'s `Delete` now succeeds with a warning if the certificate was already removed outside Terraform.
+
+## Template Role Bindings
+
+### Fixes
+
+- fix: `keyfactor_template_role_binding` no longer fails with `'Policies' cannot be empty` on Command 25.x, and no longer clears a template's retention, enrollment/metadata, regex, approval, or `KeyUsage` settings as a side effect of an unrelated binding change. Fixes [#190](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/190)
+
+## Certificate Templates
+
+### Fixes
+
+- fix: `keyfactor_certificate_template` `Update` no longer clears `allowed_requesters` (or other undeclared attributes on Command 25.x) when config doesn't set them. Fixes [#195](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/195)
+- fix: explicit empty lists (`allowed_requesters`, `template_regexes`, `template_defaults`, `enrollment_fields`, `metadata_fields`) now clear correctly instead of silently refilling or getting stuck in a permanent diff
+- fix: `Update` no longer re-grants a role that `keyfactor_template_role_binding` already revoked earlier in the same apply
+
+## Certificates
+
+### Fixes
+
+- fix: `dns_sans`/`ip_sans`/`uri_sans` no longer force a destroy+recreate on the first plan after `terraform import`. Fixes [#197](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/197)
+- fix: `owner_role_name` no longer clears ownership as a side effect of an unrelated `Update` when omitted from config; an explicit `owner_role_name = ""` is now the deliberate way to clear it
+- fix: PFX enrollment now recovers automatically when the client times out but Command actually issued the certificate, instead of leaving Terraform state empty while a real certificate exists — a recovery surfaces as a warning diagnostic
+- fix: `Update` no longer disagrees with `ImportState` on `friendly_name`/`use_cn_as_friendly_name`, fixing "provider produced inconsistent result after apply" on the first apply right after `terraform import`
+
+## Certificate Deployments
+
+### Fixes
+
+- fix: `Create`'s deployment-validation failure diagnostic now reports the actual validation error instead of the initial pre-check result
+
+## Security Identities
+
+### Fixes
+
+- fix: `Update` no longer clears `roles` when config omits the attribute
+- fix: `Read` now detects roles added/removed outside Terraform instead of always re-asserting state
+- fix: `Read` no longer manufactures an unresolvable diff from role-name casing or ID-vs-name differences when the actual role set is unchanged; genuinely different role sets still surface as drift
+- fix: a `roles` entry that looks like a number (e.g. `"7"`) now resolves as a role ID first, with a plan/apply warning whenever that happens — this is opt-in-by-default so an existing config with a numeric `roles` entry that previously silently no-op'd doesn't start granting a real role on a routine upgrade without notice
+- security: role-lookup debug logging no longer lets an embedded newline in a declared role forge additional log lines
+
+## Security Roles
+
+### Fixes
+
+- fix: `Update` no longer sends `permissions: null` (clearing every permission) when config omits the `permissions` attribute
+- fix: `Update` now surfaces real server-side permission drift instead of always trusting the plan's declared order, and resends current permissions explicitly when config omits them (Command's `PUT /Security/Roles` is a full-replace endpoint)
+- fix: `Read` now detects name/description/permission changes made outside Terraform instead of always re-asserting state
+
+## Certificate Stores
+
+### Fixes
+
+- fix: `Update` no longer clears an existing container/application assignment when config doesn't declare it. Fixes [#175](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/175)
+- fix: container/application name lookup now retries instead of nulling the name on a single transient failure
+- fix: `store_type` no longer reads back as Command's display name after import, which was forcing every imported store into a spurious destroy+recreate. Fixes [#196](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/196)
+
+## Certificate Store Types
+
+### Fixes
+
+- fix: `entry_parameters = []` (and `properties = []`) no longer reads back as `null`. Fixes [#192](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/192)
+- fix: boolean fields explicitly set to `false` (`local_store`, `server_required`, `power_shell`, `blueprint_allowed`) are now actually sent to Command instead of silently dropped
+
+## Provider Configuration
+
+### Fixes
+
+- fix: `request_timeout` is now honored on long-running Command API calls (e.g. PFX enrollment) instead of silently falling back to the SDK's ~60s default
+- fix: corrected the `request_timeout` config/env/default precedence logic and its logging
+
+## OAuth Security
+
+### Fixes
+
+- fix: `keyfactor_oauth_security_role_claim_association` `Read`/`Create`/`Delete` no longer crash the provider on a transport-level API failure (DNS, connection, or TLS errors) — this now surfaces as a normal Terraform diagnostic
+- fix: `Create`/`Delete` no longer panic when the associated role's name, description, or permission set is null on the server
+
+## Certificate Authorities
+
+### Fixes
+
+- fix: `key_retention = "2"` no longer produces an inconsistent-result error on apply. Fixes [#191](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/191)
+- fix: destroying a client-certificate-auth CA no longer fails with an OAuth/client-certificate field conflict. Fixes [#194](https://github.com/keyfactor-pub/terraform-provider-keyfactor/issues/194)
+- fix: switching a CA between OAuth and client-certificate authentication in one apply no longer fails
+- fix: `properties` no longer shows a perpetual diff when Command's stored JSON differs from state only in key order or whitespace
+- fix: auth-certificate metadata (`auth_certificate_issued_dn`/`_issuer_dn`/`_thumbprint`) now reads as `null` instead of an empty string when no auth certificate is configured
+- fix: `enforce_unique_dn`/`new_end_entity_on_renew_and_reissue` conflicts and HTTPS CA requirements are now caught at plan time instead of failing on apply
+- fix: `allowed_enrollment_types`/`use_allowed_requesters`/`allowed_requesters` are no longer rejected just because `standalone = false`
+- docs: `explicit_password`, `auth_certificate`, `auth_certificate_password`, and `client_secret` now note that removing them from config clears the credential on the next apply
+
+## Chores
+
+- chore(deps): `keyfactor-go-client/v3` `v3.5.6-rc.1 → v3.6.0`
+- chore(deps): `keyfactor-auth-client-go` `v1.5.0 → v1.6.0`
+- chore(deps): `keyfactor-go-client-sdk/v24` `v24.1.1 → v24.1.2-rc.4`
 - chore(deps): `golang.org/x/crypto` `v0.47.0 → v0.52.0`
 - chore(deps): `google.golang.org/grpc` `v1.79.3 → v1.82.1`
 - chore(deps): `golang.org/x/net` `v0.49.0 → v0.55.0`, plus transitive dependency updates

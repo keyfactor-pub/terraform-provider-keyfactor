@@ -37,7 +37,7 @@ export KEYFACTOR_SKIP_VERIFY=true
 | File | Purpose |
 |---|---|
 | `main.tf` | Provider config, template/role/CA data source lookups, the `keyfactor_enrollment_pattern` resource, its data source readback, and outputs |
-| `variables.tf` | Input variables (`template_name`, `suffix`, `description_override`, `associated_role_name`, `owner_role_name`, `ca_name`) |
+| `variables.tf` | Input variables (`template_name`, `suffix`, `description_override`, `associated_role_name`, `binding_role_name`, `binding_use_spare_role`, `owner_role_name`, `ca_name`, `second_binding_use_spare_role`) |
 | `.terraformrc` | Dev override pointing Terraform at the locally built provider binary |
 | `GNUmakefile` | All workflow targets |
 | `tf_state.json` | **Generated**, captured from `terraform show -json` |
@@ -55,6 +55,11 @@ export KEYFACTOR_SKIP_VERIFY=true
   than preserved from prior config, so a real change made outside Terraform
   would still surface as drift, while re-submitting the same members never
   does.
+- The demo creates its own `keyfactor_role.spare` (`EnrollmentPatternDemoSpare<suffix>`, one `Certificates:Read`
+  permission, destroyed with the demo) for the two steps that need a role other than the bootstrap and default
+  binding roles: `lab-update` switches the role binding to it and back, and `lab-ignore-changes-race` binds it as the
+  second binding and removes it again. Nothing is looked up in the lab, so it runs on a lab that has only
+  `InstanceAdmin` and `Administrator` (Command 26). `import-all` re-imports the role by name.
 - `lab-update` changes `associated_role_name`, `owner_role_name`, and
   `ca_name` (not just `description`) to exercise the update path for
   `associated_role_names`, `certificate_authority_ids`, and
@@ -122,8 +127,9 @@ make lifecycle          Full test: apply → update → import-all → reconcile
 make lab-plan           Plan using lab credentials
 make lab-apply          Apply using lab credentials
 make lab-owner-role-check  Read-only: the default owner role (OWNER_ROLE) exists and is usable
-make lab-update         Change associated_role_name/owner_role_name/ca_name + description in place, verify, then revert to defaults
-make lab-import-all     Import the pattern using lab credentials
+make lab-update         Change the bound role (to the demo's spare role)/owner_role_name/ca_name + description in place, verify, then revert to defaults
+make lab-import-all     Import the pattern, the spare role and the role binding using lab credentials
+make lab-ignore-changes-race  Bind the spare role as a second binding, remove it in the same apply that updates the pattern, assert it stays removed
 make lab-reconcile      Reconcile (re-apply) using lab credentials
 make lab-drift-check    Drift-check using lab credentials
 make lab-destroy        Destroy using lab credentials
@@ -151,7 +157,8 @@ make KEYFACTOR_ENV_FILE=~/.env_prod SUFFIX=_STAGING lifecycle
 
 3. **`make import-all`** captures `terraform show -json` → `tf_state.json`,
    runs `_export_ids.py` to extract the `tf_name → numeric_id` pair, removes
-   the resource from state, then re-imports it by its integer ID.
+   the resource from state, then re-imports it by its integer ID. The spare
+   role is re-imported by name and the role binding by its composite key.
 
 4. **`make reconcile`** runs `terraform apply` immediately after import. This
    is typically a no-op ("No changes") because `associated_role_names` and

@@ -468,15 +468,23 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 			"owner_role_name": {
 				Type:     types.StringType,
 				Optional: true,
+				// Computed so that an owner the server holds but the config does not declare (removed from
+				// config, set out of band, assigned by default at enrollment, or imported) is reported
+				// without a plan that tries to remove it. useStateOrNullModifier, not UseStateForUnknown: with
+				// this framework version UseStateForUnknown does nothing when the prior state is null, which
+				// would leave the plan Unknown.
+				Computed: true,
 				Description: "Optional owner role name. " +
 					"This is required if the certificate template being used requires an owner role to be set during" +
 					" enrollment. Only compatible with Keyfactor Command versions v12.3.0 and later. " +
-					"Omitting this attribute leaves ownership unmanaged/preserved (server-side changes are not corrected); " +
-					"an explicit empty string (\"\") declaratively clears the certificate's owner.",
+					"Omitting this attribute leaves ownership unmanaged: the attribute reports the owner the server holds " +
+					"(for example one assigned by default at enrollment or set outside Terraform) and Terraform never changes it. " +
+					"A change made outside Terraform is shown as a difference only when owner_role_name is declared. " +
+					"An explicit empty string (\"\") declaratively clears the certificate's owner.",
 				MarkdownDescription: `
 A string containing the name of the security role assigned as the certificate owner. This name must match the existing name of the security role.
 
-**Note:** Omitting ` + "`owner_role_name`" + ` from config leaves ownership unmanaged; Terraform never sends a clearing value, though drift from an out-of-band owner change is still surfaced on plan/refresh. Setting it to an explicit empty string (` + "`owner_role_name = \"\"`" + `) clears the certificate's owner.
+**Note:** Omitting ` + "`owner_role_name`" + ` from config leaves ownership unmanaged: the attribute reports the owner the server holds (for example one assigned by default at enrollment, set outside Terraform, or present when the certificate was imported), and Terraform never sends a value to change or clear it. A change made outside Terraform is shown as a difference only when ` + "`owner_role_name`" + ` is declared. Setting it to an explicit empty string (` + "`owner_role_name = \"\"`" + `) clears the certificate's owner.
 
 Expanded Change Owner Permission: A user who holds the Certificates > Expanded Change Owner permission can set the certificate owner to any role within the permission sets they are a member of. This permission setting overrides the Certificates > Collections > Change Owner permission (both Global and Collection-level) if both are set.
 
@@ -488,7 +496,7 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 
 **Important:** Only compatible with Keyfactor Command versions v12.3.0 and later.
 `,
-				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
+				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 			},
 			"certificate_id": {
 				Type:          types.Int64Type,
@@ -1874,7 +1882,7 @@ func (r resourceCommandCertificate) Update(
 
 			CertificateFormat: plan.CertificateFormat,
 			EnrollmentPattern: plan.EnrollmentPattern,
-			OwnerRoleName:     plan.OwnerRoleName,
+			OwnerRoleName:     ownerRoleNameFromPlanOrState(plan.OwnerRoleName, state.OwnerRoleName),
 			PFX:               state.PFX,
 			JKS:               state.JKS,
 			Zip:               state.Zip,
@@ -2002,7 +2010,7 @@ func (r resourceCommandCertificate) Update(
 
 			CertificateFormat: plan.CertificateFormat,
 			EnrollmentPattern: plan.EnrollmentPattern,
-			OwnerRoleName:     plan.OwnerRoleName,
+			OwnerRoleName:     ownerRoleNameFromPlanOrState(plan.OwnerRoleName, state.OwnerRoleName),
 			PFX:               state.PFX,
 			JKS:               state.JKS,
 			Zip:               state.Zip,
@@ -2384,9 +2392,15 @@ func (r resourceCommandCertificate) ImportState(
 		requestId     int
 	)
 
+	// The owner is part of the certificate record, whichever way the PEM was obtained: it used to be read only
+	// when the PEM had to be encoded from the record below, so an import that recovered the certificate (the
+	// usual case) imported no owner, and only the refresh that follows an import filled it in.
+	if certGetResp != nil {
+		ownerRoleName = certGetResp.OwnerRoleName
+	}
+
 	// Handle leaf PEM encoding for certificates without private keys
 	if certGetResp != nil && leafPEM == "" {
-		ownerRoleName = certGetResp.OwnerRoleName
 		requestId = certGetResp.CertRequestId
 		leafPEM, _ = encodeCertificate(ctx, certGetResp.ContentBytes, certGetResp.Id)
 	} else if rawData != nil && leafPEM == "" {
@@ -3389,7 +3403,7 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 		IsPendingRevocation:  types.Bool{Value: false}, // Newly enrolled certificates are not pending revocation
 		RenewalConfig:        plan.RenewalConfig,
 		CertificateFormat:    plan.CertificateFormat,
-		OwnerRoleName:        plan.OwnerRoleName,
+		OwnerRoleName:        knownStringFromPlan(plan.OwnerRoleName),
 		EnrollmentPattern:    plan.EnrollmentPattern,
 		NotBefore:            types.String{Null: true}, // Not provided in enroll response
 		NotAfter:             types.String{Null: true}, // Not provided in enroll response
@@ -3793,6 +3807,18 @@ func knownStringFromPlan(s types.String) types.String {
 	return s
 }
 
+// ownerRoleNameFromPlanOrState is the owner_role_name that Update stores. owner_role_name is Computed, so the
+// plan carries the prior state's owner when config does not declare one (see useStateOrNullModifier) and a
+// declared value (including the "" clear sentinel) otherwise. Should the plan still be Unknown, which would be
+// rejected as an unknown value after apply, the owner already in state is kept (Update changed nothing about
+// it), or null when state has none either.
+func ownerRoleNameFromPlanOrState(plan, state types.String) types.String {
+	if !plan.Unknown {
+		return plan
+	}
+	return knownStringFromPlan(state)
+}
+
 // knownInt64FromPlan returns plan value if known, otherwise types.Int64{Null: true}.
 // Prevents storing Unknown in state for Computed int64 fields.
 func knownInt64FromPlan(i types.Int64) types.Int64 {
@@ -4096,7 +4122,7 @@ func (r resourceCommandCertificate) enrollCSR(
 		RenewalConfig:        plan.RenewalConfig,
 		EnrollmentPattern:    plan.EnrollmentPattern,
 		CertificateFormat:    plan.CertificateFormat,
-		OwnerRoleName:        plan.OwnerRoleName,
+		OwnerRoleName:        knownStringFromPlan(plan.OwnerRoleName),
 		PFX:                  types.String{Null: true}, // Null because CSR enrollment does not provide a PFX
 		JKS:                  types.String{Null: true}, // Null because CSR enrollment does not provide a JKS
 		Zip:                  types.String{Null: true}, // Null because CSR enrollment does not provide a ZIP

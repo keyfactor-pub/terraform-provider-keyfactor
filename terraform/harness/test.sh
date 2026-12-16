@@ -1128,14 +1128,22 @@ make -C "$EPD" -n lifecycle KEYFACTOR_ENV_FILE=/x/lab.env 2>&1 | grep -n 'lab-re
 cat > "$T/fakeapply" <<'EOF'
 #!/bin/bash
 echo "$1 owner=${TF_VAR_owner_role_name:-<unset>}" >> "$FAKEAPPLY_LOG"
+echo "$1 spare=${TF_VAR_binding_use_spare_role:-<unset>}" >> "$FAKEAPPLY_LOG.binding"
 if [ "$1" = apply ] && [ -n "${FAKEAPPLY_REJECT:-}" ] && [ "${TF_VAR_owner_role_name:-}" = "$FAKEAPPLY_REJECT" ]; then echo "Error: 0xA011000F: Role has Certificate Ownership disabled"; exit 2; fi
 if [ "$1" = apply ] && [ -n "${FAKEAPPLY_BOOM:-}" ]; then echo "Error: something else broke"; exit 2; fi
 echo "fake $1 ok"
 EOF
 chmod +x "$T/fakeapply"
-lu() { rm -f "$T/apply.log"; echo spare > "$EPD/.spare_role.txt"; env FAKEAPPLY_LOG="$T/apply.log" "$@" make -C "$EPD" lab-update -o lab-spare-role LAB_ENV='true &&' MAKE="$T/fakeapply" SUFFIX=_T KEYFACTOR_ENV_FILE=/x/lab.env > "$T/lu.out" 2>&1; lurc=$?; rm -f "$EPD/.spare_role.txt"; }
+lu() { rm -f "$T/apply.log" "$T/apply.log.binding"; env FAKEAPPLY_LOG="$T/apply.log" "$@" make -C "$EPD" lab-update LAB_ENV='true &&' MAKE="$T/fakeapply" SUFFIX=_T KEYFACTOR_ENV_FILE=/x/lab.env > "$T/lu.out" 2>&1; lurc=$?; }
 lu FAKEAPPLY_REJECT=
 { [ $lurc -eq 0 ] && [ "$(sed -n 1,2p "$T/apply.log" | tr '\n' ';')" = "apply owner=InstanceAdmin;plan owner=InstanceAdmin;" ] && ! grep -q WARNING "$T/lu.out"; } && ok "lab-update: switches the owner to OWNER_ROLE_ALT (InstanceAdmin) and plans with it when the lab allows it" || bad "lab-update: allowed case rc=$lurc: $(tr '\n' ';' < "$T/apply.log")"
+{ [ $lurc -eq 0 ] && [ "$(sed -n 1,4p "$T/apply.log.binding" | tr '\n' ';')" = "apply spare=true;plan spare=true;apply spare=<unset>;plan spare=<unset>;" ]; } && ok "lab-update: switches the role binding to the demo's own spare role for the update and back for the revert" || bad "lab-update: binding switch rc=$lurc: $(tr '\n' ';' < "$T/apply.log.binding" 2>/dev/null)"
+# the spare role is created by the demo, not looked up in the lab (Command 26 has only InstanceAdmin and Administrator)
+{ ! grep -nE 'Security/Roles|lab-spare-role|spare_role\.txt' "$EPD/GNUmakefile" > "$T/spare.grep"; } && ok "enrollment_pattern_demo: no lab lookup of a spare role is left in the GNUmakefile" || bad "enrollment_pattern_demo: a spare role lookup is still there: $(head -3 "$T/spare.grep")"
+{ grep -Eq '^resource "keyfactor_role" "spare"' "$EPD/main.tf" && grep -Eq 'role_name[[:space:]]*=[[:space:]]*keyfactor_role\.spare\.name' "$EPD/main.tf" && grep -q 'TF_VAR_second_binding_use_spare_role=true' "$EPD/GNUmakefile"; } && ok "enrollment_pattern_demo: creates keyfactor_role.spare and binds it as the second binding" || bad "enrollment_pattern_demo: spare role resource or its second binding missing"
+{ sed -n '/variable "binding_use_spare_role"/,/^}/p' "$EPD/variables.tf" | grep -Eq 'default[[:space:]]*=[[:space:]]*false' && sed -n '/variable "second_binding_use_spare_role"/,/^}/p' "$EPD/variables.tf" | grep -Eq 'default[[:space:]]*=[[:space:]]*false'; } && ok "enrollment_pattern_demo: both spare-role switches default to false (a bare apply binds only the default role)" || bad "enrollment_pattern_demo: spare-role switch defaults are not false"
+out=$(make -C "$EPD" -n import-all SUFFIX=_T KEYFACTOR_ENV_FILE=/x/lab.env 2>&1)
+{ echo "$out" | grep -q '_export_ids.py keyfactor_role name' && echo "$out" | grep -q 'import-pairs.sh --type keyfactor_role '; } && ok "enrollment_pattern_demo: import-all re-imports the spare role by name" || bad "enrollment_pattern_demo: import-all does not import the spare role: $(echo "$out" | head -5)"
 lu FAKEAPPLY_REJECT=InstanceAdmin
 { [ $lurc -eq 0 ] && [ "$(sed -n 1,3p "$T/apply.log" | tr '\n' ';')" = "apply owner=InstanceAdmin;apply owner=Administrator;plan owner=Administrator;" ]; } && ok "lab-update: Command refuses InstanceAdmin as owner -> applies and plans again with the owner unchanged (Administrator)" || bad "lab-update: refusal fallback rc=$lurc: $(tr '\n' ';' < "$T/apply.log")"
 { grep -q "^WARNING: 'InstanceAdmin' cannot own certificates on this lab" "$T/lu.out" && grep -q 'NOT exercised on this lab' "$T/lu.out"; } && ok "lab-update: ... and says loudly that the owner change was not exercised" || bad "lab-update: no warning: $(grep -c WARNING "$T/lu.out")"

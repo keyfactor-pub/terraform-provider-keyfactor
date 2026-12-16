@@ -8,7 +8,7 @@ interactions:
         proto_minor: 1
         content_length: 120
         host: command.lab.local
-        body: '{"Name":"TFEPFixRoleA_TFU678000","Description":"TF F1/F2/F4 regression test role A","Permissions":["Certificates:Read"]}'
+        body: '{"Name":"TFEPFixRoleA_TFU156000","Description":"TF F1/F2/F4 regression test role A","Permissions":["Certificates:Read"]}'
         headers:
             Accept:
                 - application/json
@@ -25,7 +25,7 @@ interactions:
         proto_major: 1
         proto_minor: 1
         content_length: 283
-        body: '{"Id":66,"Description":"TF F1/F2/F4 regression test role A","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleA_TFU678000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":83,"Description":"TF F1/F2/F4 regression test role A","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleA_TFU156000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -36,16 +36,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:39 GMT
+                - Tue, 15 Dec 2026 22:01:47 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - acae7654-d5ec-463c-aef5-664a205f7b6f
+                - e5a9a2d8-48c3-4f0b-a14b-9187f225ce42
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 5.291678195s
+        duration: 5.076673667s
     - id: 1
       request:
         proto: HTTP/1.1
@@ -53,7 +53,7 @@ interactions:
         proto_minor: 1
         content_length: 120
         host: command.lab.local
-        body: '{"Name":"TFEPFixRoleB_TFU678000","Description":"TF F1/F2/F4 regression test role B","Permissions":["Certificates:Read"]}'
+        body: '{"Name":"TFEPFixRoleB_TFU156000","Description":"TF F1/F2/F4 regression test role B","Permissions":["Certificates:Read"]}'
         headers:
             Accept:
                 - application/json
@@ -70,7 +70,7 @@ interactions:
         proto_major: 1
         proto_minor: 1
         content_length: 283
-        body: '{"Id":67,"Description":"TF F1/F2/F4 regression test role B","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleB_TFU678000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":84,"Description":"TF F1/F2/F4 regression test role B","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleB_TFU156000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -81,25 +81,25 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:45 GMT
+                - Tue, 15 Dec 2026 22:01:52 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - c5479a53-7245-4bc6-90b4-100564305b97
+                - d7207bfd-5e73-4871-a16a-db489bd88aab
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 213.845718ms
+        duration: 44.272792ms
     - id: 2
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 224
+        content_length: 225
         host: command.lab.local
         body: |
-            {"AssociatedRoles":["TFEPFixRoleA_TFU678000"],"Name":"TFEPFix_TFU678000","Policies":{"CertificateOwnerRole":2,"DefaultCertificateOwnerOverride":true,"DefaultCertificateOwnerRoleId":66},"Template":6,"UseADPermissions":false}
+            {"AssociatedRoles":["TFEPFixRoleA_TFU156000"],"Name":"TFEPFix_TFU156000","Policies":{"CertificateOwnerRole":2,"DefaultCertificateOwnerOverride":true,"DefaultCertificateOwnerRoleId":83},"Template":40,"UseADPermissions":false}
         headers:
             Accept:
                 - application/json
@@ -117,28 +117,28 @@ interactions:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 896
-        body: '{"Id":33,"Name":"TFEPFix_TFU678000","Description":null,"Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":"Terraform Harness Demo (6)"},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":66,"Name":"TFEPFixRoleA_TFU678000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":66,"DefaultCertificateOwnerRoleName":"TFEPFixRoleA_TFU678000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
+        content_length: 890
+        body: '{"Id":1067,"Name":"TFEPFix_TFU156000","Description":null,"Template":{"Id":40,"TemplateName":"AnyCA (Alt DV SSL)","CommonName":"AnyCA_Alt DV SSL","ConfigurationTenant":"certinext-caplugin","RequiresApproval":false,"FriendlyName":null},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":83,"Name":"TFEPFixRoleA_TFU156000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":83,"DefaultCertificateOwnerRoleName":"TFEPFixRoleA_TFU156000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
             Connection:
                 - keep-alive
             Content-Length:
-                - "896"
+                - "890"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:45 GMT
+                - Tue, 15 Dec 2026 22:01:53 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 261d66ec-b0e0-4500-b3a2-239ee1ced41e
+                - beb55037-f20f-4c57-a542-ce007cfd72d8
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 419.453116ms
+        duration: 122.169375ms
     - id: 3
       request:
         proto: HTTP/1.1
@@ -156,14 +156,14 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/66
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/83
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 283
-        body: '{"Id":66,"Description":"TF F1/F2/F4 regression test role A","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleA_TFU678000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":83,"Description":"TF F1/F2/F4 regression test role A","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleA_TFU156000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -174,16 +174,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:46 GMT
+                - Tue, 15 Dec 2026 22:01:53 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - fdfca1f7-8694-4214-98f0-c9a586c41fb9
+                - 34cd7ae4-01d4-44da-b279-14693dd5488d
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 31.170209ms
+        duration: 21.381333ms
     - id: 4
       request:
         proto: HTTP/1.1
@@ -201,14 +201,14 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/67
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/84
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 283
-        body: '{"Id":67,"Description":"TF F1/F2/F4 regression test role B","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleB_TFU678000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":84,"Description":"TF F1/F2/F4 regression test role B","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleB_TFU156000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -219,16 +219,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:46 GMT
+                - Tue, 15 Dec 2026 22:01:53 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - c0bd448a-f4e4-45b0-a747-5b18ba91743d
+                - 548215c7-f500-4313-8d60-cf1d9b630e9b
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 44.471577ms
+        duration: 57.489959ms
     - id: 5
       request:
         proto: HTTP/1.1
@@ -245,34 +245,34 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/33
+        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/1067
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 896
-        body: '{"Id":33,"Name":"TFEPFix_TFU678000","Description":null,"Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":"Terraform Harness Demo (6)"},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":66,"Name":"TFEPFixRoleA_TFU678000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":66,"DefaultCertificateOwnerRoleName":"TFEPFixRoleA_TFU678000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
+        content_length: 890
+        body: '{"Id":1067,"Name":"TFEPFix_TFU156000","Description":null,"Template":{"Id":40,"TemplateName":"AnyCA (Alt DV SSL)","CommonName":"AnyCA_Alt DV SSL","ConfigurationTenant":"certinext-caplugin","RequiresApproval":false,"FriendlyName":null},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":83,"Name":"TFEPFixRoleA_TFU156000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":83,"DefaultCertificateOwnerRoleName":"TFEPFixRoleA_TFU156000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
             Connection:
                 - keep-alive
             Content-Length:
-                - "896"
+                - "890"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:46 GMT
+                - Tue, 15 Dec 2026 22:01:53 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 0e6b272c-a96c-4140-88ed-0b5140f844b0
+                - 6021b5e5-bab1-413a-b5aa-b70255a4bdb7
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 130.416008ms
+        duration: 99.800541ms
     - id: 6
       request:
         proto: HTTP/1.1
@@ -290,14 +290,14 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/66
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/83
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 283
-        body: '{"Id":66,"Description":"TF F1/F2/F4 regression test role A","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleA_TFU678000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":83,"Description":"TF F1/F2/F4 regression test role A","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleA_TFU156000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -308,16 +308,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:47 GMT
+                - Tue, 15 Dec 2026 22:01:53 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 3300258b-f950-4051-b65d-aaf5d7acc78e
+                - 5aa39485-3e35-4e36-8d95-f3cce2a3c2b1
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 27.339668ms
+        duration: 24.381167ms
     - id: 7
       request:
         proto: HTTP/1.1
@@ -335,14 +335,14 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/67
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/84
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 283
-        body: '{"Id":67,"Description":"TF F1/F2/F4 regression test role B","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleB_TFU678000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":84,"Description":"TF F1/F2/F4 regression test role B","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleB_TFU156000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -353,16 +353,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:47 GMT
+                - Tue, 15 Dec 2026 22:01:53 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - e2891b20-a0da-4395-b454-af51d127ccaf
+                - 8036c0fe-5d71-4190-bf68-75b8b7bd09ad
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 63.910454ms
+        duration: 23.14225ms
     - id: 8
       request:
         proto: HTTP/1.1
@@ -379,34 +379,34 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/33
+        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/1067
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 896
-        body: '{"Id":33,"Name":"TFEPFix_TFU678000","Description":null,"Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":"Terraform Harness Demo (6)"},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":66,"Name":"TFEPFixRoleA_TFU678000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":66,"DefaultCertificateOwnerRoleName":"TFEPFixRoleA_TFU678000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
+        content_length: 890
+        body: '{"Id":1067,"Name":"TFEPFix_TFU156000","Description":null,"Template":{"Id":40,"TemplateName":"AnyCA (Alt DV SSL)","CommonName":"AnyCA_Alt DV SSL","ConfigurationTenant":"certinext-caplugin","RequiresApproval":false,"FriendlyName":null},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":83,"Name":"TFEPFixRoleA_TFU156000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":83,"DefaultCertificateOwnerRoleName":"TFEPFixRoleA_TFU156000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
             Connection:
                 - keep-alive
             Content-Length:
-                - "896"
+                - "890"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:47 GMT
+                - Tue, 15 Dec 2026 22:01:53 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - f42cf31d-349a-4905-9f69-8f0c932430df
+                - 82796b5c-7131-4435-869d-1f8f3fa9e4e2
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 25.184348ms
+        duration: 23.862708ms
     - id: 9
       request:
         proto: HTTP/1.1
@@ -423,43 +423,43 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/33
+        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/1067
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 896
-        body: '{"Id":33,"Name":"TFEPFix_TFU678000","Description":null,"Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":"Terraform Harness Demo (6)"},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":66,"Name":"TFEPFixRoleA_TFU678000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":66,"DefaultCertificateOwnerRoleName":"TFEPFixRoleA_TFU678000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
+        content_length: 890
+        body: '{"Id":1067,"Name":"TFEPFix_TFU156000","Description":null,"Template":{"Id":40,"TemplateName":"AnyCA (Alt DV SSL)","CommonName":"AnyCA_Alt DV SSL","ConfigurationTenant":"certinext-caplugin","RequiresApproval":false,"FriendlyName":null},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":83,"Name":"TFEPFixRoleA_TFU156000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":83,"DefaultCertificateOwnerRoleName":"TFEPFixRoleA_TFU156000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
             Connection:
                 - keep-alive
             Content-Length:
-                - "896"
+                - "890"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:48 GMT
+                - Tue, 15 Dec 2026 22:01:54 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 6936cc51-035a-4f3c-861d-c444d635a168
+                - 7e68c94f-c9cd-4c3c-8971-ccc6dc7bf624
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 23.320993ms
+        duration: 21.024291ms
     - id: 10
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 406
+        content_length: 434
         host: command.lab.local
         body: |
-            {"AllowedEnrollmentTypes":0,"AssociatedRoles":["TFEPFixRoleB_TFU678000"],"Defaults":[],"EnrollmentFields":[],"MetadataFields":[],"Name":"TFEPFix_TFU678000","Policies":{"AlternativeKeyAlgorithms":[],"CertificateOwnerRole":2,"DefaultCertificateOwnerOverride":true,"DefaultCertificateOwnerRoleId":67,"PrimaryKeyAlgorithms":[]},"Regexes":[],"RestrictCAs":false,"TemplateDefault":true,"UseADPermissions":false}
+            {"AllowedEnrollmentTypes":0,"AssociatedRoles":["TFEPFixRoleB_TFU156000"],"CertificateAuthorities":[],"Defaults":[],"EnrollmentFields":[],"MetadataFields":[],"Name":"TFEPFix_TFU156000","Policies":{"AlternativeKeyAlgorithms":[],"CertificateOwnerRole":2,"DefaultCertificateOwnerOverride":true,"DefaultCertificateOwnerRoleId":84,"PrimaryKeyAlgorithms":[]},"Regexes":[],"RestrictCAs":false,"TemplateDefault":true,"UseADPermissions":false}
         form:
             forceTemplateDefault:
                 - "true"
@@ -474,34 +474,34 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/33?forceTemplateDefault=true
+        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/1067?forceTemplateDefault=true
         method: PUT
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 895
-        body: '{"Id":33,"Name":"TFEPFix_TFU678000","Description":null,"Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":"Terraform Harness Demo (6)"},"TemplateDefault":true,"UseADPermissions":false,"AssociatedRoles":[{"Id":67,"Name":"TFEPFixRoleB_TFU678000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":67,"DefaultCertificateOwnerRoleName":"TFEPFixRoleB_TFU678000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
+        content_length: 889
+        body: '{"Id":1067,"Name":"TFEPFix_TFU156000","Description":null,"Template":{"Id":40,"TemplateName":"AnyCA (Alt DV SSL)","CommonName":"AnyCA_Alt DV SSL","ConfigurationTenant":"certinext-caplugin","RequiresApproval":false,"FriendlyName":null},"TemplateDefault":true,"UseADPermissions":false,"AssociatedRoles":[{"Id":84,"Name":"TFEPFixRoleB_TFU156000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":84,"DefaultCertificateOwnerRoleName":"TFEPFixRoleB_TFU156000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
             Connection:
                 - keep-alive
             Content-Length:
-                - "895"
+                - "889"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:48 GMT
+                - Tue, 15 Dec 2026 22:01:54 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 4d363df3-479c-420c-b219-604d55bfb311
+                - de1292ab-5d63-44e1-992d-96925b819b5d
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 126.815599ms
+        duration: 74.425125ms
     - id: 11
       request:
         proto: HTTP/1.1
@@ -519,14 +519,14 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/66
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/83
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 283
-        body: '{"Id":66,"Description":"TF F1/F2/F4 regression test role A","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleA_TFU678000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":83,"Description":"TF F1/F2/F4 regression test role A","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleA_TFU156000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -537,16 +537,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:48 GMT
+                - Tue, 15 Dec 2026 22:01:54 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 5172e9a4-fec7-4afa-9856-db2a5bebb8d2
+                - 06503ff1-cddc-4e78-b096-00694919c6af
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 26.056352ms
+        duration: 23.601625ms
     - id: 12
       request:
         proto: HTTP/1.1
@@ -564,14 +564,14 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/67
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/84
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 283
-        body: '{"Id":67,"Description":"TF F1/F2/F4 regression test role B","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleB_TFU678000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":84,"Description":"TF F1/F2/F4 regression test role B","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleB_TFU156000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -582,16 +582,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:48 GMT
+                - Tue, 15 Dec 2026 22:01:54 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 68fd2f0b-982a-4bf0-b659-4b327e538a51
+                - 232cab85-22cc-4102-badc-6075bc5922c2
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 48.134039ms
+        duration: 46.637792ms
     - id: 13
       request:
         proto: HTTP/1.1
@@ -608,34 +608,34 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/33
+        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/1067
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 895
-        body: '{"Id":33,"Name":"TFEPFix_TFU678000","Description":null,"Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":"Terraform Harness Demo (6)"},"TemplateDefault":true,"UseADPermissions":false,"AssociatedRoles":[{"Id":67,"Name":"TFEPFixRoleB_TFU678000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":67,"DefaultCertificateOwnerRoleName":"TFEPFixRoleB_TFU678000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
+        content_length: 889
+        body: '{"Id":1067,"Name":"TFEPFix_TFU156000","Description":null,"Template":{"Id":40,"TemplateName":"AnyCA (Alt DV SSL)","CommonName":"AnyCA_Alt DV SSL","ConfigurationTenant":"certinext-caplugin","RequiresApproval":false,"FriendlyName":null},"TemplateDefault":true,"UseADPermissions":false,"AssociatedRoles":[{"Id":84,"Name":"TFEPFixRoleB_TFU156000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":84,"DefaultCertificateOwnerRoleName":"TFEPFixRoleB_TFU156000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
             Connection:
                 - keep-alive
             Content-Length:
-                - "895"
+                - "889"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:48 GMT
+                - Tue, 15 Dec 2026 22:01:54 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - d67fa8fa-f615-40b3-b6de-298f901f0c6c
+                - 2cb81846-0ed3-4a90-8a95-37f959584a50
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 18.09249ms
+        duration: 21.310291ms
     - id: 14
       request:
         proto: HTTP/1.1
@@ -653,14 +653,14 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/66
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/83
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 283
-        body: '{"Id":66,"Description":"TF F1/F2/F4 regression test role A","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleA_TFU678000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":83,"Description":"TF F1/F2/F4 regression test role A","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleA_TFU156000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -671,16 +671,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:49 GMT
+                - Tue, 15 Dec 2026 22:01:54 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 9d695887-c0ec-4029-8f9f-272dceb7af3b
+                - 9d297f94-675b-4475-9bda-ca82dc52c76f
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 34.845991ms
+        duration: 22.365709ms
     - id: 15
       request:
         proto: HTTP/1.1
@@ -698,14 +698,14 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/67
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/84
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 283
-        body: '{"Id":67,"Description":"TF F1/F2/F4 regression test role B","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleB_TFU678000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":84,"Description":"TF F1/F2/F4 regression test role B","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleB_TFU156000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -716,16 +716,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:49 GMT
+                - Tue, 15 Dec 2026 22:01:54 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - b765f5b5-180f-447e-a474-f531f5035eb1
+                - aacbbac1-40a2-4fec-81bd-03b8db3bd7e2
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 40.659823ms
+        duration: 21.502375ms
     - id: 16
       request:
         proto: HTTP/1.1
@@ -742,34 +742,34 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/33
+        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/1067
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 895
-        body: '{"Id":33,"Name":"TFEPFix_TFU678000","Description":null,"Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":"Terraform Harness Demo (6)"},"TemplateDefault":true,"UseADPermissions":false,"AssociatedRoles":[{"Id":67,"Name":"TFEPFixRoleB_TFU678000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":67,"DefaultCertificateOwnerRoleName":"TFEPFixRoleB_TFU678000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
+        content_length: 889
+        body: '{"Id":1067,"Name":"TFEPFix_TFU156000","Description":null,"Template":{"Id":40,"TemplateName":"AnyCA (Alt DV SSL)","CommonName":"AnyCA_Alt DV SSL","ConfigurationTenant":"certinext-caplugin","RequiresApproval":false,"FriendlyName":null},"TemplateDefault":true,"UseADPermissions":false,"AssociatedRoles":[{"Id":84,"Name":"TFEPFixRoleB_TFU156000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":84,"DefaultCertificateOwnerRoleName":"TFEPFixRoleB_TFU156000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
             Connection:
                 - keep-alive
             Content-Length:
-                - "895"
+                - "889"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:42:49 GMT
+                - Tue, 15 Dec 2026 22:01:54 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - f012a754-c8fa-4036-8249-4465d399f5f8
+                - 3c0e812d-b650-4590-a018-7d5bf2075f71
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 20.947561ms
+        duration: 25.7715ms
     - id: 17
       request:
         proto: HTTP/1.1
@@ -787,14 +787,14 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/66
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/83
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 283
-        body: '{"Id":66,"Description":"TF F1/F2/F4 regression test role A","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleA_TFU678000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":83,"Description":"TF F1/F2/F4 regression test role A","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleA_TFU156000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -805,16 +805,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:43:09 GMT
+                - Tue, 15 Dec 2026 22:02:16 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 1deb800e-aa85-4cc1-9c7f-20fe85828f1a
+                - a2e8675f-f733-4df4-8ffb-8dda80210e72
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 26.752186ms
+        duration: 26.72575ms
     - id: 18
       request:
         proto: HTTP/1.1
@@ -832,14 +832,14 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/67
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/84
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 283
-        body: '{"Id":67,"Description":"TF F1/F2/F4 regression test role B","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleB_TFU678000","Permissions":["Certificates:Read"]}'
+        body: '{"Id":84,"Description":"TF F1/F2/F4 regression test role B","EmailAddress":null,"Enabled":true,"Immutable":false,"Valid":true,"Private":false,"PermissionSetId":"099c05f0-deba-4562-a5b1-f491e19c0749","Identities":[],"Name":"TFEPFixRoleB_TFU156000","Permissions":["Certificates:Read"]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
@@ -850,16 +850,16 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:43:09 GMT
+                - Tue, 15 Dec 2026 22:02:16 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 66684679-55d3-4f81-9eee-2e845ed2d057
+                - e9f9b3d6-2bbc-478f-8191-a1654d5e5c4a
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 41.613288ms
+        duration: 23.504375ms
     - id: 19
       request:
         proto: HTTP/1.1
@@ -876,34 +876,34 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/33
+        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/1067
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 896
-        body: '{"Id":33,"Name":"TFEPFix_TFU678000","Description":null,"Template":{"Id":6,"TemplateName":"AnyCA (lab-role)","CommonName":"AnyCA_lab-role","ConfigurationTenant":"openbao","RequiresApproval":false,"FriendlyName":"Terraform Harness Demo (6)"},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":67,"Name":"TFEPFixRoleB_TFU678000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":67,"DefaultCertificateOwnerRoleName":"TFEPFixRoleB_TFU678000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
+        content_length: 890
+        body: '{"Id":1067,"Name":"TFEPFix_TFU156000","Description":null,"Template":{"Id":40,"TemplateName":"AnyCA (Alt DV SSL)","CommonName":"AnyCA_Alt DV SSL","ConfigurationTenant":"certinext-caplugin","RequiresApproval":false,"FriendlyName":null},"TemplateDefault":false,"UseADPermissions":false,"AssociatedRoles":[{"Id":84,"Name":"TFEPFixRoleB_TFU156000"}],"CertificateAuthorities":[],"AllowedEnrollmentTypes":0,"Regexes":[],"MetadataFields":[],"RestrictCAs":false,"Policies":{"AllowKeyReuse":null,"AllowWildcards":null,"RFCEnforcement":null,"CertificateOwnerRole":2,"DefaultCertificateOwnerRoleId":84,"DefaultCertificateOwnerRoleName":"TFEPFixRoleB_TFU156000","DefaultCertificateOwnerOverride":true,"KeyInfo":{"ECDSA":null,"RSA":null,"Ed448":null,"Ed25519":null,"MLDSA44":null,"MLDSA65":null,"MLDSA87":null},"PrimaryKeyAlgorithms":[],"AlternativeKeyAlgorithms":[]},"Defaults":[],"EnrollmentFields":[]}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
             Connection:
                 - keep-alive
             Content-Length:
-                - "896"
+                - "890"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 03 Sep 2026 17:43:09 GMT
+                - Tue, 15 Dec 2026 22:02:16 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 58b8088b-172d-487e-adf3-8b5c56e28575
+                - e34e810f-6311-4823-b651-91c1d4059867
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 200 OK
         code: 200
-        duration: 22.681113ms
+        duration: 22.606042ms
     - id: 20
       request:
         proto: HTTP/1.1
@@ -911,6 +911,9 @@ interactions:
         proto_minor: 1
         content_length: 0
         host: command.lab.local
+        form:
+            force:
+                - "true"
         headers:
             User-Agent:
                 - OpenAPI-Generator/1.0.0/go
@@ -918,7 +921,7 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/33
+        url: https://command.lab.local/KeyfactorAPI/EnrollmentPatterns/1067?force=true
         method: DELETE
       response:
         proto: HTTP/1.1
@@ -932,16 +935,16 @@ interactions:
             Connection:
                 - keep-alive
             Date:
-                - Thu, 03 Sep 2026 17:43:09 GMT
+                - Tue, 15 Dec 2026 22:02:16 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - e3da20c0-16bf-49be-9957-f4999bbf6f6f
+                - ab990c1a-6835-4f8b-9318-07760b07ee9f
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 204 No Content
         code: 204
-        duration: 33.957918ms
+        duration: 33.178625ms
     - id: 21
       request:
         proto: HTTP/1.1
@@ -959,7 +962,7 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/67
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/84
         method: DELETE
       response:
         proto: HTTP/1.1
@@ -973,16 +976,16 @@ interactions:
             Connection:
                 - keep-alive
             Date:
-                - Thu, 03 Sep 2026 17:43:10 GMT
+                - Tue, 15 Dec 2026 22:02:16 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - c64ca27d-3fc8-4c52-a075-2c5cac963c11
+                - 1d4d1836-dfe4-4cc5-b4e6-4c70edba557c
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 204 No Content
         code: 204
-        duration: 35.68749ms
+        duration: 45.5915ms
     - id: 22
       request:
         proto: HTTP/1.1
@@ -1000,7 +1003,7 @@ interactions:
                 - "1"
             X-Keyfactor-Requested-With:
                 - APIClient
-        url: https://command.lab.local/KeyfactorAPI/Security/Roles/66
+        url: https://command.lab.local/KeyfactorAPI/Security/Roles/83
         method: DELETE
       response:
         proto: HTTP/1.1
@@ -1014,13 +1017,13 @@ interactions:
             Connection:
                 - keep-alive
             Date:
-                - Thu, 03 Sep 2026 17:43:10 GMT
+                - Tue, 15 Dec 2026 22:02:16 GMT
             Strict-Transport-Security:
                 - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 69a83c03-46ab-4cfd-9d34-95c37cb4f4d5
+                - fba61e2f-4b44-4113-bbce-ec4474cee832
             X-Keyfactor-Product-Version:
                 - 25.5.1
         status: 204 No Content
         code: 204
-        duration: 35.363181ms
+        duration: 32.94275ms

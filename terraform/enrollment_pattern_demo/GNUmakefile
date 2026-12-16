@@ -53,7 +53,7 @@ apply:
 	$(UNSET_BASIC) $(TF) apply -auto-approve -var="suffix=$(SUFFIX)"
 
 ## import-all: Remove the managed resources from state then re-import them (the pattern by numeric ID, the
-##   role binding by its composite key patternName//roleName).
+##   spare role by name, the role binding by its composite key patternName//roleName).
 ##   Fails (nonzero) if the state export fails, nothing is found to import, a state rm fails or any
 ##   import fails; every resource is still attempted. See ../import-pairs.sh.
 import-all:
@@ -61,6 +61,9 @@ import-all:
 	$(UNSET_BASIC) $(TF) show -json > tf_state.json
 	python3 ../_export_ids.py keyfactor_enrollment_pattern
 	@$(UNSET_BASIC) ../import-pairs.sh --type keyfactor_enrollment_pattern --import-arg '-var=suffix=$(SUFFIX)' -- $(TF)
+	@echo "==> Re-importing the spare role by name..."
+	python3 ../_export_ids.py keyfactor_role name
+	@$(UNSET_BASIC) ../import-pairs.sh --type keyfactor_role --import-arg '-var=suffix=$(SUFFIX)' -- $(TF)
 	@echo "==> Removing role binding from state..."
 	$(UNSET_BASIC) $(TF) state rm "keyfactor_enrollment_pattern_role_binding.demo" 2>&1 | grep -E "Removed|no state" || true
 	@echo "==> Re-importing role binding by composite key (patternName//roleName)..."
@@ -92,7 +95,7 @@ destroy:
 
 ## clean: Remove generated files
 clean:
-	rm -f .spare_role.txt .race_plan.txt tf_state.json _import_pairs.txt terraform.tfstate terraform.tfstate.backup
+	rm -f .race_plan.txt tf_state.json _import_pairs.txt terraform.tfstate terraform.tfstate.backup
 
 # ---------------------------------------------------------------------------
 # Combined workflows
@@ -116,19 +119,6 @@ lab-plan:
 lab-apply:
 	$(LAB_ENV) $(MAKE) apply SUFFIX=$(SUFFIX)
 
-## lab-spare-role: Discover, via the Command API, a role that is neither the
-## bootstrap role (InstanceAdmin) nor the default binding role (Administrator)
-## and write its name to .spare_role.txt. lab-update binds it instead of the
-## bootstrap role, and lab-ignore-changes-race uses it as the second binding.
-## Nothing is hardcoded: any lab with a third role works.
-lab-spare-role:
-	@$(LAB_ENV) $(KF_CURL_AUTH) \
-	 curl -s $$CURL_TLS -K "$$KFCFG" -H "x-keyfactor-requested-with: APIClient" \
-	   "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Security/Roles" \
-	   | jq -r --arg a "InstanceAdmin" --arg b "Administrator" '[.[].Name | select(. != $$a and . != $$b)][0] // empty' > .spare_role.txt; \
-	 test -s .spare_role.txt || { echo "FAIL: no spare role found via the Command API"; exit 1; }; \
-	 echo "    spare role: $$(cat .spare_role.txt)"
-
 ## lab-owner-role-check: Read-only. Check, by name through the Command API, that OWNER_ROLE exists and is enabled and
 ## valid, before anything is created. It cannot check that the role may own certificates (no API field says so; see
 ## the comment on OWNER_ROLE): Command rejects an owner role with ownership disabled at create.
@@ -137,7 +127,7 @@ lab-owner-role-check:
 	 && echo "    owner role: '$(OWNER_ROLE)' exists and is usable (whether it may own certificates is only known to Command)"
 
 ## lab-update: Apply with an updated description AND changed driver
-## attributes (binding_role_name, certificate_authority_ids,
+## attributes (the bound role, certificate_authority_ids,
 ## policies.default_certificate_owner_role_id) to verify the in-place
 ## update path -- full-review Phase 1 required tests, item 3: this demo
 ## previously never touched these fields, which is why the mirror-pinning
@@ -147,18 +137,19 @@ lab-owner-role-check:
 ## Note: associated_role_name is intentionally NOT varied here -- the
 ## enrollment_pattern resource has lifecycle.ignore_changes =
 ## [associated_role_names], so changes to that variable have no effect
-## after initial create. Changing binding_role_name exercises the
+## after initial create. Switching the bound role (binding_use_spare_role) exercises the
 ## role_binding resource's update path instead.
 ##
-## The updated binding role is the discovered spare role, NOT the bootstrap
+## The updated binding role is the demo's own spare role (keyfactor_role.spare,
+## created by the first apply and destroyed with the demo), NOT the bootstrap
 ## role: the bootstrap role is the pattern's only role at this point, and
 ## destroying a binding for the last remaining role is rejected by Command
 ## ("Enrollment Pattern needs to have at least one associated role").
-lab-update: lab-spare-role
+lab-update:
 	@echo "==> Step 1: update description + driver attributes (in-place update)..."
 	@OWNER="$(OWNER_ROLE_ALT)"; [ -n "$$OWNER" ] || OWNER="$(OWNER_ROLE)"; \
 	 step() { $(LAB_ENV) TF_VAR_description_override="Updated by harness" \
-	   TF_VAR_binding_role_name="$$(cat .spare_role.txt)" TF_VAR_owner_role_name="$$OWNER" \
+	   TF_VAR_binding_use_spare_role=true TF_VAR_owner_role_name="$$OWNER" \
 	   TF_VAR_ca_name="OpenBao Root CA" $(MAKE) $$1 SUFFIX=$(SUFFIX); }; \
 	 OUT=$$(mktemp "$${TMPDIR:-/tmp}/ep-update.XXXXXX"); trap 'rm -f "$$OUT"' EXIT; \
 	 echo "    default certificate owner role: $(OWNER_ROLE) -> $$OWNER"; \
@@ -206,22 +197,22 @@ lab-destroy:
 ## against the pattern's update, so this only exercises the stale-PUT window when
 ## the destroy happens to land first; the deterministic proof is the Go unit test
 ## TestUnitEnrollmentPatternUpdateIgnoreChangesDoesNotResurrectRemovedRole.
-## The second role comes from lab-spare-role (API discovery; nothing hardcoded).
-lab-ignore-changes-race: lab-spare-role
-	@echo "==> [1/5] second binding role (discovered via API): $$(cat .spare_role.txt)"
+## The second role is the demo's own spare role (keyfactor_role.spare); nothing is looked up in the lab.
+lab-ignore-changes-race:
+	@echo "==> [1/5] second binding role: the demo's own spare role (keyfactor_role.spare)"
 	@echo "==> [2/5] apply with both bindings present..."
-	@$(LAB_ENV) TF_VAR_second_binding_role_name="$$(cat .spare_role.txt)" $(MAKE) apply SUFFIX=$(SUFFIX)
+	@$(LAB_ENV) TF_VAR_second_binding_use_spare_role=true $(MAKE) apply SUFFIX=$(SUFFIX)
 	@echo "==> [3/5] one apply: destroy second binding + change pattern description..."
 	@$(LAB_ENV) TF_VAR_description_override="ignore-changes race scenario" $(MAKE) apply SUFFIX=$(SUFFIX)
 	@echo "==> [4/5] assert via API: removed role stays removed, other roles survive..."
 	@$(LAB_ENV) \
 	 PID=$$($(TF) output -raw pattern_id) && \
+	 RACE_ROLE=$$($(TF) output -raw spare_role_name) && \
 	 $(KF_CURL_AUTH) \
 	 ROLES=$$(curl -s $$CURL_TLS -K "$$KFCFG" -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" \
 	   "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/EnrollmentPatterns/$$PID" | jq -c '[.AssociatedRoles[].Name]') && \
 	 echo "    pattern $$PID roles on server: $$ROLES" && \
-	 RACE_ROLE=$$(cat .spare_role.txt) && \
-	 echo "$$ROLES" | jq -e --arg r "$$RACE_ROLE" 'index($$r) == null' >/dev/null || { echo "FAIL: removed role '$$(cat .spare_role.txt)' was resurrected by the pattern update"; exit 1; }; \
+	 echo "$$ROLES" | jq -e --arg r "$$RACE_ROLE" 'index($$r) == null' >/dev/null || { echo "FAIL: removed role '$$RACE_ROLE' was resurrected by the pattern update"; exit 1; }; \
 	 echo "$$ROLES" | jq -e 'index("InstanceAdmin") != null and index("Administrator") != null' >/dev/null || { echo "FAIL: bootstrap/binding roles missing: $$ROLES"; exit 1; }; \
 	 echo "    OK: removed role stayed removed; other roles intact"
 	@echo "==> [5/5] plan (expect No changes), then revert description..."
@@ -230,10 +221,9 @@ lab-ignore-changes-race: lab-spare-role
 	 if [ "$$PLAN_EXIT" -ne 0 ]; then echo "FAIL: plan after the race apply is not clean (exit $$PLAN_EXIT)"; grep -E "^Plan:|^  [~+-] " .race_plan.txt | head -20; rm -f .race_plan.txt; exit 1; fi; \
 	 rm -f .race_plan.txt; echo "    OK: plan shows no changes"
 	@$(LAB_ENV) $(MAKE) apply SUFFIX=$(SUFFIX)
-	@rm -f .spare_role.txt
 
 ## lifecycle: Full lifecycle: apply → update → import-all → post-import-check → reconcile → drift-check → ignore-changes race scenario → destroy
 lifecycle: terraformrc lab-owner-role-check lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-ignore-changes-race lab-destroy
 
 .PHONY: build init validate plan apply import-all post-import-check reconcile drift-check destroy clean all demo-no-destroy \
-        lab-plan lab-apply lab-owner-role-check lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-ignore-changes-race lab-spare-role lab-destroy lifecycle
+        lab-plan lab-apply lab-owner-role-check lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-ignore-changes-race lab-destroy lifecycle

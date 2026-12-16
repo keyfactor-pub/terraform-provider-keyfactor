@@ -282,10 +282,21 @@ func enrollmentPatternSkipMessage(choice enrollmentPatternChoice) string {
 	for _, r := range choice.Rejected {
 		reasons = append(reasons, r.String())
 	}
-	return fmt.Sprintf(
+	msg := fmt.Sprintf(
 		"no enrollment pattern of the lab accepted a test enrollment (%d probed; set KEYFACTOR_ENROLLMENT_PATTERN to pin one): %s",
 		len(choice.Rejected), strings.Join(reasons, "; "),
 	)
+	if len(choice.Rejected) > 1 {
+		same := true
+		for _, r := range choice.Rejected[1:] {
+			same = same && r.Reason == choice.Rejected[0].Reason
+		}
+		if same {
+			// A CA that refuses everything says the same thing every time, but so does a probe request that is wrong.
+			msg += " [every candidate was refused with the same reason: if it is not a CA rejection, the probe request itself may be wrong]"
+		}
+	}
+	return msg
 }
 
 // probeLabEnrollmentPatterns lists the lab's patterns and probes them by enrolling a throwaway CSR through each
@@ -326,7 +337,7 @@ func probeEnrollmentThroughPattern(
 		CertificateAuthority: ca,
 		EnrollmentPatternId:  p.ID,
 		IncludeChain:         true,
-		CertFormat:           DEFAULT_CERTIFICATE_ENROLLMENT_FORMAT,
+		CertFormat:           DEFAULT_CERTIFICATE_CSR_ENROLLMENT_FORMAT, // what the provider asks for on a CSR (STORE is refused)
 	})
 	if err != nil {
 		return 0, classifyEnrollmentProbeError(err)

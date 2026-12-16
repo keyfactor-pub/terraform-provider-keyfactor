@@ -213,6 +213,10 @@ func TestUnitSelectEnrollmentPattern(t *testing.T) {
 		}
 		assert.Contains(t, msg, "invalid custom extension or certificate policy OIDs")
 		assert.Contains(t, msg, "KEYFACTOR_ENROLLMENT_PATTERN")
+		assert.Contains(t, msg, "same reason", "identical reasons everywhere may be a wrong probe request, not a CA: say so")
+
+		choice.Rejected[1].Reason = "a different reason"
+		assert.NotContains(t, enrollmentPatternSkipMessage(choice), "same reason")
 	})
 
 	t.Run("a lab that does not answer stops the selection: it is no rejection and no skip", func(t *testing.T) {

@@ -2175,7 +2175,13 @@ func TestIntKeyfactorCertificateResource_SANs(t *testing.T) {
 		// fields in Subject Alternative Name") due to a template/CA SAN
 		// constraint, not a provider bug. Treat that specific error as a
 		// known lab constraint: warn + skip. Any other error still fails.
-		ErrorCheck: skipOnKnownLabConstraint(t, "Wrong number of DNSNAME fields in Subject Alternative Name"),
+		//
+		// Same for the URI SAN steps (step 8, the first with a URI SAN, on): kfclab's OpenBao issuance role refuses
+		// them with "URI Subject Alternative Names are not allowed in this role" (v2.10 decision: the integration
+		// tests adapt to backend limits). Steps 1-7 (DNS and IP SANs, and zero URI SANs) have run and passed by then,
+		// because ErrorCheck only sees an error after the steps before it succeeded; the skip message has the
+		// backend's text.
+		ErrorCheck: skipOnKnownLabConstraint(t, sanLabConstraintPatterns...),
 		Steps: []resource.TestStep{
 			// DNS SANs: 0, 1, 10
 			{

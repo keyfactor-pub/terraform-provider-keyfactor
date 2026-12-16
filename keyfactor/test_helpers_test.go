@@ -2190,19 +2190,30 @@ func skipOnKnownLabConstraint(t *testing.T, patterns ...string) func(error) erro
 		if err == nil {
 			return nil
 		}
-		// Terraform wraps long error messages across multiple lines with
-		// indentation (e.g. "...Subject\n            Alternative Name"), so
-		// collapse all whitespace runs to single spaces before substring
-		// matching : otherwise a multi-word pattern never matches.
-		msg := strings.Join(strings.Fields(err.Error()), " ")
-		for _, p := range patterns {
-			if strings.Contains(msg, strings.Join(strings.Fields(p), " ")) {
-				t.Skipf("[KNOWN LAB CONSTRAINT] skipping due to expected infrastructure limitation: %v", err)
-				return nil
-			}
+		if knownLabConstraintMatches(err, patterns...) {
+			t.Skipf("[KNOWN LAB CONSTRAINT] skipping due to expected infrastructure limitation: %v", err)
+			return nil
 		}
 		return err
 	}
+}
+
+// knownLabConstraintMatches reports whether err contains any of the patterns.
+// Terraform wraps long error messages across multiple lines with
+// indentation (e.g. "...Subject\n            Alternative Name"), so
+// all whitespace runs are collapsed to single spaces before substring
+// matching : otherwise a multi-word pattern never matches.
+func knownLabConstraintMatches(err error, patterns ...string) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.Join(strings.Fields(err.Error()), " ")
+	for _, p := range patterns {
+		if strings.Contains(msg, strings.Join(strings.Fields(p), " ")) {
+			return true
+		}
+	}
+	return false
 }
 
 // testCheckCertPEMIsLeaf returns a TestCheckFunc that parses the PEM certificate

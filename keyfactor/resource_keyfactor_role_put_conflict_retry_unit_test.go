@@ -40,6 +40,13 @@ const (
 	lockConflictErrorCode = "0xA0060000"
 	lockConflictBody      = `{"ErrorCode":"` + lockConflictErrorCode + `","Message":"` + lockConflictMessage + `"}`
 
+	// What Command 26.2.2 answers when two enrollment pattern PUTs race: the second one's insert into
+	// EnrollmentPatterns policies hits a duplicate primary key (PK_EnrollmentPatternPolicies), the
+	// transaction rolls back and Command turns the SqlException into its generic 500.
+	serverErrorMessage = "Keyfactor encountered an error processing the request.  Please view the server log for more detail."
+	serverErrorCode    = "0x80131904"
+	serverErrorBody    = `{"ErrorCode":"` + serverErrorCode + `","Message":"` + serverErrorMessage + `"}`
+
 	conflictTestPatternId   = 5
 	conflictTestPatternName = "tf-unit-pattern"
 	conflictTestRoleName    = "tf-unit-role"
@@ -141,6 +148,15 @@ func conflictScenarios() []conflictScenario {
 	}
 }
 
+// serverErrorScenarios are the extra cases for the enrollment pattern PUT, where Command 26.2.2 answers a
+// concurrent write with a 500 that rolled back and changed nothing (see serverErrorBody).
+func serverErrorScenarios() []conflictScenario {
+	return []conflictScenario{
+		{name: "500 then 200 succeeds", failFirst: 1, failStatus: http.StatusInternalServerError, failBody: serverErrorBody, wantPuts: 2, wantSuccess: true},
+		{name: "500 forever is bounded and surfaces Command's message", failFirst: -1, failStatus: http.StatusInternalServerError, failBody: serverErrorBody, wantPuts: reconcileMaxAttempts, wantSuccess: false},
+	}
+}
+
 // assertCommandConflictDiagnostics checks the error diagnostics against the
 // scenario: none on success; for a 409 that never clears, one error that names
 // the attempt bound, says the writes collided, and carries Command's own message
@@ -162,6 +178,12 @@ func assertCommandConflictDiagnostics(t *testing.T, sc conflictScenario, errs []
 		assert.Contains(t, detail, lockConflictMessage, "Command's own message must be surfaced")
 		assert.Contains(t, detail, lockConflictErrorCode, "Command's error code must be surfaced")
 		assert.Contains(t, summary, wantSummaryContains)
+	case http.StatusInternalServerError:
+		assert.Contains(t, summary, wantSummaryContains)
+		assert.Contains(t, detail, fmt.Sprintf("(%d attempts)", reconcileMaxAttempts))
+		assert.Contains(t, detail, "500", "the status must be named")
+		assert.Contains(t, detail, serverErrorMessage, "Command's own message must be surfaced")
+		assert.Contains(t, detail, serverErrorCode, "Command's error code must be surfaced")
 	default:
 		assert.Contains(t, detail, "bad request", "Command's own message must be surfaced")
 		assert.NotContains(t, summary+detail, "contention", "a 400 is not write contention")
@@ -296,7 +318,7 @@ func patternBindingModel(id types.String) EnrollmentPatternRoleBinding {
 
 func TestUnitEnrollmentPatternRoleBinding_CreateRetriesLockConflict(t *testing.T) {
 	useInstantReconcileBackoff(t)
-	for _, sc := range conflictScenarios() {
+	for _, sc := range append(conflictScenarios(), serverErrorScenarios()...) {
 		sc := sc
 		t.Run(sc.name, func(t *testing.T) {
 			m := newPatternConflictMock(t, sc, false)
@@ -323,7 +345,7 @@ func TestUnitEnrollmentPatternRoleBinding_CreateRetriesLockConflict(t *testing.T
 
 func TestUnitEnrollmentPatternRoleBinding_DeleteRetriesLockConflict(t *testing.T) {
 	useInstantReconcileBackoff(t)
-	for _, sc := range conflictScenarios() {
+	for _, sc := range append(conflictScenarios(), serverErrorScenarios()...) {
 		sc := sc
 		t.Run(sc.name, func(t *testing.T) {
 			m := newPatternConflictMock(t, sc, true)

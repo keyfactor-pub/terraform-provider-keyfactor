@@ -778,6 +778,31 @@ func check409(httpResp *http.Response, op string) (bool, time.Duration, error) {
 	return true, parseRetryAfter(httpResp), fmt.Errorf("%s", msg)
 }
 
+// check5xx returns (true, retryDelay, retryErr) when httpResp is an HTTP 5xx on op (for example "PUT"), for the
+// enrollment pattern role binding PUTs only: the step should return reconcileRetry with retryErr and retryDelay,
+// exactly as it does for a 429 or a 409 (see check409 for retryDelay and for why the body is read here).
+//
+// Why: Command 26.2.2 answers the second of two concurrent PUT /EnrollmentPatterns/{id} requests with
+//
+//	500 {"ErrorCode":"0x80131904","Message":"Keyfactor encountered an error processing the request.  Please view the server log for more detail."}
+//
+// and its log shows the cause: a SqlException "Violation of PRIMARY KEY constraint 'PK_EnrollmentPatternPolicies'.
+// Cannot insert duplicate key", i.e. the two requests both tried to write the pattern's policy rows. The failed
+// request is rolled back and changes nothing, and the PUT replaces the role list from a fresh GET on every attempt,
+// so repeating it is safe; the first concurrent binding already holds the change. The loop is bounded
+// (reconcileMaxAttempts), so a 500 that is not transient fails after a few seconds with Command's message.
+// This is the same class of failure as the delete deadlock handled by retryOnTransientServerError.
+func check5xx(httpResp *http.Response, op string) (bool, time.Duration, error) {
+	if httpResp == nil || httpResp.StatusCode < 500 {
+		return false, 0, nil
+	}
+	msg := fmt.Sprintf("server returned %d %s on %s", httpResp.StatusCode, http.StatusText(httpResp.StatusCode), op)
+	if detail := commandErrorDetail(readErrorResponseBody(httpResp)); detail != "" {
+		msg += ": " + detail
+	}
+	return true, parseRetryAfter(httpResp), fmt.Errorf("%s", msg)
+}
+
 // commandErrorDetail turns the body of a Command error response into one line for an error message. Command's
 // error document is {"ErrorCode": "0x...", "Message": "..."}; that is rendered as `Message (ErrorCode 0x...)`.
 // Any other body is returned trimmed and cut to 512 bytes, and an empty body gives "".

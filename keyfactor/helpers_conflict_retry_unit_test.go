@@ -77,3 +77,37 @@ func TestUnitCommandErrorDetail(t *testing.T) {
 		})
 	}
 }
+
+// check5xx claims any 5xx and nothing else, and carries Command's own message.
+func TestUnitCheck5xx(t *testing.T) {
+	t.Run("500 with Command's error document", func(t *testing.T) {
+		is5xx, delay, err := check5xx(conflictResponse(http.StatusInternalServerError, "", serverErrorBody), "PUT")
+		require.True(t, is5xx)
+		assert.Zero(t, delay)
+		require.Error(t, err)
+		assert.Equal(t, "server returned 500 Internal Server Error on PUT: "+serverErrorMessage+" (ErrorCode "+serverErrorCode+")", err.Error())
+	})
+
+	t.Run("503 honours Retry-After", func(t *testing.T) {
+		is5xx, delay, err := check5xx(conflictResponse(http.StatusServiceUnavailable, "2", ""), "PUT")
+		require.True(t, is5xx)
+		assert.Equal(t, 2*time.Second, delay)
+		assert.Equal(t, "server returned 503 Service Unavailable on PUT", err.Error())
+	})
+
+	for _, status := range []int{http.StatusOK, http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusTooManyRequests} {
+		status := status
+		t.Run(http.StatusText(status)+" is not claimed", func(t *testing.T) {
+			is5xx, delay, err := check5xx(conflictResponse(status, "3", serverErrorBody), "PUT")
+			assert.False(t, is5xx)
+			assert.Zero(t, delay)
+			assert.NoError(t, err)
+		})
+	}
+
+	t.Run("nil response", func(t *testing.T) {
+		is5xx, _, err := check5xx(nil, "PUT")
+		assert.False(t, is5xx)
+		assert.NoError(t, err)
+	})
+}

@@ -164,6 +164,9 @@ func (r resourceEnrollmentPatternRoleBinding) Create(
 			if is409, retryDelay, conflictErr := check409(httpResp2, "PUT"); is409 {
 				return reconcileRetry, conflictErr, retryDelay
 			}
+			if is5xx, retryDelay, serverErr := check5xx(httpResp2, "PUT"); is5xx {
+				return reconcileRetry, serverErr, retryDelay
+			}
 			if httpResp2 != nil && httpResp2.StatusCode == 404 {
 				response.Diagnostics.AddError(
 					"Enrollment pattern not found during update.",
@@ -426,6 +429,9 @@ func (r resourceEnrollmentPatternRoleBinding) Delete(
 			}
 			if is409, retryDelay, conflictErr := check409(httpResp2, "PUT"); is409 {
 				return reconcileRetry, conflictErr, retryDelay
+			}
+			if is5xx, retryDelay, serverErr := check5xx(httpResp2, "PUT"); is5xx {
+				return reconcileRetry, serverErr, retryDelay
 			}
 			if httpResp2 != nil && httpResp2.StatusCode == 404 {
 				tflog.Info(ctx, fmt.Sprintf("Enrollment pattern %q (ID %d) disappeared during role removal; treating as removed", patternName, patternID))

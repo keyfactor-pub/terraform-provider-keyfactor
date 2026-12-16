@@ -229,6 +229,9 @@ func (r resourceOAuthSecurityRoleClaimAssociation) Delete(
 			if is429, retryDelay := check429(httpResp, "PUT"); is429 {
 				return reconcileRetry, fmt.Errorf("server returned 429 Too Many Requests on PUT"), retryDelay
 			}
+			if is409, retryDelay, conflictErr := check409(httpResp, "PUT"); is409 {
+				return reconcileRetry, conflictErr, retryDelay
+			}
 			response.Diagnostics.AddError(
 				"Error updating security role claim association.",
 				fmt.Sprintf("Could not update OAuth security role assocation on role ID %d to delete claim ID %d, unexpected error: %s. Details %s ", roleId, claimId, err.Error(), readErrorResponseBody(httpResp)),
@@ -415,6 +418,9 @@ func (r resourceOAuthSecurityRoleClaimAssociation) Create(
 		if err != nil {
 			if is429, retryDelay := check429(httpResp2, "PUT"); is429 {
 				return reconcileRetry, fmt.Errorf("server returned 429 Too Many Requests on PUT"), retryDelay
+			}
+			if is409, retryDelay, conflictErr := check409(httpResp2, "PUT"); is409 {
+				return reconcileRetry, conflictErr, retryDelay
 			}
 			response.Diagnostics.AddError(
 				"Error creating security role claim association.",

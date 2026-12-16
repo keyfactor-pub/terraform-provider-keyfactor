@@ -6,10 +6,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	sdkclient "github.com/Keyfactor/keyfactor-go-client-sdk/v25"
-	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
@@ -20,24 +20,44 @@ import (
 // ---------------------------------------------------------------------------
 
 // testAccEnrollmentPatternRoleBindingConfig returns the full HCL config for a
-// role binding integration test. It creates the enrollment pattern, the
-// security role, and the binding resource.
+// role binding integration test. It creates the enrollment pattern, a
+// bootstrap role, the security role to bind, and the binding resource.
+//
+// Command rejects an enrollment pattern that has no associated role (400
+// 0xA011000F, "Enrollment Pattern needs to have at least one associated role"),
+// so the pattern is created with a bootstrap role that no binding touches.
+// lifecycle.ignore_changes hands role membership to the binding resource after
+// that first apply, as terraform/enrollment_pattern_demo does. The pattern
+// references the bootstrap role, so on destroy Terraform deletes the binding,
+// then the pattern, then the roles: the pattern is never left without a role.
 func testAccEnrollmentPatternRoleBindingConfig(patternName, roleName string, templateID int) string {
 	return fmt.Sprintf(`
 data "keyfactor_permission_set" "ep_rb_global" {
   name = "Global"
 }
 
+resource "keyfactor_oauth_security_role" "ep_rb_bootstrap" {
+  name              = "%[1]s-boot"
+  description       = "Created by terraform-provider integration test (role binding bootstrap)"
+  permission_set_id = data.keyfactor_permission_set.ep_rb_global.id
+  permissions       = ["/metadata/types/read/"]
+}
+
 resource "keyfactor_oauth_security_role" "ep_rb_role" {
-  name              = %q
+  name              = %[1]q
   description       = "Created by terraform-provider integration test (role binding)"
   permission_set_id = data.keyfactor_permission_set.ep_rb_global.id
   permissions       = ["/metadata/types/read/"]
 }
 
 resource "keyfactor_enrollment_pattern" "ep_rb_pattern" {
-  name        = %q
-  template_id = %d
+  name                  = %[2]q
+  template_id           = %[3]d
+  associated_role_names = [keyfactor_oauth_security_role.ep_rb_bootstrap.name]
+
+  lifecycle {
+    ignore_changes = [associated_role_names]
+  }
 }
 
 resource "keyfactor_enrollment_pattern_role_binding" "test" {
@@ -75,14 +95,16 @@ func TestIntKeyfactorEnrollmentPatternRoleBindingResource(t *testing.T) {
 					resource.TestCheckResourceAttr(bindingPath, "role_name", roleName),
 				),
 			},
-			// Step 2: import by composite key "<patternName>:<roleName>" and
-			// verify the state round-trip matches.
+			// Step 2: import by composite key "<patternName>//<roleName>" and
+			// verify the state round-trip matches. (The delimiter has been "//"
+			// since a8c4582, which moved it off ":" so a pattern name containing a
+			// colon is not ambiguous.)
 			{
 				ResourceName:      bindingPath,
 				ImportState:       true,
 				ImportStateVerify: true,
 				ImportStateIdFunc: func(*terraform.State) (string, error) {
-					return patternName + ":" + roleName, nil
+					return patternName + "//" + roleName, nil
 				},
 			},
 		},
@@ -94,143 +116,84 @@ func TestIntKeyfactorEnrollmentPatternRoleBindingResource(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 // concurrentEPRoleBindingRaceHarness drives concurrent add/remove of two roles
-// against the same enrollment pattern, mirroring
-// concurrentClaimAssociationRaceHarness's shape from the OAuth claim
-// association race test. Each operation uses the same GET-modify-PUT-verify
-// retry loop that the provider's Create/Delete methods use, so the race test
-// validates that the retry loop actually resolves conflicts without flaking.
+// against the same enrollment pattern by calling the
+// resourceEnrollmentPatternRoleBinding production Create and Delete methods
+// directly, exactly as Terraform would during an apply -- the same shape as
+// concurrentClaimAssociationRaceHarness in the OAuth claim association race
+// test. The race test therefore validates the provider's own
+// GET-modify-PUT-verify retry loop (including its retry of Command 26's 409
+// lock conflicts), not a copy of it.
 type concurrentEPRoleBindingRaceHarness struct {
-	t         *testing.T
-	sdk       *sdkclient.APIClient
-	patternID int32
-	role1     string
-	role2     string
+	t           *testing.T
+	sdk         *sdkclient.APIClient
+	schema      tfsdk.Schema
+	r           resourceEnrollmentPatternRoleBinding
+	patternID   int32
+	patternName string
+	role1       string
+	role2       string
 }
 
 func newConcurrentEPRoleBindingRaceHarness(
 	t *testing.T,
 	sdk *sdkclient.APIClient,
 	patternID int32,
+	patternName string,
 	role1, role2 string,
 ) *concurrentEPRoleBindingRaceHarness {
 	t.Helper()
+	schema, diags := resourceEnrollmentPatternRoleBindingType{}.GetSchema(context.Background())
+	if diags.HasError() {
+		t.Fatalf("failed to build schema for race harness: %v", diags.Errors())
+	}
 	return &concurrentEPRoleBindingRaceHarness{
-		t: t, sdk: sdk, patternID: patternID, role1: role1, role2: role2,
+		t:           t,
+		sdk:         sdk,
+		schema:      schema,
+		r:           resourceEnrollmentPatternRoleBinding{p: provider{configured: true, sdkClient: sdk}},
+		patternID:   patternID,
+		patternName: patternName,
+		role1:       role1,
+		role2:       role2,
 	}
 }
 
-// addRole adds roleName to the pattern's AssociatedRoles via GET-modify-PUT,
-// retrying up to reconcileMaxAttempts times on conflict.
+// addRole invokes the resource's real Create method for (pattern, roleName).
 func (h *concurrentEPRoleBindingRaceHarness) addRole(ctx context.Context, roleName string) error {
-	for attempt := 1; attempt <= reconcileMaxAttempts; attempt++ {
-		resp, _, err := h.sdk.V1.EnrollmentPatternApi.
-			NewGetEnrollmentPatternsByIdRequest(ctx, h.patternID).
-			XKeyfactorRequestedWith("APIClient").
-			XKeyfactorApiVersion("1").
-			Execute()
-		if err != nil {
-			return fmt.Errorf("addRole GET attempt %d: %w", attempt, err)
-		}
-
-		current := extractEnrollmentPatternRoleNames(resp)
-		for _, n := range current {
-			if n == roleName {
-				return nil // already present
-			}
-		}
-		updated := append(current, roleName)
-
-		name := ""
-		if resp.Name.IsSet() && resp.Name.Get() != nil {
-			name = *resp.Name.Get()
-		}
-		policy := v1.EnrollmentPatternsEnrollmentPatternPolicyRequest{}
-		body := v1.NewEnrollmentPatternsEnrollmentPatternRequest(name, policy)
-		body.SetAssociatedRoles(updated)
-
-		putResp, _, putErr := h.sdk.V1.EnrollmentPatternApi.
-			NewUpdateEnrollmentPatternsByIdRequest(ctx, h.patternID).
-			XKeyfactorRequestedWith("APIClient").
-			XKeyfactorApiVersion("1").
-			EnrollmentPatternsEnrollmentPatternRequest(*body).
-			Execute()
-		if putErr != nil {
-			if attempt < reconcileMaxAttempts {
-				delay := reconcileBackoff(attempt)
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(delay):
-				}
-				continue
-			}
-			return fmt.Errorf("addRole PUT attempt %d: %w", attempt, putErr)
-		}
-		if enrollmentPatternHasRole(putResp, roleName) {
-			return nil
-		}
+	plan := tfsdk.Plan{Schema: h.schema}
+	diags := plan.Set(ctx, &EnrollmentPatternRoleBinding{
+		ID:                    types.String{Unknown: true},
+		EnrollmentPatternName: types.String{Value: h.patternName},
+		RoleName:              types.String{Value: roleName},
+	})
+	if diags.HasError() {
+		return fmt.Errorf("failed to build create plan: %v", diags.Errors())
 	}
-	return fmt.Errorf("addRole: failed to verify role %q present after %d attempts", roleName, reconcileMaxAttempts)
+	resp := &tfsdk.CreateResourceResponse{State: tfsdk.State{Schema: h.schema}}
+	h.r.Create(ctx, tfsdk.CreateResourceRequest{Plan: plan}, resp)
+	if resp.Diagnostics.HasError() {
+		return fmt.Errorf("Create(pattern=%q, role=%q) failed: %v", h.patternName, roleName, resp.Diagnostics.Errors())
+	}
+	return nil
 }
 
-// removeRole removes roleName from the pattern's AssociatedRoles via
-// GET-modify-PUT, retrying on conflict.
+// removeRole invokes the resource's real Delete method for (pattern, roleName).
 func (h *concurrentEPRoleBindingRaceHarness) removeRole(ctx context.Context, roleName string) error {
-	for attempt := 1; attempt <= reconcileMaxAttempts; attempt++ {
-		resp, _, err := h.sdk.V1.EnrollmentPatternApi.
-			NewGetEnrollmentPatternsByIdRequest(ctx, h.patternID).
-			XKeyfactorRequestedWith("APIClient").
-			XKeyfactorApiVersion("1").
-			Execute()
-		if err != nil {
-			return fmt.Errorf("removeRole GET attempt %d: %w", attempt, err)
-		}
-
-		current := extractEnrollmentPatternRoleNames(resp)
-		found := false
-		filtered := make([]string, 0, len(current))
-		for _, n := range current {
-			if n == roleName {
-				found = true
-			} else {
-				filtered = append(filtered, n)
-			}
-		}
-		if !found {
-			return nil // already absent
-		}
-
-		name := ""
-		if resp.Name.IsSet() && resp.Name.Get() != nil {
-			name = *resp.Name.Get()
-		}
-		policy := v1.EnrollmentPatternsEnrollmentPatternPolicyRequest{}
-		body := v1.NewEnrollmentPatternsEnrollmentPatternRequest(name, policy)
-		body.SetAssociatedRoles(filtered)
-
-		putResp, _, putErr := h.sdk.V1.EnrollmentPatternApi.
-			NewUpdateEnrollmentPatternsByIdRequest(ctx, h.patternID).
-			XKeyfactorRequestedWith("APIClient").
-			XKeyfactorApiVersion("1").
-			EnrollmentPatternsEnrollmentPatternRequest(*body).
-			Execute()
-		if putErr != nil {
-			if attempt < reconcileMaxAttempts {
-				delay := reconcileBackoff(attempt)
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(delay):
-				}
-				continue
-			}
-			return fmt.Errorf("removeRole PUT attempt %d: %w", attempt, putErr)
-		}
-		if !enrollmentPatternHasRole(putResp, roleName) {
-			return nil
-		}
+	state := tfsdk.State{Schema: h.schema}
+	diags := state.Set(ctx, &EnrollmentPatternRoleBinding{
+		ID:                    types.String{Value: h.patternName + "//" + roleName},
+		EnrollmentPatternName: types.String{Value: h.patternName},
+		RoleName:              types.String{Value: roleName},
+	})
+	if diags.HasError() {
+		return fmt.Errorf("failed to build delete state: %v", diags.Errors())
 	}
-	return fmt.Errorf("removeRole: failed to verify role %q absent after %d attempts", roleName, reconcileMaxAttempts)
+	resp := &tfsdk.DeleteResourceResponse{State: tfsdk.State{Schema: h.schema}}
+	h.r.Delete(ctx, tfsdk.DeleteResourceRequest{State: state}, resp)
+	if resp.Diagnostics.HasError() {
+		return fmt.Errorf("Delete(pattern=%q, role=%q) failed: %v", h.patternName, roleName, resp.Diagnostics.Errors())
+	}
+	return nil
 }
 
 // runConcurrent runs fn(role1) and fn(role2) in parallel and returns both errors.
@@ -266,26 +229,45 @@ func (h *concurrentEPRoleBindingRaceHarness) remoteRoles(ctx context.Context) (m
 
 // testAccRaceEPAndRolesConfig creates an enrollment pattern and two security
 // roles that the race test will concurrently bind/unbind.
+//
+// The race removes both race roles from the pattern, so the pattern needs a
+// third, permanent bootstrap role: Command rejects a pattern with no associated
+// role (400 0xA011000F), both at creation and when the last role is removed.
+// The pattern references the bootstrap role, so on destroy the pattern is
+// deleted before that role; lifecycle.ignore_changes keeps Terraform from
+// rewriting the role list the race test drives directly through the API.
 func testAccRaceEPAndRolesConfig(patternName, role1Name, role2Name string, templateID int) string {
 	return fmt.Sprintf(`
 data "keyfactor_permission_set" "ep_race_global" {
   name = "Global"
 }
 
+resource "keyfactor_oauth_security_role" "race_bootstrap_role" {
+  name              = "%[1]s-boot"
+  description       = "TF EP role binding race test bootstrap role (never removed from the pattern)"
+  permission_set_id = data.keyfactor_permission_set.ep_race_global.id
+  permissions       = ["/metadata/types/read/"]
+}
+
 resource "keyfactor_enrollment_pattern" "race_pattern" {
-  name        = %q
-  template_id = %d
+  name                  = %[1]q
+  template_id           = %[2]d
+  associated_role_names = [keyfactor_oauth_security_role.race_bootstrap_role.name]
+
+  lifecycle {
+    ignore_changes = [associated_role_names]
+  }
 }
 
 resource "keyfactor_oauth_security_role" "race_role_1" {
-  name              = %q
+  name              = %[3]q
   description       = "TF EP role binding race test role 1"
   permission_set_id = data.keyfactor_permission_set.ep_race_global.id
   permissions       = ["/metadata/types/read/"]
 }
 
 resource "keyfactor_oauth_security_role" "race_role_2" {
-  name              = %q
+  name              = %[4]q
   description       = "TF EP role binding race test role 2"
   permission_set_id = data.keyfactor_permission_set.ep_race_global.id
   permissions       = ["/metadata/types/read/"]
@@ -344,7 +326,7 @@ func TestIntKeyfactorEnrollmentPatternRoleBinding_ConcurrentCreateDeleteRace(t *
 						}
 
 						ctx := context.Background()
-						h := newConcurrentEPRoleBindingRaceHarness(t, sdk, patternID, role1Name, role2Name)
+						h := newConcurrentEPRoleBindingRaceHarness(t, sdk, patternID, patternName, role1Name, role2Name)
 
 						for round := 1; round <= numRaceRounds; round++ {
 							// --- Concurrent Add ---

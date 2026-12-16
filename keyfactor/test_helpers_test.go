@@ -233,6 +233,124 @@ func discoverCA(t *testing.T, client *api.Client) string {
 	return ca.LogicalName
 }
 
+// caTenant is the part of a certificate authority that the tenant-aware CA discovery looks at.
+type caTenant struct {
+	LogicalName         string
+	ConfigurationTenant string
+}
+
+// pickCAForTenant returns the logical name of a CA whose ConfigurationTenant is tenant (case-insensitive), and
+// whether there is one. preferred wins when it has that tenant, so a default that already fits is kept; else
+// the first CA of the tenant in the given order. An empty tenant matches nothing: there is nothing to match.
+func pickCAForTenant(cas []caTenant, tenant, preferred string) (string, bool) {
+	if tenant == "" {
+		return "", false
+	}
+	first := ""
+	for _, c := range cas {
+		if !strings.EqualFold(c.ConfigurationTenant, tenant) || c.LogicalName == "" {
+			continue
+		}
+		if preferred != "" && c.LogicalName == preferred {
+			return c.LogicalName, true
+		}
+		if first == "" {
+			first = c.LogicalName
+		}
+	}
+	return first, first != ""
+}
+
+// discoverCAForEnrollmentPattern is discoverCA for a test that enrolls through an enrollment pattern (or the
+// pattern's template) and also sets certificate_authority: it returns a CA of the pattern's template's
+// configuration tenant. discoverCA takes the first CA of the lab whatever its tenant, and on a lab with several
+// backends (kfclab: EJBCA, OpenBao and AnyCA gateway CAs) that is not the backend of the pattern discoverEnrollmentPattern
+// picks, so Command refuses the enrollment: "The configuration tenant is mismatched between the template, '7',
+// and the CA, 'ejbca'".
+//
+// defaultCA is what discoverCA returned and is kept when the KEYFACTOR_CERTIFICATE_CA_DOMAIN / _NAME override
+// is set (the override wins), when there is no pattern, when the template reports no tenant (a single-backend
+// lab), or when no CA of the tenant can be found (logged; the enrollment then fails with Command's own error).
+// A CA the pattern restricts to is preferred, then defaultCA if it fits, then the first CA of the tenant.
+func discoverCAForEnrollmentPattern(t *testing.T, client *api.Client, defaultCA, patternName string) string {
+	t.Helper()
+
+	if os.Getenv("KEYFACTOR_CERTIFICATE_CA_DOMAIN") != "" && os.Getenv("KEYFACTOR_CERTIFICATE_CA_NAME") != "" {
+		return defaultCA
+	}
+	if patternName == "" {
+		return defaultCA
+	}
+
+	patterns, err := client.GetEnrollmentPatterns()
+	if err != nil {
+		t.Logf("Warning: could not list enrollment patterns to match the CA tenant (%s); keeping CA %s", err, defaultCA)
+		return defaultCA
+	}
+	listCAs := func() ([]caTenant, error) {
+		sdkClient := keyfactor.NewAPIClientWithAuth(client.AuthClient)
+		caList, _, listErr := sdkClient.V1.CertificateAuthorityApi.NewGetCertificateAuthorityRequest(context.Background()).Execute()
+		if listErr != nil {
+			return nil, listErr
+		}
+		cas := make([]caTenant, 0, len(caList))
+		for _, c := range caList {
+			cas = append(cas, caTenant{LogicalName: c.GetLogicalName(), ConfigurationTenant: c.GetConfigurationTenant()})
+		}
+		return cas, nil
+	}
+	return chooseCAForEnrollmentPattern(t.Logf, patterns, patternName, defaultCA, listCAs)
+}
+
+// chooseCAForEnrollmentPattern is the selection of discoverCAForEnrollmentPattern over the patterns the lab
+// reported and a function that lists its CAs (only called when the pattern does not settle it). It returns
+// defaultCA unless the pattern's template has a configuration tenant and a CA of that tenant is found.
+func chooseCAForEnrollmentPattern(
+	logf func(format string, args ...any),
+	patterns []api.EnrollmentPatternResponse,
+	patternName, defaultCA string,
+	listCAs func() ([]caTenant, error),
+) string {
+	var pattern *api.EnrollmentPatternResponse
+	for i := range patterns {
+		if patterns[i].Name == patternName {
+			pattern = &patterns[i]
+			break
+		}
+	}
+	if pattern == nil || pattern.Template == nil || pattern.Template.ConfigurationTenant == "" {
+		return defaultCA
+	}
+	tenant := pattern.Template.ConfigurationTenant
+
+	// A pattern that restricts its CAs says which CAs it accepts.
+	if pattern.RestrictCAs {
+		var restricted []caTenant
+		for _, c := range pattern.CertificateAuthorities {
+			restricted = append(restricted, caTenant{LogicalName: c.LogicalName, ConfigurationTenant: c.ConfigurationTenant})
+		}
+		if name, ok := pickCAForTenant(restricted, tenant, defaultCA); ok {
+			logf("CA %s matches the configuration tenant %q of enrollment pattern %q (restricted CAs)", name, tenant, patternName)
+			return name
+		}
+	}
+
+	cas, err := listCAs()
+	if err != nil {
+		logf("Warning: could not list certificate authorities to match the tenant %q (%s); keeping CA %s", tenant, err, defaultCA)
+		return defaultCA
+	}
+	name, ok := pickCAForTenant(cas, tenant, defaultCA)
+	if !ok {
+		logf("Warning: no CA has the configuration tenant %q of enrollment pattern %q; keeping CA %s", tenant, patternName, defaultCA)
+		return defaultCA
+	}
+	if name != defaultCA {
+		logf("CA %s replaces %s: it has the configuration tenant %q of enrollment pattern %q", name, defaultCA, tenant, patternName)
+	}
+	return name
+}
+
 // discoverEnrollmentPattern returns an enrollment pattern name.
 // Checks KEYFACTOR_ENROLLMENT_PATTERN env var first, then discovers from the lab.
 // Prefers the "Default" pattern if present, then a TemplateDefault pattern that

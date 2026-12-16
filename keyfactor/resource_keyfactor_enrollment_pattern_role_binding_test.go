@@ -20,24 +20,44 @@ import (
 // ---------------------------------------------------------------------------
 
 // testAccEnrollmentPatternRoleBindingConfig returns the full HCL config for a
-// role binding integration test. It creates the enrollment pattern, the
-// security role, and the binding resource.
+// role binding integration test. It creates the enrollment pattern, a
+// bootstrap role, the security role to bind, and the binding resource.
+//
+// Command rejects an enrollment pattern that has no associated role (400
+// 0xA011000F, "Enrollment Pattern needs to have at least one associated role"),
+// so the pattern is created with a bootstrap role that no binding touches.
+// lifecycle.ignore_changes hands role membership to the binding resource after
+// that first apply, as terraform/enrollment_pattern_demo does. The pattern
+// references the bootstrap role, so on destroy Terraform deletes the binding,
+// then the pattern, then the roles: the pattern is never left without a role.
 func testAccEnrollmentPatternRoleBindingConfig(patternName, roleName string, templateID int) string {
 	return fmt.Sprintf(`
 data "keyfactor_permission_set" "ep_rb_global" {
   name = "Global"
 }
 
+resource "keyfactor_oauth_security_role" "ep_rb_bootstrap" {
+  name              = "%[1]s-boot"
+  description       = "Created by terraform-provider integration test (role binding bootstrap)"
+  permission_set_id = data.keyfactor_permission_set.ep_rb_global.id
+  permissions       = ["/metadata/types/read/"]
+}
+
 resource "keyfactor_oauth_security_role" "ep_rb_role" {
-  name              = %q
+  name              = %[1]q
   description       = "Created by terraform-provider integration test (role binding)"
   permission_set_id = data.keyfactor_permission_set.ep_rb_global.id
   permissions       = ["/metadata/types/read/"]
 }
 
 resource "keyfactor_enrollment_pattern" "ep_rb_pattern" {
-  name        = %q
-  template_id = %d
+  name                  = %[2]q
+  template_id           = %[3]d
+  associated_role_names = [keyfactor_oauth_security_role.ep_rb_bootstrap.name]
+
+  lifecycle {
+    ignore_changes = [associated_role_names]
+  }
 }
 
 resource "keyfactor_enrollment_pattern_role_binding" "test" {
@@ -266,26 +286,45 @@ func (h *concurrentEPRoleBindingRaceHarness) remoteRoles(ctx context.Context) (m
 
 // testAccRaceEPAndRolesConfig creates an enrollment pattern and two security
 // roles that the race test will concurrently bind/unbind.
+//
+// The race removes both race roles from the pattern, so the pattern needs a
+// third, permanent bootstrap role: Command rejects a pattern with no associated
+// role (400 0xA011000F), both at creation and when the last role is removed.
+// The pattern references the bootstrap role, so on destroy the pattern is
+// deleted before that role; lifecycle.ignore_changes keeps Terraform from
+// rewriting the role list the race test drives directly through the API.
 func testAccRaceEPAndRolesConfig(patternName, role1Name, role2Name string, templateID int) string {
 	return fmt.Sprintf(`
 data "keyfactor_permission_set" "ep_race_global" {
   name = "Global"
 }
 
+resource "keyfactor_oauth_security_role" "race_bootstrap_role" {
+  name              = "%[1]s-boot"
+  description       = "TF EP role binding race test bootstrap role (never removed from the pattern)"
+  permission_set_id = data.keyfactor_permission_set.ep_race_global.id
+  permissions       = ["/metadata/types/read/"]
+}
+
 resource "keyfactor_enrollment_pattern" "race_pattern" {
-  name        = %q
-  template_id = %d
+  name                  = %[1]q
+  template_id           = %[2]d
+  associated_role_names = [keyfactor_oauth_security_role.race_bootstrap_role.name]
+
+  lifecycle {
+    ignore_changes = [associated_role_names]
+  }
 }
 
 resource "keyfactor_oauth_security_role" "race_role_1" {
-  name              = %q
+  name              = %[3]q
   description       = "TF EP role binding race test role 1"
   permission_set_id = data.keyfactor_permission_set.ep_race_global.id
   permissions       = ["/metadata/types/read/"]
 }
 
 resource "keyfactor_oauth_security_role" "race_role_2" {
-  name              = %q
+  name              = %[4]q
   description       = "TF EP role binding race test role 2"
   permission_set_id = data.keyfactor_permission_set.ep_race_global.id
   permissions       = ["/metadata/types/read/"]

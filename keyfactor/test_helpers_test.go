@@ -2860,6 +2860,17 @@ func k8sServerPasswordAttr(creds string) string {
 	return "  server_password  = <<EOT\n" + creds + "\nEOT\n"
 }
 
+// k8sPKCS12StoreLines returns the store_password line and the CertificateDataFieldName property line of a
+// K8SPKCS12 store config (empty for every other store type). The store type requires both: without the
+// password Command refuses the create with "A password is required for certificate stores of type Kubernetes
+// PKCS12". testAccCertStoreConfig builds them inline; the container / application variants share this.
+func k8sPKCS12StoreLines(storeTypeLower string) (storePasswordLine, certDataFieldLine string) {
+	if storeTypeLower == "k8spkcs12" {
+		return `  store_password   = "Tftest123456"` + "\n", `    CertificateDataFieldName = "pfx"` + "\n"
+	}
+	return "", ""
+}
+
 // testAccCertStoreConfig generates HCL for a certificate store resource test.
 // Includes required credentials and properties for K8S store types.
 func testAccCertStoreConfig(storeType, clientMachine, agentID, storePath string) string {
@@ -3006,6 +3017,7 @@ func testAccCertStoreConfigWithAppName(storeType, clientMachine, agentID, storeP
 		case "k8spkcs12":
 			kubeSecretType = "pkcs12"
 		}
+		storePasswordLine, certDataFieldLine := k8sPKCS12StoreLines(stLower)
 		return fmt.Sprintf(`
 resource "keyfactor_certificate_store" "test" {
   client_machine   = "%s"
@@ -3016,12 +3028,12 @@ resource "keyfactor_certificate_store" "test" {
   server_password  = <<EOT
 %s
 EOT
-  server_use_ssl   = true
+%s  server_use_ssl   = true
   properties = {
     KubeSecretType = "%s"
-  }
+%s  }
 }
-`, clientMachine, storePath, agentID, storeType, appLine, creds, kubeSecretType)
+`, clientMachine, storePath, agentID, storeType, appLine, creds, storePasswordLine, kubeSecretType, certDataFieldLine)
 	}
 
 	return fmt.Sprintf(`
@@ -3055,6 +3067,7 @@ func testAccCertStoreConfigWithContainerName(storeType, clientMachine, agentID, 
 		case "k8spkcs12":
 			kubeSecretType = "pkcs12"
 		}
+		storePasswordLine, certDataFieldLine := k8sPKCS12StoreLines(stLower)
 		return fmt.Sprintf(`
 resource "keyfactor_certificate_store" "test" {
   client_machine   = "%s"
@@ -3065,12 +3078,12 @@ resource "keyfactor_certificate_store" "test" {
   server_password  = <<EOT
 %s
 EOT
-  server_use_ssl   = true
+%s  server_use_ssl   = true
   properties = {
     KubeSecretType = "%s"
-  }
+%s  }
 }
-`, clientMachine, storePath, agentID, storeType, containerLine, creds, kubeSecretType)
+`, clientMachine, storePath, agentID, storeType, containerLine, creds, storePasswordLine, kubeSecretType, certDataFieldLine)
 	}
 
 	return fmt.Sprintf(`
@@ -3107,6 +3120,7 @@ resource "keyfactor_application" "test" {
 		case "k8spkcs12":
 			kubeSecretType = "pkcs12"
 		}
+		storePasswordLine, certDataFieldLine := k8sPKCS12StoreLines(stLower)
 		return appBlock + fmt.Sprintf(`
 resource "keyfactor_certificate_store" "test" {
   client_machine   = "%s"
@@ -3118,12 +3132,12 @@ resource "keyfactor_certificate_store" "test" {
   server_password  = <<EOT
 %s
 EOT
-  server_use_ssl   = true
+%s  server_use_ssl   = true
   properties = {
     KubeSecretType = "%s"
-  }
+%s  }
 }
-`, clientMachine, storePath, agentID, storeType, creds, kubeSecretType)
+`, clientMachine, storePath, agentID, storeType, creds, storePasswordLine, kubeSecretType, certDataFieldLine)
 	}
 
 	return appBlock + fmt.Sprintf(`

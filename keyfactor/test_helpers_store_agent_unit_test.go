@@ -222,3 +222,43 @@ func TestUnitStoreAgentCheckGates(t *testing.T) {
 		assert.NoError(t, checkImportedStoreAgentIdentifier(c, name, "guid")(state), "no agent_identifier attribute after import on 26+")
 	})
 }
+
+// Command refuses a K8SPKCS12 store without a store password ("A password is required for certificate stores of
+// type Kubernetes PKCS12"), and its CertificateDataFieldName property is required. testAccCertStoreConfig
+// supplies both; the container / application variants did not, so TestIntKeyfactorCertificateStoreResource_Import_ViaContainer
+// failed on a lab whose agent matched K8SPKCS12 first.
+func TestUnitStoreConfigVariantsSupplyK8SPKCS12Requirements(t *testing.T) {
+	t.Setenv("KEYFACTOR_K8S_IN_CLUSTER_AUTH", "1")
+	t.Setenv("KEYFACTOR_K8S_CREDENTIALS_FILE", "")
+	t.Setenv("KEYFACTOR_K8S_SERVER_PASSWORD", "")
+
+	variants := map[string]func(storeType string) string{
+		"testAccCertStoreConfig": func(st string) string {
+			return testAccCertStoreConfig(st, "cm", "agent", "default/p")
+		},
+		"testAccCertStoreConfigWithAppName": func(st string) string {
+			return testAccCertStoreConfigWithAppName(st, "cm", "agent", "default/p", "app")
+		},
+		"testAccCertStoreConfigWithContainerName": func(st string) string {
+			return testAccCertStoreConfigWithContainerName(st, "cm", "agent", "default/p", "cnt")
+		},
+		"testAccCertStoreWithOwnContainerConfig": func(st string) string {
+			return testAccCertStoreWithOwnContainerConfig("cnt", st, "cm", "agent", "default/p")
+		},
+	}
+	for name, build := range variants {
+		t.Run(name, func(t *testing.T) {
+			pkcs12 := build("K8SPKCS12")
+			assert.Contains(t, pkcs12, `store_password   = "Tftest123456"`, "K8SPKCS12 needs a store password")
+			assert.Contains(t, pkcs12, `CertificateDataFieldName = "pfx"`, "K8SPKCS12 needs CertificateDataFieldName")
+			assert.Contains(t, pkcs12, `KubeSecretType = "pkcs12"`)
+
+			secret := build("K8SSecret")
+			assert.NotContains(t, secret, "store_password", "other K8S types get no store password")
+			assert.NotContains(t, secret, "CertificateDataFieldName")
+		})
+	}
+	storePasswordLine, certDataFieldLine := k8sPKCS12StoreLines("k8scluster")
+	assert.Empty(t, storePasswordLine)
+	assert.Empty(t, certDataFieldLine)
+}

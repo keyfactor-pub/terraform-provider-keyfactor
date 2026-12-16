@@ -20,7 +20,7 @@ they are on the helper's global allowlist.
 
 | List | Gap | Used by |
 |---|---|---|
-| `store-import.txt` | `keyfactor_certificate_store` `server_use_ssl` / `server_username` read back null after import | store_container_demo, k8s_orchestrator_demo, release_validation_demo |
+| `store-import.txt` | `keyfactor_certificate_store` `server_use_ssl` / `server_username` read back null after import, and (Command 26+ only) `agent_identifier`, because Command 26 returns `AgentId: null` for every store (`UNFILED:store-import-v26-agent-identifier`) | store_container_demo, k8s_orchestrator_demo, release_validation_demo |
 | `cert-import.txt` | `keyfactor_certificate` enrollment parameters and SAN lists after import | certificate_pfx_demo, certificate_csr_demo, release_validation_demo |
 | `ca-import-noise.txt` | `keyfactor_certificate_authority` attributes Command returns as null plan as `(known after apply)` after import, because an imported CA always plans an update (write-only config fields are never in imported state); no reconcile step. Cause and evidence in the file header (`UNFILED:ca-import-writeonly-forces-update`) | certificate_authority_demo, ca_schedule_demo, ca_dcom_demo |
 | `ca-import-noise-post-import.txt` | the same gap seen at the `post-import` check of a demo that reconciles (the reconcile apply settles it, so it is absent at its final check); only the attributes observed there | ca_ejbca_demo |

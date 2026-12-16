@@ -66,12 +66,12 @@ func (r dataSourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Sche
 			"agent_id": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "String indicating the Keyfactor Command GUID of the orchestrator assigned to the certificate store.",
+				Description: "String indicating the Keyfactor Command GUID of the orchestrator assigned to the certificate store, as returned by Command. Command 26 and later assign certificate stores to orchestrator pools and do not return the agent of a store, so on Command 26+ this is an empty string.",
 			},
 			"agent_identifier": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Keyfactor Command GUID of the orchestrator assigned to the certificate store, as returned by Command (read-only). This is the same value as `agent_id`.",
+				Description: "Keyfactor Command GUID of the orchestrator assigned to the certificate store, as returned by Command (read-only). This is the same value as `agent_id`, and is an empty string on Command 26 and later, which assign certificate stores to orchestrator pools and do not return the agent of a store.",
 			},
 			"agent_assigned": {
 				Type:     types.BoolType,
@@ -81,7 +81,7 @@ func (r dataSourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Sche
 				//	// gives us a definitive answer.
 				//	return !d.HasChange(k)
 				//},
-				Description: "Bool indicating if there is an orchestrator assigned to the certificate store.",
+				Description: "Bool indicating if there is an orchestrator assigned to the certificate store, as returned by Command. Command 26 and later assign certificate stores to orchestrator pools rather than to an agent and return `false` here for every store.",
 			},
 			"container_name": {
 				Type:        types.StringType,

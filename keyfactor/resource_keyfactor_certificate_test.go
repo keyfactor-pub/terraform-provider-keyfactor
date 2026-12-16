@@ -751,6 +751,8 @@ func TestIntKeyfactorCertificateResource_FormatChange(t *testing.T) {
 	cn := randomTestCN("tf-int-fmt")
 
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
+	// Command rejects a CA whose configuration tenant differs from the template's: use the CA of the pattern's tenant.
+	ca = discoverCAForEnrollmentPattern(t, client, ca, enrollmentPattern)
 	var templateName string
 	if enrollmentPattern == "" {
 		templateName = discoverTemplate(t, client)
@@ -804,6 +806,8 @@ func TestIntKeyfactorCertificateResource_BothTemplateAndPattern(t *testing.T) {
 	cn := randomTestCN("tf-int-both")
 
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
+	// Command rejects a CA whose configuration tenant differs from the template's: use the CA of the pattern's tenant.
+	ca = discoverCAForEnrollmentPattern(t, client, ca, enrollmentPattern)
 	if enrollmentPattern == "" {
 		t.Skip("No enrollment pattern available (pre-v25 lab); skipping both-set test")
 	}
@@ -1914,6 +1918,8 @@ func TestIntKeyfactorCertificateResource_CSR(t *testing.T) {
 	// because the client library checks that Template is non-empty. When an enrollment pattern
 	// is available, discover the template from it; otherwise fall back to discoverTemplate.
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
+	// Command rejects a CA whose configuration tenant differs from the template's: use the CA of the pattern's tenant.
+	ca = discoverCAForEnrollmentPattern(t, client, ca, enrollmentPattern)
 	var templateName string
 	if enrollmentPattern != "" {
 		templateName = discoverEnrollmentPatternTemplate(t, client, enrollmentPattern)
@@ -2025,6 +2031,8 @@ func TestIntKeyfactorCertificateResource_CSR_RootFirstChain(t *testing.T) {
 	ca := discoverCA(t, client)
 
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
+	// Command rejects a CA whose configuration tenant differs from the template's: use the CA of the pattern's tenant.
+	ca = discoverCAForEnrollmentPattern(t, client, ca, enrollmentPattern)
 	var templateName string
 	if enrollmentPattern != "" {
 		templateName = discoverEnrollmentPatternTemplate(t, client, enrollmentPattern)
@@ -2071,6 +2079,8 @@ func TestIntKeyfactorCertificateResource_FullSubject(t *testing.T) {
 	cn := randomTestCN("tf-int-fullsub")
 
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
+	// Command rejects a CA whose configuration tenant differs from the template's: use the CA of the pattern's tenant.
+	ca = discoverCAForEnrollmentPattern(t, client, ca, enrollmentPattern)
 	var templateName string
 	if enrollmentPattern == "" {
 		templateName = discoverTemplate(t, client)
@@ -2122,6 +2132,8 @@ func TestIntKeyfactorCertificateResource_SANs(t *testing.T) {
 	cn := randomTestCN("tf-int-sans")
 
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
+	// Command rejects a CA whose configuration tenant differs from the template's: use the CA of the pattern's tenant.
+	ca = discoverCAForEnrollmentPattern(t, client, ca, enrollmentPattern)
 	var templateName string
 	if enrollmentPattern == "" {
 		templateName = discoverTemplate(t, client)
@@ -2818,6 +2830,8 @@ func TestIntKeyfactorCertificateResource_CSR_Metadata(t *testing.T) {
 
 	// CSR enrollment requires a template.
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
+	// Command rejects a CA whose configuration tenant differs from the template's: use the CA of the pattern's tenant.
+	ca = discoverCAForEnrollmentPattern(t, client, ca, enrollmentPattern)
 	var templateName string
 	if enrollmentPattern != "" {
 		templateName = discoverEnrollmentPatternTemplate(t, client, enrollmentPattern)
@@ -2930,6 +2944,8 @@ func TestIntKeyfactorCertificateResource_PFX_KeyTypes(t *testing.T) {
 	client := testAccIntegrationPreCheck(t)
 	ca := discoverCA(t, client)
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
+	// Command rejects a CA whose configuration tenant differs from the template's: use the CA of the pattern's tenant.
+	ca = discoverCAForEnrollmentPattern(t, client, ca, enrollmentPattern)
 	templateName := ""
 	if enrollmentPattern == "" {
 		templateName = discoverTemplate(t, client)
@@ -3014,6 +3030,8 @@ func TestIntKeyfactorCertificateResource_CSR_KeyTypes(t *testing.T) {
 	client := testAccIntegrationPreCheck(t)
 	ca := discoverCA(t, client)
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
+	// Command rejects a CA whose configuration tenant differs from the template's: use the CA of the pattern's tenant.
+	ca = discoverCAForEnrollmentPattern(t, client, ca, enrollmentPattern)
 	templateName := ""
 	if enrollmentPattern == "" {
 		templateName = discoverTemplate(t, client)
@@ -3246,6 +3264,8 @@ func TestIntKeyfactorCertificateResource_CollectionIdInPlaceUpdate(t *testing.T)
 	collectionId := discoverOrCreateTestCollection(t, client)
 
 	enrollmentPattern := discoverEnrollmentPattern(t, client)
+	// Command rejects a CA whose configuration tenant differs from the template's: use the CA of the pattern's tenant.
+	ca = discoverCAForEnrollmentPattern(t, client, ca, enrollmentPattern)
 	var templateName string
 	if enrollmentPattern == "" {
 		templateName = discoverTemplate(t, client)
@@ -3314,6 +3334,7 @@ resource "keyfactor_certificate" "test" {
   certificate_authority            = "%s"
   certificate_enrollment_pattern   = "%s"
   key_password                     = "Tftest123456"%s
+  use_cn_as_friendly_name          = false
 }
 `, cn, ca, enrollmentPattern, collectionLine)
 	}
@@ -3323,6 +3344,7 @@ resource "keyfactor_certificate" "test" {
   certificate_authority            = "%s"
   certificate_template             = "%s"
   key_password                     = "Tftest123456"%s
+  use_cn_as_friendly_name          = false
 }
 `, cn, ca, templateName, collectionLine)
 }

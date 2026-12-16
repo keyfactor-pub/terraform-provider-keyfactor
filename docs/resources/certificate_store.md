@@ -81,7 +81,7 @@ resource "keyfactor_certificate_store" "legacy_container" {
 
 ### Required
 
-- `agent_identifier` (String) Can be either ClientMachine or the Keyfactor Command GUID of the orchestrator to use for managing the certificate store. The agent must support the certificate store type and be approved.
+- `agent_identifier` (String) Can be either ClientMachine or the Keyfactor Command GUID of the orchestrator to use for managing the certificate store. The agent must support the certificate store type and be approved. Once the store is in state the value is kept as configured; refresh, create and update never overwrite it with what Command returns. Command 26 and later assign certificate stores to orchestrator pools and do not return the agent of a store, so after `terraform import` of a store on Command 26+ this attribute is null (it cannot be learned from Command); the next plan shows it changing to the configured value and an apply sets it.
 - `client_machine` (String) Client machine name; value depends on certificate store type. See API reference guide and/or store type documentation. Changing this forces the store to be replaced.
 - `store_path` (String) Path to the new certificate store on a target. Format varies depending on store type see the store type documentation for more information. Changing this forces the store to be replaced.
 - `store_type` (String) Short name of certificate store type. Changing this forces the store to be replaced.
@@ -100,8 +100,8 @@ resource "keyfactor_certificate_store" "legacy_container" {
 
 ### Read-Only
 
-- `agent_assigned` (Boolean) Bool indicating if there is an orchestrator assigned to the new certificate store.
-- `agent_id` (String) String indicating the Keyfactor Command GUID of the orchestrator for the created store.
+- `agent_assigned` (Boolean) Bool indicating if there is an orchestrator assigned to the new certificate store, as returned by Command. Command 26 and later assign certificate stores to orchestrator pools rather than to an agent and return `false` here for every store, whatever its `agent_identifier`.
+- `agent_id` (String) String indicating the Keyfactor Command GUID of the orchestrator for the created store, as returned by Command. Command 26 and later assign certificate stores to orchestrator pools and do not return the agent of a store, so on Command 26+ this is an empty string even though the store is managed by the configured `agent_identifier`.
 - `approved` (Boolean) Bool that indicates the approval status of store. Unapproved stores come from store Discovery and cannot be used for certificate operations.
 - `container_id` (Number) Container identifier of the store's associated certificate store container.
 - `display_name` (String) Display name of the certificate store. Is the concatenation of 'ClientMachine - StorePath'.

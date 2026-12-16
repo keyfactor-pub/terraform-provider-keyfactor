@@ -161,6 +161,9 @@ func (r resourceEnrollmentPatternRoleBinding) Create(
 			if is429, retryDelay := check429(httpResp2, "PUT"); is429 {
 				return reconcileRetry, fmt.Errorf("server returned 429 Too Many Requests on PUT"), retryDelay
 			}
+			if is409, retryDelay, conflictErr := check409(httpResp2, "PUT"); is409 {
+				return reconcileRetry, conflictErr, retryDelay
+			}
 			if httpResp2 != nil && httpResp2.StatusCode == 404 {
 				response.Diagnostics.AddError(
 					"Enrollment pattern not found during update.",
@@ -420,6 +423,9 @@ func (r resourceEnrollmentPatternRoleBinding) Delete(
 		if err != nil {
 			if is429, retryDelay := check429(httpResp2, "PUT"); is429 {
 				return reconcileRetry, fmt.Errorf("server returned 429 Too Many Requests on PUT"), retryDelay
+			}
+			if is409, retryDelay, conflictErr := check409(httpResp2, "PUT"); is409 {
+				return reconcileRetry, conflictErr, retryDelay
 			}
 			if httpResp2 != nil && httpResp2.StatusCode == 404 {
 				tflog.Info(ctx, fmt.Sprintf("Enrollment pattern %q (ID %d) disappeared during role removal; treating as removed", patternName, patternID))

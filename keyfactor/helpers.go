@@ -614,8 +614,10 @@ func addOAuthSecurityClaimToRole(
 // in-memory Claims slice by exactly one entry -> PUT the entire role. Two
 // callers racing on the SAME role with DIFFERENT claims can both GET before
 // either PUTs; the second PUT to land wins outright and silently drops
-// whatever the first call wrote. Command returns 200 OK for both PUTs --
-// there is no conflict response to detect and retry on.
+// whatever the first call wrote. Command 25.5.1 returns 200 OK for both PUTs,
+// so the loss is only visible to the verify GET. Command 26.2.2 instead
+// answers the second of two concurrent PUTs with 409 Conflict ("The lock could
+// not be acquired", see check409), which is retried the same way.
 //
 // reconcileMaxAttempts bounds the number of GET-modify-PUT-verify cycles
 // Create/Delete will attempt before giving up and surfacing an error to the
@@ -652,6 +654,10 @@ func reconcileBackoff(attempt int) time.Duration {
 	jitter := randomDurationUpTo(d / 2)
 	return d/2 + jitter
 }
+
+// reconcileBackoffFunc is the backoff reconcileWithRetry waits by. It is a variable so a test can replace it and
+// not sleep for real when it drives a loop to its attempt limit (the same seam as transientRetryBackoff).
+var reconcileBackoffFunc = reconcileBackoff
 
 // randomDurationUpTo returns a uniformly distributed duration in [0, max]. The jitter is not secret,
 // but the provider package forbids math/rand outright (TestUnitNoMathRandInProviderCode), so it is
@@ -741,6 +747,62 @@ func check429(httpResp *http.Response, _ string) (bool, time.Duration) {
 	return false, 0
 }
 
+// check409 returns (true, retryDelay, retryErr) when httpResp indicates HTTP 409 Conflict on op (for example
+// "PUT"): the step should return reconcileRetry with retryErr and retryDelay, exactly as it does for a 429.
+//
+// Why a 409 on a role write is retried: Command 26.2.2 answers the second of two concurrent writes to the
+// same security role with
+//
+//	409 {"ErrorCode":"0xA0060000","Message":"Unable to modify 'Security Role' with Id N. The lock could not be acquired"}
+//
+// The request is refused before it changes anything, so repeating it once the other write has finished is
+// safe (the loop re-reads the role first) and is what makes concurrent bindings on one role converge.
+// Command 25.5.1 does not do this; it accepts both PUTs and loses one silently, which the loop's verify GET
+// catches.
+//
+// Every 409 on these PUTs is treated this way rather than only the lock message, because the retry is
+// bounded (reconcileMaxAttempts attempts, or the Retry-After path's overall deadline) and a persistent 409
+// then fails with Command's own message in the error (see commandErrorDetail).
+//
+// retryDelay is the server's Retry-After when it sends one (see parseRetryAfter), otherwise 0, which makes
+// reconcileWithRetry use its jittered exponential backoff. The response body is read here, so a caller must
+// not read it again after this returns true.
+func check409(httpResp *http.Response, op string) (bool, time.Duration, error) {
+	if httpResp == nil || httpResp.StatusCode != http.StatusConflict {
+		return false, 0, nil
+	}
+	msg := fmt.Sprintf("server returned 409 Conflict on %s", op)
+	if detail := commandErrorDetail(readErrorResponseBody(httpResp)); detail != "" {
+		msg += ": " + detail
+	}
+	return true, parseRetryAfter(httpResp), fmt.Errorf("%s", msg)
+}
+
+// commandErrorDetail turns the body of a Command error response into one line for an error message. Command's
+// error document is {"ErrorCode": "0x...", "Message": "..."}; that is rendered as `Message (ErrorCode 0x...)`.
+// Any other body is returned trimmed and cut to 512 bytes, and an empty body gives "".
+func commandErrorDetail(body string) string {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return ""
+	}
+	var doc struct {
+		ErrorCode string `json:"ErrorCode"`
+		Message   string `json:"Message"`
+	}
+	if err := json.Unmarshal([]byte(body), &doc); err == nil && doc.Message != "" {
+		if doc.ErrorCode != "" {
+			return fmt.Sprintf("%s (ErrorCode %s)", strings.TrimSpace(doc.Message), doc.ErrorCode)
+		}
+		return strings.TrimSpace(doc.Message)
+	}
+	const maxLen = 512
+	if len(body) > maxLen {
+		body = body[:maxLen] + "..."
+	}
+	return body
+}
+
 // reconcileOutcome is the signal returned by a reconcileWithRetry step function.
 type reconcileOutcome int
 
@@ -795,7 +857,7 @@ func reconcileWithRetry(
 	ctx context.Context,
 	step func(attempt int) (reconcileOutcome, error, time.Duration),
 ) (bool, error) {
-	return reconcileWithRetryOpts(ctx, step, reconcileBackoff, time.Duration(MaxClientTimeoutSeconds)*time.Second)
+	return reconcileWithRetryOpts(ctx, step, reconcileBackoffFunc, time.Duration(MaxClientTimeoutSeconds)*time.Second)
 }
 
 // reconcileWithRetryOpts is reconcileWithRetry with the backoff function and
@@ -881,7 +943,7 @@ func reconcileFailureDiagnostic(action, target, what string, err error) (summary
 			fmt.Sprintf("Could not %s: %s. The operation was interrupted before it completed; re-run terraform apply.", target, err)
 	case errors.Is(err, errReconcileRateLimitDeadline):
 		return fmt.Sprintf("Error %s (rate limited).", action),
-			fmt.Sprintf("Could not %s: %s. Command kept returning 429 Too Many Requests; retry once the rate limit subsides.", target, err)
+			fmt.Sprintf("Could not %s: %s. Command kept answering with a retry-later response (429 Too Many Requests, or 409 Conflict while another request held a lock); retry once it subsides.", target, err)
 	case errors.Is(err, errReconcileRaceExhausted):
 		return fmt.Sprintf("Error %s (concurrent write contention).", action),
 			fmt.Sprintf("Could not %s: %s. Another writer is repeatedly modifying this %s at the same time; retry once contention subsides.", target, err, what)

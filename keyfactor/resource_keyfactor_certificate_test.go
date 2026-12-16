@@ -2102,6 +2102,14 @@ func TestIntKeyfactorCertificateResource_FullSubject(t *testing.T) {
 			{
 				Config: certFullSubjectConfig(enrollmentPattern, templateName, ca, cn, locality, org, state, country, ou, dnsSANs, ipSANs),
 				Check: resource.ComposeAggregateTestCheckFunc(
+					// Lab limit (v2.10 decision: the integration tests adapt to backend limits): the OpenBao role of kfclab
+					// issues a CN-only subject (the cert's IssuedDN is "CN=..."), so Read returns null O/OU/L/ST/C and the
+					// plan after the refresh wants a replacement. When the issued certificate itself lacks a requested field
+					// this skips with that DN as the evidence; when the backend honors them it passes and every assertion
+					// below runs unchanged.
+					skipIfBackendDropsSubjectFields(t, client, "keyfactor_certificate.test", []subjectField{
+						{"O", org}, {"OU", ou}, {"L", locality}, {"ST", state}, {"C", country},
+					}),
 					resource.TestCheckResourceAttrSet("keyfactor_certificate.test", "id"),
 					resource.TestCheckResourceAttrSet("keyfactor_certificate.test", "serial_number"),
 					resource.TestCheckResourceAttrSet("keyfactor_certificate.test", "thumbprint"),

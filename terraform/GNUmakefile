@@ -22,6 +22,18 @@
 ##     `terraformrc`, which `init` and every `lifecycle` depend on), `init`
 ##     fails when terraform installs keyfactor-pub/keyfactor from the registry,
 ##     and the harness classifies a log containing that install as INVALID, not PASS.
+##   PROVIDER_MODE=release PROVIDER_VERSION=<x.y.z[-rc.n]> -- the provider comes ONLY from the GitHub release
+##     tag v<PROVIDER_VERSION> (for example an RC the registry does not carry); nothing is built, vendored or
+##     taken from the registry. The release's zip, SHA256SUMS and signature are downloaded, the signature is
+##     checked against the provider's signing key from the registry in a throwaway GNUPGHOME, the zip's sha256 is
+##     checked, and the zip becomes a filesystem mirror under terraform/.provider-release/<version>/ (gitignored)
+##     that a generated CLI config (no dev_overrides) lets keyfactor-pub/keyfactor be installed from and from
+##     nowhere else. Each demo's `~> 2.9` is replaced by the exact version through a generated override file
+##     (removed when the demo's lifecycle ends). After `terraform init` the installed provider must be exactly
+##     that version, byte-identical to the verified zip's binary, with no dev_overrides, or the demo fails and the
+##     harness classifies it INVALID. The release binary's dependencies are checked against its tag's go.mod/go.sum
+##     (scripts/verify-published-deps.sh) before any demo starts (RELEASE_DEPS_CHECK=0 skips, loudly).
+##     PROVIDER_VERSION is required in this mode and is an error in any other. harness/README.md ("Release mode").
 ##
 ## WHICH LAB: there is no default. Every target that talks to a lab needs KEYFACTOR_ENV_FILE=<env file>
 ## (`make harness-dev KEYFACTOR_ENV_FILE=~/.env_kfclab_kind`); without it they stop immediately. The env
@@ -61,7 +73,14 @@
 ##   make harness              # PROVIDER_MODE=registry, all demos
 ##   make harness-registry     # explicit alias for the above
 ##   make harness-dev          # PROVIDER_MODE=dev, all demos (builds provider first)
-##   make lab-preflight        # which lab is KEYFACTOR_ENV_FILE, and is it answering? (checks only, creates nothing)
+##   make harness PROVIDER_MODE=release PROVIDER_VERSION=2.10.0-rc.9 KEYFACTOR_ENV_FILE=~/.env_<lab>
+##                             # all demos against ONLY the verified GitHub release v2.10.0-rc.9 (also: make harness-release PROVIDER_VERSION=...)
+##   make <demo>-lifecycle PROVIDER_MODE=release PROVIDER_VERSION=2.10.0-rc.9 KEYFACTOR_ENV_FILE=...
+##   make release-provider-fetch PROVIDER_VERSION=2.10.0-rc.9        # download + verify + lay out the release (no lab, no terraform)
+##   make release-provider-verify PROVIDER_VERSION=2.10.0-rc.9       # re-verify what was fetched, offline
+##   make release-provider-deps-check PROVIDER_VERSION=2.10.0-rc.9   # its binary's deps vs the tag's go.mod/go.sum and commit
+##   make release-clean-all                                          # remove release-mode leftovers from every demo directory
+##   make lab-preflight       # which lab is KEYFACTOR_ENV_FILE, and is it answering? (checks only, creates nothing)
 ##   make harness-batches      # which demos may run at the same time? (no lab needed; harness/isolation.txt)
 ##   make harness-state-status # which lab does each demo's local state belong to? (read-only; fails on a mismatch)
 ##   make <demo>-claim-lab     # record KEYFACTOR_ENV_FILE's lab as the owner of <demo>'s existing state (after checking it is)
@@ -87,6 +106,37 @@
 
 SHELL := /bin/bash
 PROVIDER_MODE ?= registry
+# PROVIDER_MODE=release: PROVIDER_VERSION and the RELEASE_* variables, and the checks of both (release-mode.mk)
+include release-mode.mk
+
+# RELEASE_DEPS_CHECK=0 skips the check of the release binary's dependencies against its tag's go.mod/go.sum
+# (scripts/verify-published-deps.sh); the skip is announced, never silent.
+RELEASE_DEPS_CHECK ?= 1
+# Shell fragments (each ends with `;`) used by `harness` and by the per-demo lifecycle when no harness prepared the
+# release: fetch + verify the release, then check its binary's dependencies. Failing closed: nothing starts.
+RELEASE_FETCH_CMD = $(RELEASE_SH) fetch --version "$(PROVIDER_VERSION)" --root "$(RELEASE_ROOT)" \
+    || { echo "NOT RUN. The release provider $(PROVIDER_VERSION) could not be fetched and verified (see above), so nothing was started." >&2; exit 9; };
+ifeq ($(RELEASE_DEPS_CHECK),0)
+RELEASE_DEPS_CMD = rm -f "$(RELEASE_DIR)/deps-check.json"; echo "WARNING: RELEASE_DEPS_CHECK=0, so the release binary's dependencies were NOT checked against its tag's go.mod/go.sum.";
+else
+RELEASE_DEPS_CMD = $(RELEASE_SH) deps-check --version "$(PROVIDER_VERSION)" --root "$(RELEASE_ROOT)" \
+    || { echo "NOT RUN. The release binary's dependencies do not match its tag's go.mod/go.sum (see above), so nothing was started. RELEASE_DEPS_CHECK=0 skips this check." >&2; exit 10; };
+endif
+# per demo: the recipe fragment that removes that demo's generated override file (empty outside release mode)
+ifeq ($(PROVIDER_MODE),release)
+RELEASE_REMOVE_OVERRIDE = $(RELEASE_SH) override-remove --demo "$(CURDIR)/$(1)";
+else
+RELEASE_REMOVE_OVERRIDE =
+endif
+ifeq ($(PROVIDER_MODE),release)
+# what `harness` does before the lab check, and the provider line of its closing summary
+RELEASE_PREP    = $(RELEASE_FETCH_CMD) $(RELEASE_DEPS_CMD) export RELEASE_PROVIDER_PREPARED="$(PROVIDER_VERSION)";
+RELEASE_SUMMARY = echo "Provider: release v$(PROVIDER_VERSION), ONLY from the GitHub release tag (zip sha256 $$($(RELEASE_SH) field zip_sha256 --version $(PROVIDER_VERSION) --root $(RELEASE_ROOT)), binary sha256 $$($(RELEASE_SH) field binary_sha256 --version $(PROVIDER_VERSION) --root $(RELEASE_ROOT)), signed by key $$($(RELEASE_SH) field signing_key_id --version $(PROVIDER_VERSION) --root $(RELEASE_ROOT)))"; \
+                  echo "Provider dependencies: $$($(RELEASE_SH) deps-summary --version $(PROVIDER_VERSION) --root $(RELEASE_ROOT))";
+else
+RELEASE_PREP    =
+RELEASE_SUMMARY =
+endif
 RESULTS_FILE  := $(CURDIR)/harness-results.txt
 HARNESS_DIR   := $(CURDIR)/harness
 # Kept out of recipe text on purpose: a recipe line that literally contains
@@ -184,7 +234,11 @@ $(1)-lifecycle-body:
 	@$(MAKE) -C $(1) lab-state-scan
 	@$(MAKE) -C $(1) lab-env-check
 	@if [ "$(PROVIDER_MODE)" = "dev" ]; then $(MAKE) -C $(1) build; fi
-	$(MAKE) -C $(1) init PROVIDER_MODE=$(PROVIDER_MODE)
+	@if [ "$(PROVIDER_MODE)" = "release" ]; then \
+	   if [ "$$$$RELEASE_PROVIDER_PREPARED" = "$(PROVIDER_VERSION)" ]; then $(RELEASE_SH) verify --version "$(PROVIDER_VERSION)" --root "$(RELEASE_ROOT)" || exit 1; \
+	   else $(RELEASE_FETCH_CMD) $(RELEASE_DEPS_CMD) fi; \
+	 fi
+	$(MAKE) -C $(1) init PROVIDER_MODE=$(PROVIDER_MODE) || { rc=$$$$?; $(call RELEASE_REMOVE_OVERRIDE,$(1)) exit $$$$rc; }
 	@$(MAKE) -C $(1) lifecycle PROVIDER_MODE=$(PROVIDER_MODE); rc=$$$$?; \
 	 if [ $$$$rc -ne 0 ]; then \
 	   echo "==> $(1): lifecycle FAILED (exit $$$$rc); cleaning up whatever this worktree state still tracks"; \
@@ -192,13 +246,16 @@ $(1)-lifecycle-body:
 	   echo "==> $(1): cleanup exit $$$$crc; propagating the lifecycle exit code $$$$rc"; \
 	 fi; \
 	 chmod -f 600 $(1)/tf_state.json $(1)/terraform.tfstate* 2>/dev/null; \
+	 $(call RELEASE_REMOVE_OVERRIDE,$(1)) \
 	 exit $$$$rc
 
 $(1)-cleanup:
-	@HARNESS_NO_CLEANUP_REASON='$(NO_CLEANUP_REASON_$(1))' $(HARNESS_DIR)/cleanup.sh $(1) '$(HARNESS_MAKE)' $(PROVIDER_MODE)
+	@HARNESS_NO_CLEANUP_REASON='$(NO_CLEANUP_REASON_$(1))' $(HARNESS_DIR)/cleanup.sh $(1) '$(HARNESS_MAKE)' $(PROVIDER_MODE); rc=$$$$?; \
+	 $(call RELEASE_REMOVE_OVERRIDE,$(1)) \
+	 exit $$$$rc
 
 $(1)-run:
-	@HARNESS_MODE=$(PROVIDER_MODE) HARNESS_SUFFIX='$(SUFFIX)' HARNESS_MAKE='$(HARNESS_MAKE)' DRIFT_FAIL=$(DRIFT_FAIL) $(HARNESS_DIR)/run.sh $(1)
+	@HARNESS_MODE=$(PROVIDER_MODE) HARNESS_PROVIDER_VERSION='$(PROVIDER_VERSION)' HARNESS_SUFFIX='$(SUFFIX)' HARNESS_MAKE='$(HARNESS_MAKE)' DRIFT_FAIL=$(DRIFT_FAIL) $(HARNESS_DIR)/run.sh $(1)
 
 $(1)-claim-lab:
 	@$(MAKE) -C $(1) lab-state-claim
@@ -285,7 +342,7 @@ STATE_GUARD_ARGS = --env-file "$(KEYFACTOR_ENV_FILE)" $(foreach d,$(DEMOS),--dir
 # and records the identity in each demo's summary.json. Then every demo's local Terraform state is checked
 # against that lab (exit 7, nothing started): a leftover state of another lab is found now, not after hours.
 harness:
-	@LABID=$$(mktemp "$${TMPDIR:-/tmp}/harness-lab.XXXXXX"); trap 'rm -f "$$LABID"' EXIT; \
+	@$(RELEASE_PREP) LABID=$$(mktemp "$${TMPDIR:-/tmp}/harness-lab.XXXXXX"); trap 'rm -f "$$LABID"' EXIT; \
 	 $(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --with-version --check-health --json "$$LABID" \
 	   || { echo "harness: NOT RUN. The lab check above failed, so nothing was started." >&2; exit 6; }; \
 	 export LABPF_COMMAND_VERSION=$$(jq -r '.command_version // empty' "$$LABID"); \
@@ -301,13 +358,14 @@ harness:
 	    echo "=============================================================="; \
 	  fi; \
 	  HARNESS_VERBOSE=$(HARNESS_VERBOSE) HARNESS_RESULTS_TXT=$(RESULTS_FILE) \
-	    HARNESS_MODE=$(PROVIDER_MODE) HARNESS_SUFFIX='$(SUFFIX)' HARNESS_MAKE='$(HARNESS_MAKE)' \
+	    HARNESS_MODE=$(PROVIDER_MODE) HARNESS_PROVIDER_VERSION='$(PROVIDER_VERSION)' HARNESS_SUFFIX='$(SUFFIX)' HARNESS_MAKE='$(HARNESS_MAKE)' \
 	    DRIFT_FAIL=$(DRIFT_FAIL) $(HARNESS_DIR)/run.sh $$demo || overall_fail=1; \
 	done; \
 	echo; \
 	echo "=============================================================="; \
 	echo "Harness summary (also written to $(RESULTS_FILE)):"; \
 	echo "Lab: $$(jq -r '"\(.label): command=\(.command_host) version=\(.command_version // "unknown"), kube=\(.kube_server) context=\(.kube_context)"' "$$LABID")"; \
+	$(RELEASE_SUMMARY) \
 	echo "Keep-awake: $$HARNESS_AWAKE_MODE; $$($(HARNESS_DIR)/sleep-check.sh --text $$h_t0 $$(date +%s))"; \
 	echo "=============================================================="; \
 	column -s, -t $(RESULTS_FILE); \
@@ -330,6 +388,26 @@ harness-registry:
 harness-dev:
 	$(MAKE) harness PROVIDER_MODE=dev
 
+## harness-release: Run the harness against ONLY the GitHub release v$(PROVIDER_VERSION) (PROVIDER_VERSION=<x.y.z[-rc.n]> required): fetched, signature- and checksum-verified, installed from a filesystem mirror, nothing built or vendored
+harness-release:
+	$(MAKE) harness PROVIDER_MODE=release
+
+## release-provider-fetch: Download GitHub release v$(PROVIDER_VERSION) for this host (zip + SHA256SUMS + signature), verify the signature against the registry's signing key in a throwaway GNUPGHOME and the zip's sha256, and lay it out as a filesystem mirror + CLI config under terraform/.provider-release/<version>/. No lab, no terraform needed
+release-provider-fetch:
+	@$(if $(strip $(PROVIDER_VERSION)),,echo "release-provider-fetch: PROVIDER_VERSION=<x.y.z[-rc.n]> is required" >&2; exit 2;) $(RELEASE_SH) fetch --version "$(PROVIDER_VERSION)" --root "$(RELEASE_ROOT)"
+
+## release-provider-verify: Re-verify what release-provider-fetch laid out (signature, zip, binary, CLI config), offline
+release-provider-verify:
+	@$(if $(strip $(PROVIDER_VERSION)),,echo "release-provider-verify: PROVIDER_VERSION=<x.y.z[-rc.n]> is required" >&2; exit 2;) $(RELEASE_SH) verify --version "$(PROVIDER_VERSION)" --root "$(RELEASE_ROOT)"
+
+## release-provider-deps-check: Check the fetched release binary's dependencies against go.mod/go.sum and the commit of its TAG (scripts/verify-published-deps.sh): every dep h1-summed and matching, no replace, built from the tag's commit. Needs git + go + network to github.com
+release-provider-deps-check:
+	@$(if $(strip $(PROVIDER_VERSION)),,echo "release-provider-deps-check: PROVIDER_VERSION=<x.y.z[-rc.n]> is required" >&2; exit 2;) $(RELEASE_SH) deps-check --version "$(PROVIDER_VERSION)" --root "$(RELEASE_ROOT)"
+
+## release-clean-all: Remove what PROVIDER_MODE=release left in every demo directory (override file, keyfactor lock entry and installed copy)
+release-clean-all:
+	@for d in $(DEMOS); do $(RELEASE_SH) clean --demo "$(CURDIR)/$$d"; done
+
 ## harness-run: Same as `harness` but quiet: per demo only the compact summary
 ## reaches stdout (full logs in .harness-logs/), then the results table.
 harness-run:
@@ -350,7 +428,7 @@ harness-tighten-perms:
 
 ## harness-classify-selftest: Run the harness classifier over synthetic logs (no lab, no terraform); exits non-zero on a wrong classification
 harness-classify-selftest:
-	@logfile=$$(mktemp); trap 'rm -f "$$logfile"' EXIT; bad=0; \
+	@logfile=$$(mktemp "$${TMPDIR:-/tmp}/classify-selftest.XXXXXX"); trap 'rm -f "$$logfile"' EXIT; bad=0; \
 	check() { mode=$$1; exit_code=$$2; want=$$3; printf '%b' "$$4" > "$$logfile"; wantdetail=$$5; \
 	  $(CLASSIFY_LOG); \
 	  if [ "$$status" = "$$want" ] && { [ -z "$$wantdetail" ] || [ "$$detail" = "$$wantdetail" ]; }; then echo "ok   mode=$$mode exit=$$exit_code -> $$status | $$detail"; \
@@ -381,6 +459,20 @@ harness-classify-selftest:
 	check dev      1 FAIL                     "$$DEVOK""$$D0"                          "exit 1"; \
 	check dev      0 INVALID                  "$$INST""$$DR"                           ""; \
 	check dev      0 SKIP                     "$$DEVOK""SKIPPED: nothing to do\n""$$DR" "SKIPPED: nothing to do"; \
+	release_version=2.10.0-rc.9; \
+	RELINST='- Installing keyfactor-pub/keyfactor v2.10.0-rc.9...\n- Installed keyfactor-pub/keyfactor v2.10.0-rc.9 (unauthenticated)\n'; \
+	RELOK='HARNESS-RELEASE-PROVIDER: ok version=2.10.0-rc.9 source=filesystem-mirror zip_sha256=aa binary_sha256=bb installed=/x/terraform-provider-keyfactor\n'; \
+	check release  0 PASS                     "$$RELINST""$$RELOK"; \
+	check release  0 SKIP                     "$$RELINST""$$RELOK""SKIPPED: nothing to do\n"; \
+	check release  0 INVALID                  "$$RELINST"                                  "release mode but the log has no verified-release line for v2.10.0-rc.9; the provider used is unproven"; \
+	check release  0 INVALID                  ""                                           "release mode but the log has no verified-release line for v2.10.0-rc.9; the provider used is unproven"; \
+	check release  1 FAIL                     "$$RELINST"                                  "exit 1"; \
+	check release  1 INVALID                  '- Installing keyfactor-pub/keyfactor v2.9.2...\n' "release mode but terraform installed keyfactor-pub/keyfactor v2.9.2 instead of v2.10.0-rc.9"; \
+	check release  0 INVALID                  "$$RELINST""$$RELOK"'- Installing keyfactor-pub/keyfactor v2.9.2...\n' ""; \
+	check release  0 INVALID                  "$$RELINST""$$RELOK"'Warning: Provider development overrides are in effect\n' "release mode but a dev_overrides CLI config was in effect; not the verified release"; \
+	check release  2 INVALID                  'HARNESS-RELEASE-PROVIDER-INVALID: version=2.10.0-rc.9 the installed provider binary is not the verified one\n' "version=2.10.0-rc.9 the installed provider binary is not the verified one"; \
+	check release  0 FAIL                     "$$RELINST""$$RELOK""$$DS"                   "strict drift-check reported 4 attrs but the lifecycle exited 0; never a PASS"; \
+	check registry 0 PASS                     "$$RELINST"; \
 	check dev      0 PASS                     "$$DEVOK""    DRIFT: 9 attrs not allowlisted\nrecipe: echo DRIFT: 9 attrs\n" ""; \
 	check dev      0 PASS                     "$$DEVOK""DRIFT: x attrs\nDRIFT-ATTR a.b (changed)\nKNOWN-DRIFT t.a (UNFILED:x) at a\n" ""; \
 	exit $$bad
@@ -393,4 +485,4 @@ drift-check-selftest:
 import-pairs-selftest:
 	@$(CURDIR)/import-pairs-selftest.sh
 
-.PHONY: lab-preflight harness-state-status harness-batches harness harness-registry harness-dev harness-run harness-test harness-tighten-perms harness-classify-selftest drift-check-selftest import-pairs-selftest
+.PHONY: release-provider-fetch release-provider-verify release-provider-deps-check release-clean-all harness-release lab-preflight harness-state-status harness-batches harness harness-registry harness-dev harness-run harness-test harness-tighten-perms harness-classify-selftest drift-check-selftest import-pairs-selftest

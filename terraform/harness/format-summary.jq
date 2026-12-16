@@ -17,7 +17,8 @@ def lines_cap($n): if length > $n then .[:$n] + ["    ... (\(length - $n) more l
   | "steps: " + ($t | join(" ")) ),
 "plans: \(.plans.total) total, \(.plans.clean) clean, \(.plans.with_changes) with changes"
   + (if (.drift | length) > 0 then " (DRIFT: \(.drift | length) unexpected)" elif (.drift_allowed | length) > 0 then " (\(.drift_allowed | length) allowlisted)" else "" end)
-  + " | provider: \(.provider.path // "n/a")\(if .provider.sha256 then " sha256:\(.provider.sha256)" else "" end)",
+  + " | provider: \(if .provider.mode == "release" then "release v\(.provider.version) zip sha256:\((.provider.zip_sha256 // "?")[:12]) binary sha256:\((.provider.binary_sha256 // "?")[:12])" else "\(.provider.path // "n/a")\(if .provider.sha256 then " sha256:\(.provider.sha256)" else "" end)" end)"
+  + (if .provider.mode == "release" and .provider.deps_check != null then (if .provider.deps_check.ok then "; deps: \(.provider.deps_check.deps) h1-summed, match the tag go.mod/go.sum" else "; deps check FAILED" end) else "" end),
 ( if (.status | IN("INVALID","FAIL")) and .exit_code == 0 then "status: \(.status_detail)" else empty end ),
 ( if .skipped then "skipped: \(.skipped)" else empty end ),
 ( if .auth_preflight then "auth preflight failed (\(.auth_preflight)); run `make lab-env-refresh` against a copy of the env file" else empty end ),

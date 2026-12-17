@@ -2392,16 +2392,17 @@ func (r resourceCommandCertificate) ImportState(
 		requestId     int
 	)
 
-	// The owner is part of the certificate record, whichever way the PEM was obtained: it used to be read only
-	// when the PEM had to be encoded from the record below, so an import that recovered the certificate (the
-	// usual case) imported no owner, and only the refresh that follows an import filled it in.
+	// The owner and the request ID are part of the certificate record, whichever way the PEM was obtained: they
+	// used to be read only when the PEM had to be encoded from the record below, so an import that recovered or
+	// downloaded the certificate (the usual case) imported neither, and only the refresh that follows an import
+	// filled the owner in. (Read does not refresh command_request_id, so it stayed empty until the next apply.)
 	if certGetResp != nil {
 		ownerRoleName = certGetResp.OwnerRoleName
+		requestId = certGetResp.CertRequestId
 	}
 
 	// Handle leaf PEM encoding for certificates without private keys
 	if certGetResp != nil && leafPEM == "" {
-		requestId = certGetResp.CertRequestId
 		leafPEM, _ = encodeCertificate(ctx, certGetResp.ContentBytes, certGetResp.Id)
 	} else if rawData != nil && leafPEM == "" {
 		leafPEM, _ = encodeCertificate(ctx, rawData, certGetResp.Id)

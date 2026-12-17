@@ -23,16 +23,18 @@ include ../demo-common.mk
 VARIANT    ?= oauth
 LIVE_CA_ID ?=
 
-# live_env: for VARIANT=live. Exports, as TF_VAR_*, the OAuth settings of an existing CA whose gateway Command
-# can reach (host, token URL, client id, scope, audience -- the NON-secret fields of its GET) and the lab's own
-# OAuth client secret from the env file as the probe CA's client_secret, with force_save=false so Command tests
-# the credential it holds. Nothing is printed. The existing CA is only READ (one GET); the probe creates its
-# own second record. Ends with `&&` so it follows $(LAB_ENV) like any other command prefix.
+# live_env: for VARIANT=live. Exports, as TF_VAR_*, the host, token URL, scope and audience of an existing CA whose
+# gateway Command can reach (the NON-secret fields of its GET; that CA is only READ, one GET), and the lab's OWN
+# OAuth client id and client secret from the env file as the probe CA's client_id and client_secret (a pair that
+# belongs together; never the existing CA's client id), with force_save=false so Command tests the credential it
+# holds. Nothing is printed; the values pass only through the environment of the terraform process. The probe
+# creates its own second record and does not modify the existing CA. Ends with `&&` so it follows $(LAB_ENV)
+# like any other command prefix.
 define live_env
 test -n "$(LIVE_CA_ID)" || { echo "VARIANT=live needs LIVE_CA_ID=<id of the CA whose gateway to use>"; exit 1; } && \
 R=$$($(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-get-ca CA_ID=$(LIVE_CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)) && \
 export TF_VAR_host_name="$$(jq -r .HostName <<<"$$R")" TF_VAR_token_url="$$(jq -r .TokenURL <<<"$$R")" \
-       TF_VAR_client_id="$$(jq -r .ClientId <<<"$$R")" TF_VAR_scope="$$(jq -r '.Scope // ""' <<<"$$R")" \
+       TF_VAR_client_id="$$KEYFACTOR_AUTH_CLIENT_ID" TF_VAR_scope="$$(jq -r '.Scope // ""' <<<"$$R")" \
        TF_VAR_audience="$$(jq -r '.Audience // ""' <<<"$$R")" TF_VAR_force_save=false \
        TF_VAR_known_secret="$$KEYFACTOR_AUTH_CLIENT_SECRET" && \
 unset R &&

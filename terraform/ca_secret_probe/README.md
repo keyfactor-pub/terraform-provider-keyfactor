@@ -23,7 +23,9 @@ not measured.
 | `oauth` | `client_secret` (with `token_url` and `client_id`) | the field is an object with a masked `SecretValue` |
 | `cert` | `auth_certificate` + `auth_certificate_password` | `AuthCertificate` metadata (`Thumbprint`, ...); the password is never returned |
 | `explicit` | `explicit_user` + `explicit_password` | whatever `ExplicitPassword` shows |
-| `live` | `client_secret` against a reachable gateway, `force_save = false` | as `oauth`, and Command's own connection test uses the stored credential; needs `LIVE_CA_ID` (an existing CA whose gateway to reuse; it is only read) and the lab's OAuth client credentials from the env file |
+| `live` | `client_secret` against a reachable gateway, `force_save = false` | as `oauth`, and Command's own connection test runs with the credential it holds; needs `LIVE_CA_ID` (an existing CA whose host, token URL and scope to reuse; it is only read) and uses the env file's own `KEYFACTOR_AUTH_CLIENT_ID` and `KEYFACTOR_AUTH_CLIENT_SECRET` (values never printed). The gateway must trust that client's identity-provider application: on the kind lab it does not (see below) |
+
+Result of `live` on the kind lab (Command 26.2.2): Command's connection test at create fails with 0xA0110013 ("There is a problem connecting to the CA"); the gateway's log shows a 401 because the token's issuer (the Command OIDC application) is not registered in the gateway ("The request has a valid Bearer Authorization header, but the issuer of the token is not registered"). The credential is valid and the token is issued; the gateway just does not accept that issuer, so the variant cannot show the connection test passing there.
 
 The configuration declares `force_save` (write-only; an import cannot read it back), so the plan right after
 an import is expected to be an update for that attribute alone.

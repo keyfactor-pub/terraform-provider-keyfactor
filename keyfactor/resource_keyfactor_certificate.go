@@ -1065,6 +1065,41 @@ func ownerRoleNameForRead(serverOwnerRoleName string, priorOwnerRoleName types.S
 	return types.String{Null: true}
 }
 
+// requestIDForRead is the command_request_id Read stores: the request ID Command reports for the certificate, or
+// the value already in state when Command reports none (an unset request ID is 0, and 0 is never a real one), so
+// a refresh keeps what Create or ImportState stored. It is null when neither has one. Read used to leave the
+// attribute out of its result, which replaced the stored request ID with a known 0 on the first refresh.
+func requestIDForRead(certGetResp *api.GetCertificateResponse, prior types.Int64) types.Int64 {
+	if certGetResp != nil && certGetResp.CertRequestId > 0 {
+		return types.Int64{Value: int64(certGetResp.CertRequestId)}
+	}
+	if prior.Unknown {
+		return types.Int64{Null: true}
+	}
+	return prior
+}
+
+// requestIDFromPlanOrRecord is the command_request_id Update stores. An update never changes the certificate's
+// request ID, and the plan carries the one in state (UseStateForUnknown), so a known planned value is stored as
+// it is: Terraform rejects an apply that stores anything else. A plan with nothing to carry (no request ID in
+// state) leaves it unknown, and an unknown value must never reach the state, so it is learned from the certificate
+// record Update has just read, as Read does.
+func requestIDFromPlanOrRecord(plan types.Int64, certGetResp *api.GetCertificateResponse, state types.Int64) types.Int64 {
+	if !plan.Unknown {
+		return plan
+	}
+	return requestIDForRead(certGetResp, state)
+}
+
+// requestIDFromEnrollment is the command_request_id stored for a new certificate: the request ID of the
+// enrollment, or null when the response carried none (never a made-up 0).
+func requestIDFromEnrollment(requestID int) types.Int64 {
+	if requestID > 0 {
+		return types.Int64{Value: int64(requestID)}
+	}
+	return types.Int64{Null: true}
+}
+
 func (r resourceCommandCertificate) Read(
 	ctx context.Context,
 	request tfsdk.ReadResourceRequest,
@@ -1403,6 +1438,7 @@ func (r resourceCommandCertificate) Read(
 		//CertificateTemplate: types.String{Value: templateName, Null: isNullString(templateName)},
 		Metadata:          metadata,
 		CertificateId:     types.Int64{Value: int64(certificateID), Null: isNullId(certificateID)},
+		RequestId:         requestIDForRead(certGetResp, state.RequestId),
 		ExpiryWarningDays: state.ExpiryWarningDays,
 		IsExpired: types.Bool{
 			Value: expired,
@@ -1856,6 +1892,7 @@ func (r resourceCommandCertificate) Update(
 			KeyPassword:          plan.KeyPassword,
 			EnrollmentPassword:   state.EnrollmentPassword,
 			CertificateId:        state.CertificateId,
+			RequestId:            requestIDFromPlanOrRecord(plan.RequestId, certGetResp, state.RequestId),
 			CertificateAuthority: knownStringFromPlan(plan.CertificateAuthority),
 			CertificateTemplate:  plan.CertificateTemplate,
 			Metadata:             knownMetadataFromPlan(plan.Metadata),
@@ -1984,6 +2021,7 @@ func (r resourceCommandCertificate) Update(
 			KeyPassword:          plan.KeyPassword,
 			EnrollmentPassword:   state.EnrollmentPassword,
 			CertificateId:        state.CertificateId,
+			RequestId:            requestIDFromPlanOrRecord(plan.RequestId, certGetResp, state.RequestId),
 			CertificateAuthority: state.CertificateAuthority,
 			CertificateTemplate:  plan.CertificateTemplate,
 			Metadata:             knownMetadataFromPlan(plan.Metadata),
@@ -4111,6 +4149,7 @@ func (r resourceCommandCertificate) enrollCSR(
 		EnrollmentPassword:   types.String{Null: true}, // Null because CSR enrollment does not provide an enrollment password
 		CertificateAuthority: knownStringFromPlan(plan.CertificateAuthority),
 		CertificateId:        types.Int64{Value: int64(enrollResponse.CertificateInformation.KeyfactorID)},
+		RequestId:            requestIDFromEnrollment(enrollResponse.CertificateInformation.KeyfactorRequestID),
 		CertificateTemplate:  plan.CertificateTemplate,
 		Metadata:             knownMetadataFromPlan(plan.Metadata),
 		CollectionId:         plan.CollectionId,

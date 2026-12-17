@@ -46,7 +46,9 @@
 include ../demo-common.mk
 
 # Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
-DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)" -var="full_scan_interval_minutes=120" -var="incremental_scan_interval_minutes=15"
+# monitor_thresholds=true: step7-apply, the last apply before import-test, leaves the CA with it true, so the
+# plan right after the import must use that value or the check reports monitor_thresholds as drift.
+DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)" -var="full_scan_interval_minutes=120" -var="incremental_scan_interval_minutes=15" -var="monitor_thresholds=true"
 KNOWN_DRIFT_FILES = ../known-drift/ca-import-noise.txt
 
 ## authcert: Generate a throwaway self-signed authcert.pfx (never committed --

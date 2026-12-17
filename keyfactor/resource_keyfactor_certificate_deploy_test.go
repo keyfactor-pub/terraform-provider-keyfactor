@@ -22,7 +22,7 @@ func TestUnitKeyfactorCertificateDeployResource(t *testing.T) {
 	var params deployTestParams
 	if os.Getenv("RECORD_CASSETTES") == "1" {
 		client := testAccIntegrationPreCheck(t)
-		agentID, clientMachine := discoverAgent(t, client)
+		agentID, clientMachine := discoverDeployAgent(t, client)
 		storeType := discoverDeployStoreTypeForAgent(t, client, agentID)
 
 		var storePath string
@@ -156,7 +156,7 @@ func TestUnitKeyfactorCertificateDeployResource_FireAndForget(t *testing.T) {
 func TestIntKeyfactorCertificateDeployResource(t *testing.T) {
 	client := testAccIntegrationPreCheck(t)
 	ca := discoverCA(t, client)
-	agentID, clientMachine := discoverAgent(t, client)
+	agentID, clientMachine := discoverDeployAgent(t, client)
 	requireActiveAgent(t, client)
 	storeType := discoverDeployStoreTypeForAgent(t, client, agentID)
 
@@ -211,7 +211,7 @@ func TestIntKeyfactorCertificateDeployResource(t *testing.T) {
 func TestIntKeyfactorCertificateDeployResource_WithInventory(t *testing.T) {
 	client := testAccIntegrationPreCheck(t)
 	ca := discoverCA(t, client)
-	agentID, clientMachine := discoverAgent(t, client)
+	agentID, clientMachine := discoverDeployAgent(t, client)
 	requireActiveAgent(t, client)
 	storeType := discoverDeployStoreTypeForAgent(t, client, agentID)
 

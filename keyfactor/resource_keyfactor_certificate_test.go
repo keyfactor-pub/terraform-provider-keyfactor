@@ -2102,6 +2102,14 @@ func TestIntKeyfactorCertificateResource_FullSubject(t *testing.T) {
 			{
 				Config: certFullSubjectConfig(enrollmentPattern, templateName, ca, cn, locality, org, state, country, ou, dnsSANs, ipSANs),
 				Check: resource.ComposeAggregateTestCheckFunc(
+					// Lab limit (v2.10 decision: the integration tests adapt to backend limits): the OpenBao role of kfclab
+					// issues a CN-only subject (the cert's IssuedDN is "CN=..."), so Read returns null O/OU/L/ST/C and the
+					// plan after the refresh wants a replacement. When the issued certificate itself lacks a requested field
+					// this skips with that DN as the evidence; when the backend honors them it passes and every assertion
+					// below runs unchanged.
+					skipIfBackendDropsSubjectFields(t, client, "keyfactor_certificate.test", []subjectField{
+						{"O", org}, {"OU", ou}, {"L", locality}, {"ST", state}, {"C", country},
+					}),
 					resource.TestCheckResourceAttrSet("keyfactor_certificate.test", "id"),
 					resource.TestCheckResourceAttrSet("keyfactor_certificate.test", "serial_number"),
 					resource.TestCheckResourceAttrSet("keyfactor_certificate.test", "thumbprint"),
@@ -2161,13 +2169,27 @@ func TestIntKeyfactorCertificateResource_SANs(t *testing.T) {
 		return resource.ComposeAggregateTestCheckFunc(checks...)
 	}
 
+	uriGate := &sanURIStepGate{}
+
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		// EJBCA labs reject the multi-DNS-SAN step ("Wrong number of DNSNAME
 		// fields in Subject Alternative Name") due to a template/CA SAN
 		// constraint, not a provider bug. Treat that specific error as a
 		// known lab constraint: warn + skip. Any other error still fails.
-		ErrorCheck: skipOnKnownLabConstraint(t, "Wrong number of DNSNAME fields in Subject Alternative Name"),
+		//
+		// Same for the URI SAN steps (step 8, the first with a URI SAN, on): kfclab's OpenBao issuance role refuses
+		// them with "URI Subject Alternative Names are not allowed in this role" (v2.10 decision: the integration
+		// tests adapt to backend limits). Steps 1-7 (DNS and IP SANs, and zero URI SANs) have run and passed by then,
+		// because ErrorCheck only sees an error after the steps before it succeeded; the skip message has the
+		// backend's text.
+		//
+		// Some backends do not say why (kfclab's remote Command 25.5.1 gives the CA's generic "invalid custom
+		// extension or certificate policy OIDs" for the same refusal; checked by hand: the same pattern and CA refuse a
+		// PFX enrollment with one URI SAN and accept it without). The generic text is skipped only at the first URI SAN
+		// step and only because the step before it, the same enrollment without URI SANs, passed (uriGate): the CA
+		// accepted that and refused what differs from it by the URI SAN.
+		ErrorCheck: skipOpaqueURISANRefusal(t, uriGate, skipOnKnownLabConstraint(t, sanLabConstraintPatterns...)),
 		Steps: []resource.TestStep{
 			// DNS SANs: 0, 1, 10
 			{
@@ -2201,6 +2223,7 @@ func TestIntKeyfactorCertificateResource_SANs(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet("keyfactor_certificate.test", "id"),
 					resource.TestCheckResourceAttr("keyfactor_certificate.test", "uri_sans.#", "0"),
+					uriGate.armAfterURIFreeStep(),
 				),
 			},
 			{
@@ -2208,6 +2231,7 @@ func TestIntKeyfactorCertificateResource_SANs(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet("keyfactor_certificate.test", "id"),
 					resource.TestCheckResourceAttrSet("keyfactor_certificate.test", "uri_sans.#"),
+					uriGate.disarmOnURIStepPassed(),
 				),
 			},
 			{
@@ -2782,9 +2806,13 @@ func TestIntKeyfactorCertificateResource_PFX_Metadata(t *testing.T) {
 	res := "keyfactor_certificate.test"
 	var originalID string
 
-	meta1 := map[string]string{"Owner": "tf-meta-owner", "Email-Contact": "test@example.com"}
-	meta2 := map[string]string{"Owner": "tf-meta-owner-updated"}
-	meta3 := map[string]string{}
+	// Lab limit (v2.10 decision: the integration tests adapt to lab limits): the test hardcoded the metadata field
+	// "Owner" and the lab only has the fields its administrators configured (kfclab: Email-Contact alone, so
+	// enrolling with Owner fails with "Invalid Metadata Name: 'Owner'"). The fields are discovered; on a lab with
+	// Owner and Email-Contact they are the original two and the steps and assertions are the original ones. Skips
+	// when the lab has no field a test can set.
+	md := discoverCertMetadata(t, client, "tf-meta-owner", "test@example.com")
+	meta1, meta2, meta3 := md.Create, md.Update, md.Remove
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -2795,9 +2823,7 @@ func TestIntKeyfactorCertificateResource_PFX_Metadata(t *testing.T) {
 					metaIDStabilityCheck(res, &originalID),
 					resource.TestCheckResourceAttrSet(res, "serial_number"),
 					resource.TestCheckResourceAttrSet(res, "certificate_pem"),
-					resource.TestCheckResourceAttr(res, "metadata.%", "2"),
-					resource.TestCheckResourceAttr(res, "metadata.Owner", "tf-meta-owner"),
-					resource.TestCheckResourceAttr(res, "metadata.Email-Contact", "test@example.com"),
+					metadataAttrChecks(res, meta1),
 					testCheckCertPEMIsLeaf(res, "certificate_pem"),
 					testCheckCertPEMCommonName(res, "certificate_pem", cn),
 				),
@@ -2806,8 +2832,7 @@ func TestIntKeyfactorCertificateResource_PFX_Metadata(t *testing.T) {
 				Config: certMetadataConfig(enrollmentPattern, templateName, ca, cn, meta2),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					metaIDStabilityCheck(res, &originalID),
-					resource.TestCheckResourceAttr(res, "metadata.%", "1"),
-					resource.TestCheckResourceAttr(res, "metadata.Owner", "tf-meta-owner-updated"),
+					metadataAttrChecks(res, meta2),
 				),
 			},
 			{
@@ -2845,9 +2870,13 @@ func TestIntKeyfactorCertificateResource_CSR_Metadata(t *testing.T) {
 	res := "keyfactor_certificate.test_csr"
 	var originalID string
 
-	meta1 := map[string]string{"Owner": "tf-csr-meta-owner", "Email-Contact": "csr-test@example.com"}
-	meta2 := map[string]string{"Owner": "tf-csr-meta-owner-updated"}
-	meta3 := map[string]string{}
+	// Lab limit (v2.10 decision: the integration tests adapt to lab limits): the test hardcoded the metadata field
+	// "Owner" and the lab only has the fields its administrators configured (kfclab: Email-Contact alone, so
+	// enrolling with Owner fails with "Invalid Metadata Name: 'Owner'"). The fields are discovered; on a lab with
+	// Owner and Email-Contact they are the original two and the steps and assertions are the original ones. Skips
+	// when the lab has no field a test can set.
+	md := discoverCertMetadata(t, client, "tf-csr-meta-owner", "csr-test@example.com")
+	meta1, meta2, meta3 := md.Create, md.Update, md.Remove
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -2857,17 +2886,14 @@ func TestIntKeyfactorCertificateResource_CSR_Metadata(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					metaIDStabilityCheck(res, &originalID),
 					resource.TestCheckResourceAttrSet(res, "serial_number"),
-					resource.TestCheckResourceAttr(res, "metadata.%", "2"),
-					resource.TestCheckResourceAttr(res, "metadata.Owner", "tf-csr-meta-owner"),
-					resource.TestCheckResourceAttr(res, "metadata.Email-Contact", "csr-test@example.com"),
+					metadataAttrChecks(res, meta1),
 				),
 			},
 			{
 				Config: testAccCertCSRConfigWithMetadata(templateName, ca, csr, meta2),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					metaIDStabilityCheck(res, &originalID),
-					resource.TestCheckResourceAttr(res, "metadata.%", "1"),
-					resource.TestCheckResourceAttr(res, "metadata.Owner", "tf-csr-meta-owner-updated"),
+					metadataAttrChecks(res, meta2),
 				),
 			},
 			{
@@ -2970,6 +2996,11 @@ func TestIntKeyfactorCertificateResource_PFX_KeyTypes(t *testing.T) {
 		{name: "Ed448", keyType: "Ed448"},
 	}
 
+	// Backend limit (v2.10 decision: the integration tests adapt to backend limits): kfclab's OpenBao backend refuses
+	// the ECC and Ed cases with the CA's "invalid custom extension or certificate policy OIDs". A non-RSA case is
+	// skipped on that message only after the RSA-2048 case enrolled through the same pattern and CA (baselineRSA),
+	// so a CA that refuses everything still fails. An RSA case, a timeout and any other error are never skipped.
+	baselineRSA := &keyTypeBaseline{}
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
@@ -2988,6 +3019,7 @@ func TestIntKeyfactorCertificateResource_PFX_KeyTypes(t *testing.T) {
 				resource.TestCheckResourceAttrSet(resourceName, "serial_number"),
 				resource.TestCheckResourceAttrSet(resourceName, "thumbprint"),
 				resource.TestCheckResourceAttr(resourceName, "key_type", tc.keyType),
+				baselineRSA.check(tc.name),
 			)
 			if !tc.skipPEMCheck {
 				checks = resource.ComposeAggregateTestCheckFunc(
@@ -3006,6 +3038,7 @@ func TestIntKeyfactorCertificateResource_PFX_KeyTypes(t *testing.T) {
 					return base(err)
 				}
 			}
+			errorCheck = skipKeyTypeRefusedByBackend(t, tc.name, tc.keyType, baselineRSA, errorCheck)
 
 			resource.Test(t, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -3056,6 +3089,10 @@ func TestIntKeyfactorCertificateResource_CSR_KeyTypes(t *testing.T) {
 		// Ed448 omitted: Go stdlib does not support Ed448 key/CSR generation.
 	}
 
+	// Backend limit (v2.10 decision: the integration tests adapt to backend limits): see
+	// TestIntKeyfactorCertificateResource_PFX_KeyTypes. A non-RSA case the CA refuses with "invalid custom extension or
+	// certificate policy OIDs" is skipped only after the RSA-2048 case enrolled through the same pattern and CA.
+	baselineRSA := &keyTypeBaseline{}
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
@@ -3069,6 +3106,7 @@ func TestIntKeyfactorCertificateResource_CSR_KeyTypes(t *testing.T) {
 				resource.TestCheckResourceAttrSet(resourceName, "id"),
 				resource.TestCheckResourceAttrSet(resourceName, "serial_number"),
 				resource.TestCheckResourceAttrSet(resourceName, "thumbprint"),
+				baselineRSA.check(tc.name),
 			)
 			if !tc.skipPEMCheck {
 				checks = resource.ComposeAggregateTestCheckFunc(
@@ -3079,7 +3117,9 @@ func TestIntKeyfactorCertificateResource_CSR_KeyTypes(t *testing.T) {
 
 			resource.Test(t, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-				ErrorCheck:               labKeyTypePolicyErrorCheck(t, tc.name, &labPolicySkip),
+				ErrorCheck: skipKeyTypeRefusedByBackend(
+					t, tc.name, tc.keyType, baselineRSA, labKeyTypePolicyErrorCheck(t, tc.name, &labPolicySkip),
+				),
 				Steps: []resource.TestStep{
 					{
 						Config: config,

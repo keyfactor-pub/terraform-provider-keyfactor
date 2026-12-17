@@ -169,6 +169,7 @@
 ### Fixes
 
 - fix: lookups by name or value that contain a backslash or a double quote are now escaped for Command's query language, so the name or value is looked up as itself. This covers security role names, OAuth claim values, certificate collection names, enrollment pattern names, an enrollment pattern data source's `template_short_name`, and the common-name search `keyfactor_certificate` runs to recover an orphaned enrollment. Command treats a backslash as an escape character, so such a value used to fail with `Invalid escaped character` (a role name or claim value like `DOMAIN\user`), or was rejected outright by the provider (a double quote, or a trailing backslash). Known remaining gap: `keyfactor_identity` resolves a declared role name through keyfactor-go-client's `GetSecurityRole`, which still builds its query without escaping, so a role name with a backslash or a quote there is not looked up correctly until that library is fixed.
+- fix: the `keyfactor_permission_set` data source no longer panics when Command returns the permission set it matched without an ID. It now reports an error that names the permission set.
 
 ## Certificate Authorities
 

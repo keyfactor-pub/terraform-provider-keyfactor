@@ -4285,6 +4285,12 @@ func getSecurityPermissionSetByName(
 		}
 	}
 
+	// Id is an optional field of the response. The caller needs it (it becomes the data source's id), so a
+	// match that carries none is an error rather than a nil dereference here or in the caller.
+	if model.Id == nil {
+		return nil, fmt.Errorf("permission set %q was found but Keyfactor Command returned it without an ID", permissionSetName)
+	}
+
 	tflog.Debug(ctx, fmt.Sprintf("Found permission set with matching name %s. ID: %s", permissionSetName, *model.Id))
 
 	return model, nil

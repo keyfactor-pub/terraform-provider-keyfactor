@@ -199,6 +199,7 @@
 - chore(deps): `keyfactor-auth-client-go` `v1.6.0 → v1.7.0`
 - chore(deps): `keyfactor-go-client-sdk` `v24.1.2-rc.4 → v25.2.0-rc.5` (module path bumped `v24 → v25`). It reads a weekly schedule's day of the week given as a name (`"Monday"`) as well as an integer, which the certificate authority listing fix depends on
 - chore(deps): `keyfactor-go-client/v3` `v3.7.0-rc.2` and `keyfactor-go-client-sdk/v25` `v25.2.0-rc.5` are release candidates: the provider's GA release must pin GA tags of both, never a release candidate
+- chore: the root `GNUmakefile`'s `api-*` targets no longer put the OAuth client secret or the bearer token on a `curl` command line, where `ps` shows it to every local user. The client secret now reaches `curl` as a config on its standard input and the bearer header through a mode-600 file that is removed when the target ends (`KF_API_TOKEN` in `terraform/kf-curl-auth.mk`). `make curl-secrets-selftest` checks this with no lab: a scan of the make files and scripts, and real targets run against a stub `curl`.
 
 # v2.9.2
 

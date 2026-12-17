@@ -41,6 +41,7 @@
 ### Fixes
 
 - fix: changing `keyfactor_template_role_binding`'s `role_name` to a different role now replaces the binding instead of updating it in place; a change that only differs in letter case (Command matches role names case-insensitively) is still applied in place
+- fix: **behavior change (for review):** `keyfactor_template_role_binding` now notices a role that was detached from a template outside Terraform, either removed from the template's allowed requesters or with the template's allowed requesters list no longer enforced. Refresh used to check only that each template still existed, so the binding kept reporting the template as attached and the next plan showed no change. A template the role is no longer attached to is now removed from the binding's state with a warning, so the next plan shows the template to re-attach. When the role is attached to none of the recorded templates any more, the binding stays in state with an empty `template_short_names` (as it already does when every recorded template was deleted) and the next plan shows an in-place update. A configuration that lists a template the role was never attached to outside Terraform is unaffected.
 
 ## Certificate Templates
 

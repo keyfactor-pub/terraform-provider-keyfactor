@@ -184,16 +184,36 @@ func (r resourceCertificateTemplateRoleBinding) Read(
 	// A template that no longer exists in Command can no longer carry the binding, so drop it from
 	// state: the next plan then shows the drift (the configuration still lists the template) instead
 	// of silently reporting no changes.
+	//
+	// A template that still exists can also have lost the binding outside Terraform: the role removed from its
+	// AllowedRequesters, or the list no longer enforced (UseAllowedRequesters switched off). Read used to look
+	// only at existence, so it kept such a template in state and the next plan showed no change. A template the
+	// role is no longer attached to is dropped from state in the same way, with its own warning.
+	//
+	// When no recorded template still carries the role, the binding stays in state with an empty template list
+	// rather than being removed: that is also what dropping every deleted template produces, it keeps the id and
+	// role name, and the next plan then shows the attachments as an in-place update (Update attaches the role to
+	// every template in the configuration that state no longer holds) instead of a replacement.
 	if !state.TemplateNames.Null && !state.TemplateNames.Unknown {
-		keptNames, droppedNames := partitionTemplateNamesByExistence(kfTemplates, templateNames)
-		if len(droppedNames) > 0 {
+		existingNames, deletedNames := partitionTemplateNamesByExistence(kfTemplates, templateNames)
+		attachedNames, detachedNames := partitionTemplateNamesByAttachment(kfTemplates, roleName, existingNames)
+		if len(deletedNames) > 0 {
 			response.Diagnostics.AddWarning(
 				"Template(s) no longer exist in Keyfactor Command; removed from state.",
 				"The following template(s) in the role binding for role "+roleName+" were not found in Keyfactor Command (they may have been deleted) and have been removed from state: "+
-					strings.Join(droppedNames, ", ")+". The next plan will show the difference from the configuration.",
+					strings.Join(deletedNames, ", ")+". The next plan will show the difference from the configuration.",
 			)
-			elems := make([]attr.Value, 0, len(keptNames))
-			for _, n := range keptNames {
+		}
+		if len(detachedNames) > 0 {
+			response.Diagnostics.AddWarning(
+				"Role no longer attached to template(s); removed from state.",
+				"Role "+roleName+" is no longer an enforced allowed requester of the following template(s) in Keyfactor Command (it was removed from the template's allowed requesters, or the template no longer uses its allowed requesters list, outside Terraform) and they have been removed from state: "+
+					strings.Join(detachedNames, ", ")+". The next plan will show the difference from the configuration and re-attach the role.",
+			)
+		}
+		if len(deletedNames) > 0 || len(detachedNames) > 0 {
+			elems := make([]attr.Value, 0, len(attachedNames))
+			for _, n := range attachedNames {
 				elems = append(elems, types.String{Value: n})
 			}
 			state.TemplateNames = types.List{ElemType: types.StringType, Elems: elems}
@@ -523,6 +543,29 @@ func partitionTemplateNamesByExistence(templates []api.GetTemplateResponse, temp
 		}
 	}
 	return kept, dropped
+}
+
+// templateCarriesRole reports whether the role still grants enrollment through the template: it is listed in
+// the template's AllowedRequesters (compared case-insensitively) AND Command enforces the list. While
+// UseAllowedRequesters is false the list is ignored, so a listed role grants nothing; this is the same condition
+// findTemplateRoleAttachments (import) and addAllowedRequesterToTemplate (create/update) use for "attached".
+func templateCarriesRole(template *api.GetTemplateResponse, roleName string) bool {
+	return template != nil && template.UseAllowedRequesters && allowedRequestersContainRole(template.AllowedRequesters, roleName)
+}
+
+// partitionTemplateNamesByAttachment splits templateNames into the names whose template still carries the role
+// (see templateCarriesRole) and the names whose template does not. A name that matches no template counts as not
+// carrying it; Read removes those first with partitionTemplateNamesByExistence so it can report them separately.
+// Order and the casing of each name are preserved.
+func partitionTemplateNamesByAttachment(templates []api.GetTemplateResponse, roleName string, templateNames []string) (attached []string, detached []string) {
+	for _, name := range templateNames {
+		if templateCarriesRole(findTemplateByName(templates, name), roleName) {
+			attached = append(attached, name)
+		} else {
+			detached = append(detached, name)
+		}
+	}
+	return attached, detached
 }
 
 // buildTemplateRoleBindingUpdateArg constructs an api.UpdateTemplateArg that

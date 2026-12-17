@@ -145,6 +145,11 @@ lab-owner-role-check:
 ## role: the bootstrap role is the pattern's only role at this point, and
 ## destroying a binding for the last remaining role is rejected by Command
 ## ("Enrollment Pattern needs to have at least one associated role").
+##
+## The owner role's refusal is recognised with $(DIAG_GREP), which reads the captured output as one line: Terraform
+## wraps long diagnostics, so the message arrives as "...Certificate Ownership" / "disabled." on two lines and a plain
+## grep for the phrase misses it (the fallback below then never ran and the step failed on the kind lab).
+## `make diag-grep-selftest` (in terraform/) runs this recipe against such a diagnostic.
 lab-update:
 	@echo "==> Step 1: update description + driver attributes (in-place update)..."
 	@OWNER="$(OWNER_ROLE_ALT)"; [ -n "$$OWNER" ] || OWNER="$(OWNER_ROLE)"; \
@@ -154,7 +159,7 @@ lab-update:
 	 OUT=$$(mktemp "$${TMPDIR:-/tmp}/ep-update.XXXXXX"); trap 'rm -f "$$OUT"' EXIT; \
 	 echo "    default certificate owner role: $(OWNER_ROLE) -> $$OWNER"; \
 	 if step apply > "$$OUT" 2>&1; then cat "$$OUT"; \
-	 elif [ "$$OWNER" != "$(OWNER_ROLE)" ] && grep -q 'Certificate Ownership disabled' "$$OUT"; then \
+	 elif [ "$$OWNER" != "$(OWNER_ROLE)" ] && $(DIAG_GREP) 'Certificate Ownership disabled' "$$OUT"; then \
 	   cat "$$OUT"; \
 	   echo "WARNING: '$$OWNER' cannot own certificates on this lab (Command: Role has Certificate Ownership disabled), and no API field says so beforehand."; \
 	   echo "WARNING: applying the rest of the update with the owner unchanged ($(OWNER_ROLE)); the in-place owner change is NOT exercised on this lab. OWNER_ROLE_ALT=<role> picks another."; \

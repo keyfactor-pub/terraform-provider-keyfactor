@@ -131,10 +131,12 @@ LAB_ENV = set -a && source $(KEYFACTOR_ENV_FILE) && set +a && $(LAB_STATE_GUARD)
 # The lab identity checks and lookups the demos share (scripts: harness/lab-preflight.sh, lab-resolve.sh).
 #   LAB_PREFLIGHT_QUIET  silent on success; stops the recipe when the env file does not name ONE consistent lab
 #   LAB_RESOLVE          resolve a lab object by name through the Command API (use after $(LAB_ENV) / sourcing)
+#   DIAG_GREP            does captured terraform output contain a phrase, however terraform wrapped it? (diag-grep.sh)
 #   KUBECTL_LAB          kubectl pinned to the lab's cluster; use after $(LAB_ENV) in the same recipe line
 #   LAB_KUBE_EXPORTS     TF_VAR_* for the kubernetes provider, to put in LAB_ENV_EXTRA_EXPORTS
 LAB_PREFLIGHT_QUIET = $(HARNESS_DIR)/lab-preflight.sh --env-file "$(KEYFACTOR_ENV_FILE)" --quiet &&
 LAB_RESOLVE         = $(PROVIDER_ROOT)/terraform/lab-resolve.sh
+DIAG_GREP           = $(PROVIDER_ROOT)/terraform/diag-grep.sh
 KUBECTL_LAB         = kubectl --kubeconfig "$$KFCLAB_KUBECONFIG" --context "$$KFCLAB_KUBE_CONTEXT"
 LAB_KUBE_EXPORTS    = TF_VAR_k8s_credentials_file="$$KFCLAB_KUBECONFIG" TF_VAR_k8s_context="$$KFCLAB_KUBE_CONTEXT"
 

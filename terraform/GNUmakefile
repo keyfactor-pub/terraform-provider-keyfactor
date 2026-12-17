@@ -90,6 +90,7 @@
 ##   make harness-classify-selftest          # classifier over synthetic logs (no lab)
 ##   make drift-check-selftest               # drift-check.sh over synthetic plan JSON (no lab)
 ##   make import-pairs-selftest              # import-pairs.sh (import-all loop) with a fake terraform (no lab)
+##   make diag-grep-selftest                 # diag-grep.sh and the lab-update owner-role fallback on wrapped diagnostics (no lab)
 ##
 ## Drift checks (terraform/demo-common.mk, terraform/drift-check.sh): every demo's final `drift-check`
 ## is STRICT (fails on any planned change that is not a write-only attribute or documented known
@@ -485,4 +486,8 @@ drift-check-selftest:
 import-pairs-selftest:
 	@$(CURDIR)/import-pairs-selftest.sh
 
-.PHONY: release-provider-fetch release-provider-verify release-provider-deps-check release-clean-all harness-release lab-preflight harness-state-status harness-batches harness harness-registry harness-dev harness-run harness-test harness-tighten-perms harness-classify-selftest drift-check-selftest import-pairs-selftest
+## diag-grep-selftest: Run diag-grep.sh (how the demo recipes recognise a phrase in captured terraform output, however terraform wrapped it) over wrapped and boxed diagnostics, and the real enrollment_pattern_demo lab-update recipe against a wrapped owner-role refusal (no lab, no terraform, no network); exits non-zero when any case is wrong
+diag-grep-selftest:
+	@$(CURDIR)/diag-grep-selftest.sh
+
+.PHONY: release-provider-fetch release-provider-verify release-provider-deps-check release-clean-all harness-release lab-preflight harness-state-status harness-batches harness harness-registry harness-dev harness-run harness-test harness-tighten-perms harness-classify-selftest drift-check-selftest import-pairs-selftest diag-grep-selftest

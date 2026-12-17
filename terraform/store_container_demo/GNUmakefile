@@ -171,7 +171,7 @@ lifecycle: terraformrc
 	   $(MAKE) repro175-verify-apply 2>&1 | tee "$$VLOG"; \
 	   if [ $${PIPESTATUS[0]} -ne 0 ]; then \
 	     REPRO175_EXIT=1; \
-	     if grep -qE "Provider produced inconsistent result after apply|container_id was cleared" "$$VLOG"; then REPRO175_MATCH=1; fi; \
+	     if $(DIAG_GREP) "Provider produced inconsistent result after apply" "$$VLOG" || $(DIAG_GREP) "container_id was cleared" "$$VLOG"; then REPRO175_MATCH=1; fi; \
 	   fi; \
 	   rm -f "$$VLOG"; \
 	 fi; \

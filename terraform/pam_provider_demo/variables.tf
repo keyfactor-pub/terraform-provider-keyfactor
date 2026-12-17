@@ -21,3 +21,9 @@ variable "vault_path_prefix" {
   default     = "secret/kfclab"
   description = "Secret path prefix in Vault/OpenBao for this PAM provider."
 }
+
+variable "clear_param_values" {
+  type        = bool
+  default     = false
+  description = "Declare param_values = [] (an explicit empty list) instead of the three parameter values. Only lab-oob-clear-params-check sets it."
+}

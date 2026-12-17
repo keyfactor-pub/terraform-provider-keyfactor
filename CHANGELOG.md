@@ -187,6 +187,7 @@
 - fix: the `keyfactor_pam_provider` data source now reports `remote` and `area` as null when Command's response omits them, as the `keyfactor_pam_provider` resource does. It used to report `remote = false` and `area = 0`, values Command did not return. A value Command does return, including an explicit `false` or `0`, is reported as returned
 - fix: the `keyfactor_pam_provider` data source, looked up by name, now reads the PAM provider list page by page instead of only Command's default first page of 50, so a PAM provider beyond the first 50 is found instead of reported as not found. The name is still matched exactly, including its case. A lookup by ID is unchanged. If Command ignores the paging parameter, or the list is not exhausted after 1000 pages of 100, the lookup now fails saying so instead of reporting the PAM provider missing
 - fix: `keyfactor_pam_provider_type` `parameters[].data_type` now reads as null when Command's response omits it, instead of `0`, a real data type value Command did not return. A value Command does return, including `0`, is reported as returned
+- fix: setting `keyfactor_pam_provider` `param_values = []` (removing every parameter value) now reaches Command. The empty list used to collapse to "not declared" before the update request was built, so the request left the old parameter values in place and the next plan showed the same removal again. An empty list is now sent as an empty list; a `param_values` that is not declared in the configuration is still left out of the request.
 
 ## Chores
 

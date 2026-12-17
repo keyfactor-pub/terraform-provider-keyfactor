@@ -1095,6 +1095,16 @@ api-get-ca:
 	@if [ -z "$(CA_ID)" ]; then echo "Usage: make api-get-ca CA_ID=<id>"; exit 1; fi
 	$(call KF_API_GET,https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateAuthority/$(CA_ID))
 
+## api-ca-secret-shape: Print, for a CA, only the SHAPE of its four write-only secret fields as Command
+##   returns them: present or null, the JSON type, an object's key names, and whether a string or a
+##   SecretValue is the masked form (all asterisks). Never a value. Used to tell whether a PUT that omitted a
+##   secret left Command's stored credential in place (the field stays present and masked) or cleared it (null).
+## Usage: make api-ca-secret-shape CA_ID=<id> KEYFACTOR_ENV_FILE=~/.env_<lab>
+api-ca-secret-shape:
+	@if [ -z "$(CA_ID)" ]; then echo "Usage: make api-ca-secret-shape CA_ID=<id> KEYFACTOR_ENV_FILE=~/.env_<lab>"; exit 1; fi
+	@$(MAKE) --no-print-directory api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) | \
+	  jq -c '{LogicalName, secrets: ({ExplicitPassword, AuthCertificate, AuthCertificatePassword, ClientSecret} | with_entries(.value |= ({present: (. != null), type: type} + (if type == "object" then {keys: keys, secret_value_present: (has("SecretValue") and .SecretValue != null), secret_value_masked: ((.SecretValue // "") | tostring | test("^\\*+$$"))} elif type == "string" then {masked: test("^\\*+$$"), empty: (. == "")} else {} end))))}'
+
 api-list-cas-short:
 	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateAuthority" \

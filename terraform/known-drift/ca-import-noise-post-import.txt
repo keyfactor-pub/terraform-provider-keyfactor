@@ -13,9 +13,11 @@
 #
 #   Inferred from the code, NOT proven on the lab: these attributes are Computed + UseStateForUnknown
 #   (resource_keyfactor_certificate_authority.go:89-91, :263-265, :457-459), and UseStateForUnknown does not
-#   carry a null state value, so they go unknown whenever an update is planned. An imported CA always plans
-#   an update, because the write-only config fields (client_secret, force_save, auth_certificate*,
-#   explicit_password) are never in the imported state. That ca_ejbca_demo's final check is clean after its
+#   carry a null state value, so they go unknown whenever an update is planned. An imported CA plans an
+#   update when its configuration declares a write-only attribute (client_secret, force_save,
+#   auth_certificate*, explicit_password), because those are never in the imported state (ca_ejbca_demo
+#   declares client_secret and force_save, so it still does; a configuration that declares none no longer
+#   plans one, see ca-import-noise.txt). That ca_ejbca_demo's final check is clean after its
 #   reconcile apply is consistent with this.
 #
 #   Open, untraced: CA 2's raw AllowedRequesters is [] (not null), yet allowed_requesters also goes

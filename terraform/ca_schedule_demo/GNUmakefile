@@ -330,11 +330,12 @@ import-test:
 import-drift-check:
 	$(LAB_ENV) $(call drift_check_sh,strict,drift-check)
 # ---------------------------------------------------------------------------
-# Step 8: the headline case -- an apply right after an IMPORT. An imported CA
-# always plans an update (the write-only attributes read as "" in the imported
-# state and are null or set in config), so before the fix the first apply
-# after `terraform import` wiped every schedule of another kind that the CA
-# held. Runs after import-test and import-drift-check, with the CA still
+# Step 8: the headline case -- an apply right after an IMPORT. This demo's
+# config declares write-only attributes (auth_certificate, its password,
+# force_save) that an import cannot bring into state, so the first plan after
+# `terraform import` is an update; before the fix that first apply wiped every
+# schedule of another kind that the CA held (and before the import fix an
+# import planned an update even for a config declaring none). Runs after import-test and import-drift-check, with the CA still
 # holding the Monthly ThresholdCheck from step 6 and the Interval FullScan
 # from step 7.
 # ---------------------------------------------------------------------------

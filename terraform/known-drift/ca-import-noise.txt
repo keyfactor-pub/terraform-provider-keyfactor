@@ -12,10 +12,18 @@
 #
 #   Inferred from the code, NOT proven on the lab: these attributes are Computed + UseStateForUnknown
 #   (resource_keyfactor_certificate_authority.go:89-91, :263-265, :457-459), and UseStateForUnknown does not
-#   carry a null state value, so they go unknown whenever an update is planned. An imported CA always plans
-#   an update, because the write-only config fields (client_secret, force_save, auth_certificate*,
-#   explicit_password) are never in the imported state. That ca_ejbca_demo's final check is clean after its
-#   reconcile apply is consistent with this.
+#   carry a null state value, so they go unknown whenever an update is planned. An imported CA plans an
+#   update when its configuration declares a write-only attribute (client_secret, force_save,
+#   auth_certificate*, explicit_password): they cannot be read back, so they are never in the imported state.
+#   That ca_ejbca_demo's final check is clean after its reconcile apply is consistent with this.
+#   Until the import-secrets fix (ImportState now imports the four secrets as null) it was every imported CA,
+#   whatever its configuration: they were imported as "" and a config that declares none planned
+#   `"" -> null` on each. Unit-derived plans through drift-check.sh (the real framework plan of an imported
+#   CA, for each demo's configuration) show the effect: for certificate_authority_demo's configuration, 19
+#   of the 20 entries below were hit before the fix (strict without this list: 19 drift) and none after (the
+#   plan is empty); for ca_schedule_demo's configuration 19 of 20 are hit before and after, so every entry
+#   stays for it. certificate_authority_demo no longer uses this list for that reason. Still to be confirmed
+#   on a lab (ca_dcom_demo skips on every lab and keeps its use of the list untouched).
 #
 #   Open, untraced: CA 2's raw AllowedRequesters is [] (not null), yet allowed_requesters also goes
 #   unknown; the provider probably maps [] to null.
@@ -23,10 +31,12 @@
 # Decision: this drift is tolerated (non-blocking), so it is listed here. Remove the entries when the
 # provider stops planning these as unknown after import.
 #
-# `final` scope: only for demos with NO reconcile step, whose final drift-check therefore still sees
-# them (certificate_authority_demo imports the shared lab CA and never applies; ca_schedule_demo and
-# ca_dcom_demo import and check straight away). Observed on kfclab for certificate_authority_demo and
-# ca_schedule_demo; ca_dcom_demo SKIPs on kfclab, so its use of this list is unverified.
+# `final` scope: only for demos with NO reconcile step whose configuration declares a write-only
+# attribute, whose final drift-check therefore still sees them (ca_schedule_demo imports and checks
+# straight away; ca_dcom_demo does the same but declares none, so it should not need the list any more --
+# it SKIPs on kfclab, so that is unverified and it keeps the list). Observed on kfclab for
+# certificate_authority_demo (before the import-secrets fix, which took it off this list) and
+# ca_schedule_demo.
 # key_retention_days and last_scan were added from ca_schedule_demo's strict final check on kfclab: both
 # showed `+ (known after apply)` after import, and the API GET returned "KeyRetentionDays":null and
 # "LastScan":null for that CA.

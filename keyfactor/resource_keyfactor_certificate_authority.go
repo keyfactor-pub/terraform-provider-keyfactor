@@ -571,7 +571,9 @@ type KeyfactorCertificateAuthority struct {
 
 // caResponseToState converts a server response into the Terraform state model.
 // Secret fields (explicit_password, auth_certificate, auth_certificate_password, client_secret)
-// must be set separately from plan/state because the server never returns plaintext.
+// must be set separately from plan/state because the server never returns plaintext: they are left
+// unset here, which is the known empty string, not null. Create, Read and Update copy them with
+// preserveSecrets; ImportState, which has no plan or state, sets them to null itself.
 func caResponseToState(resp *v1.CertificateAuthoritiesCertificateAuthorityResponse) KeyfactorCertificateAuthority {
 	state := KeyfactorCertificateAuthority{
 		ID:          types.String{Value: strconv.Itoa(int(resp.GetId()))},
@@ -1780,6 +1782,17 @@ func (r resourceCertificateAuthority) ImportState(
 	}
 
 	state := caResponseToState(resp)
+
+	// The write-only secrets cannot be read back. caResponseToState leaves them unset, and an unset
+	// types.String is the KNOWN empty string, not null, so an imported CA would hold "" for all four: a
+	// configuration that does not declare them (null) would then plan `"" -> null` and the first plan
+	// after every import would be an in-place update. Hold null, as a CA created without them does.
+	// (Create, Read and Update copy them from the plan or the prior state with preserveSecrets; import
+	// has neither.)
+	state.ExplicitPassword = types.String{Null: true}
+	state.AuthCertificate = types.String{Null: true}
+	state.AuthCertificatePassword = types.String{Null: true}
+	state.ClientSecret = types.String{Null: true}
 
 	// A schedule that is not an Interval schedule reads as null; say so.
 	response.Diagnostics.Append(unmanagedScheduleWarning(resp)...)

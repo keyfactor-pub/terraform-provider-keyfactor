@@ -441,8 +441,8 @@ func minimalCAConfig(issuanceMax int64) KeyfactorCertificateAuthority {
 }
 
 // managed is the state of a CA that Terraform created from a configuration declaring no secret: the imported
-// and refreshed object, with the write-only secrets null as Create leaves them (import leaves them as empty
-// strings; see the import tests).
+// and refreshed object, with the write-only secrets null as Create leaves them. (Import leaves them null too
+// since the import-secrets fix; the explicit nulling keeps this helper independent of how import behaves.)
 func (h *caProtocol) managed(id string) tftypes.Value {
 	h.t.Helper()
 	m := h.model(h.imported(id))

@@ -854,14 +854,8 @@ type deployAgentChoice struct {
 // came later. (discoverAgent takes the most recently seen one, which on a lab with two orchestrators picked one
 // or the other from run to run.) notes say why each agent that was not chosen, or was passed over, was not used.
 func pickDeployAgent(agents []api.Agent, storeTypes []api.CertificateStoreType, now time.Time, maxStale time.Duration) (choice deployAgentChoice, ok bool, notes []string) {
-	sorted := append([]api.Agent(nil), agents...)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		if sorted[i].ClientMachine != sorted[j].ClientMachine {
-			return sorted[i].ClientMachine < sorted[j].ClientMachine
-		}
-		return sorted[i].AgentId < sorted[j].AgentId
-	})
-	describe := func(a api.Agent) string { return fmt.Sprintf("agent %s (machine %s)", a.AgentId, a.ClientMachine) }
+	sorted := sortAgentsByIdentity(agents)
+	describe := describeAgent
 
 	var usable []deployAgentChoice
 	for _, a := range sorted {
@@ -878,8 +872,7 @@ func pickDeployAgent(agents []api.Agent, storeTypes []api.CertificateStoreType, 
 			notes = append(notes, fmt.Sprintf("%s skipped: no store type the tests can use: %s", describe(a), reason))
 			continue
 		}
-		seen, err := time.Parse(time.RFC3339Nano, a.LastSeen)
-		fresh := err != nil || now.Sub(seen) <= maxStale
+		fresh := agentIsActive(a, now, maxStale)
 		if !fresh {
 			notes = append(notes, fmt.Sprintf("%s last seen %s, longer ago than %s: used only if no active agent can be", describe(a), a.LastSeen, maxStale))
 		}
@@ -901,6 +894,104 @@ func pickDeployAgent(agents []api.Agent, storeTypes []api.CertificateStoreType, 
 		notes = append(notes, fmt.Sprintf("%s not used: it can run the tests too, but %s comes first", describe(c.Agent), describe(choice.Agent)))
 	}
 	return choice, ok, notes
+}
+
+// sortAgentsByIdentity returns the agents ordered by client machine and then agent ID: an order that does not
+// change from one run to the next, unlike who checked in last. It is the order every deterministic agent
+// discovery of the integration tests uses (pickDeployAgent, pickAgentWithCapability).
+func sortAgentsByIdentity(agents []api.Agent) []api.Agent {
+	sorted := append([]api.Agent(nil), agents...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].ClientMachine != sorted[j].ClientMachine {
+			return sorted[i].ClientMachine < sorted[j].ClientMachine
+		}
+		return sorted[i].AgentId < sorted[j].AgentId
+	})
+	return sorted
+}
+
+// agentIsActive reports whether the agent checked in within maxStale of now. A LastSeen that cannot be read counts
+// as active, as it does for requireActiveAgent.
+func agentIsActive(a api.Agent, now time.Time, maxStale time.Duration) bool {
+	seen, err := time.Parse(time.RFC3339Nano, a.LastSeen)
+	return err != nil || now.Sub(seen) <= maxStale
+}
+
+func describeAgent(a api.Agent) string {
+	return fmt.Sprintf("agent %s (machine %s)", a.AgentId, a.ClientMachine)
+}
+
+// pickAgentWithCapability chooses the orchestrator agent for a test that needs one capability (a store type it
+// manages), the same way pickDeployAgent chooses: an approved agent (Status 2) whose capabilities include
+// capability, compared without regard to case; agents seen within maxStale first, then by client machine and agent
+// ID, never by who checked in last. ok is false when no approved agent has the capability. notes say why each agent
+// was not used.
+func pickAgentWithCapability(agents []api.Agent, capability string, now time.Time, maxStale time.Duration) (agent api.Agent, ok bool, notes []string) {
+	var capable []api.Agent
+	for _, a := range sortAgentsByIdentity(agents) {
+		if a.Status != 2 {
+			notes = append(notes, fmt.Sprintf("%s skipped: not approved (status %d)", describeAgent(a), a.Status))
+			continue
+		}
+		has := false
+		for _, c := range a.Capabilities {
+			if strings.EqualFold(c, capability) {
+				has = true
+				break
+			}
+		}
+		if !has {
+			notes = append(notes, fmt.Sprintf("%s skipped: no %s capability (capabilities: %v)", describeAgent(a), capability, a.Capabilities))
+			continue
+		}
+		if !agentIsActive(a, now, maxStale) {
+			notes = append(notes, fmt.Sprintf("%s last seen %s, longer ago than %s: used only if no active agent can be", describeAgent(a), a.LastSeen, maxStale))
+		}
+		capable = append(capable, a)
+	}
+
+	for i, a := range capable {
+		if agentIsActive(a, now, maxStale) {
+			agent, ok = a, true
+			capable = append(capable[:i:i], capable[i+1:]...)
+			break
+		}
+	}
+	if !ok && len(capable) > 0 {
+		agent, ok = capable[0], true
+		capable = capable[1:]
+	}
+	for _, a := range capable {
+		notes = append(notes, fmt.Sprintf("%s not used: it has %s too, but %s comes first", describeAgent(a), capability, describeAgent(agent)))
+	}
+	return agent, ok, notes
+}
+
+// discoverAgentWithCapability is discoverAgent for a test that needs an agent managing one particular store type:
+// it picks an approved agent with that capability the same way on every run (see pickAgentWithCapability), logs why
+// each other agent was not used, and skips the test, saying why, only when no approved agent has the capability.
+// The KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID override still wins; a test that needs the capability checks
+// the pinned agent itself.
+func discoverAgentWithCapability(t *testing.T, client *api.Client, capability string) (agentID, clientMachine string) {
+	t.Helper()
+
+	if os.Getenv("KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID") != "" {
+		return discoverAgent(t, client)
+	}
+
+	agents, err := client.GetAgentList()
+	if err != nil {
+		t.Fatalf("Failed to list agents for discovery: %s", err)
+	}
+	agent, ok, notes := pickAgentWithCapability(agents, capability, time.Now(), deployAgentMaxStale())
+	for _, note := range notes {
+		t.Log(note)
+	}
+	if !ok {
+		t.Skipf("Skipping: no approved orchestrator agent has the %s capability", capability)
+	}
+	t.Logf("Discovered approved agent with the %s capability: %s (machine: %s, capabilities: %v)", capability, agent.AgentId, agent.ClientMachine, agent.Capabilities)
+	return agent.AgentId, agent.ClientMachine
 }
 
 // deployAgentMaxStale is how long ago an agent may have last checked in and still count as active:

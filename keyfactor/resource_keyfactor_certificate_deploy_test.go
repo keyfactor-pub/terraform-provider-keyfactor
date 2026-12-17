@@ -267,7 +267,7 @@ func TestIntKeyfactorCertificateDeployResource_WithInventory(t *testing.T) {
 func TestIntKeyfactorCertificateDeployResource_BothPaths(t *testing.T) {
 	client := testAccIntegrationPreCheck(t)
 	ca := discoverCA(t, client)
-	agentID, clientMachine := discoverAgent(t, client)
+	agentID, clientMachine := discoverAgentWithCapability(t, client, "K8SPKCS12")
 	requireActiveAgent(t, client)
 
 	// K8SPKCS12 is required: it does NOT auto-assign an inventory schedule,

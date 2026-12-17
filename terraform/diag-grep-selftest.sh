@@ -12,13 +12,16 @@
 #   {"ErrorCode":"0xA011000F","Message":"Role has Certificate Ownership
 #   disabled."}
 #
-# and a plain `grep -q 'Certificate Ownership disabled'` missed it, so the fallback never ran. Three parts:
+# and a plain `grep -q 'Certificate Ownership disabled'` missed it, so the fallback never ran. Run without -no-color
+# (as enrollment_pattern_demo-lifecycle does) the same text is boxed and carries ANSI colour escapes between the words
+# (diag-grep-fixtures/kind-ownership-wrapped-colored.txt, the kind lab capture byte for byte); joining the lines and
+# dropping the box characters was not enough for that. Three parts:
 #   1. diag-grep.sh, the helper the recipes now use, on wrapped, boxed and unrelated text;
 #   2. the real lab-update recipe, driven with a fake $(MAKE) that fails the first apply with such a diagnostic;
 #   3. a static check that no recipe matches that phrase with a plain grep.
 
 set -u
-unset TF_VAR_owner_role_name
+unset TF_VAR_owner_role_name TF_CLI_ARGS_apply
 
 here=$(cd "$(dirname "$0")" && pwd)
 ROOT=${ROOT:-$(cd "$here/.." && pwd)}
@@ -78,6 +81,16 @@ printf '%s\n' 'Message":"Role has Certificate Ownership' 'and more text, not the
 printf '%s\n' 'Message":"disabled. Certificate Ownership"' > "$work/reversed.txt"
 : > "$work/empty.txt"
 
+# What terraform prints when it is not run with -no-color, which is how enrollment_pattern_demo-lifecycle runs it:
+# the boxed format with ANSI colour escapes around every box character and word. This is the kind lab's capture,
+# byte for byte (apply of enrollment pattern 22 at the failing lab-update step; the escapes are ESC [ ... m).
+COLORED="$here/diag-grep-fixtures/kind-ownership-wrapped-colored.txt"
+[ -s "$COLORED" ] || { echo "diag-grep-selftest: missing fixture $COLORED" >&2; exit 2; }
+# Escapes in the middle of the phrase, on a plain (unboxed) line break, and with parameters and other final bytes.
+printf 'Message":"Role has Certificate Ownership\n\033[0m\033[31mdisabled.\033[0m"}\n' > "$work/colored-plain.txt"
+printf 'Role has Certificate\033[1m Ownership\033[0m \033[1;31mdisabled\033[0m.\033[K\n' > "$work/colored-midphrase.txt"
+printf '\033[31m│\033[0m \033[0mThe enrollment pattern could not be saved.\n\033[31m│\033[0m \033[0mdisabled.\n' > "$work/colored-other.txt"
+
 # --- 1. the helper -------------------------------------------------------------------------------------------------
 check() { # <name> <expected exit> <phrase> <file|-> [stdin text]
 	local name=$1 want=$2 phrase=$3 file=$4 rc
@@ -92,6 +105,11 @@ check "message newline left as a JSON escape" 0 "$PHRASE" "$work/escaped.txt"
 check "from standard input"                  0 "$PHRASE" - "$(cat "$work/wrapped-plain.txt")"
 check "phrase typed with a line break"       0 "Certificate
 Ownership   disabled" "$work/wrapped-boxed.txt"
+check "real kind capture: boxed, coloured, wrapped" 0 "$PHRASE" "$COLORED"
+check "coloured, on a plain line break"      0 "$PHRASE" "$work/colored-plain.txt"
+check "escapes between the words"            0 "$PHRASE" "$work/colored-midphrase.txt"
+check "coloured text without the phrase"    1 "$PHRASE" "$work/colored-other.txt"
+check "the real capture, another phrase"     1 "Certificate Ownership enabled" "$COLORED"
 check "unrelated 500 error"                  1 "$PHRASE" "$work/other-error.txt"
 check "ownership enabled is not disabled"    1 "$PHRASE" "$work/enabled.txt"
 check "words present but not adjacent"       1 "$PHRASE" "$work/not-adjacent.txt"
@@ -108,6 +126,10 @@ check "empty phrase"                         2 "   " "$work/wrapped-plain.txt"
 # shows the bug and the cases above prove nothing.
 if grep -q "$PHRASE" "$work/wrapped-plain.txt"; then fail "the wrapped sample matches a plain grep, so it does not reproduce the bug"; fi
 if grep -q "$PHRASE" "$work/wrapped-boxed.txt"; then fail "the boxed sample matches a plain grep, so it does not reproduce the bug"; fi
+if grep -q "$PHRASE" "$COLORED"; then fail "the coloured sample matches a plain grep, so it does not reproduce the bug"; fi
+# ... and flattening alone (the way k8s_orchestrator_demo and ca_schedule_demo read no-color logs) is not enough once
+# there are escapes: they sit between the words.
+if tr '\n' ' ' < "$COLORED" | sed 's/│//g; s/  */ /g' | grep -q "$PHRASE"; then fail "newline and box flattening alone matches the coloured sample, so it does not reproduce the bug"; fi
 
 # --- 2. the real lab-update recipe ---------------------------------------------------------------------------------
 DEMO="$ROOT/terraform/enrollment_pattern_demo"
@@ -118,6 +140,7 @@ cat > "$work/fakemake" <<'EOF'
 echo "$1 owner=${TF_VAR_owner_role_name:-}" >> "$FAKE_LOG"
 case "$1" in
 apply)
+	echo "${TF_CLI_ARGS_apply:-}" >> "$FAKE_LOG.args"
 	if [ "${TF_VAR_owner_role_name:-}" = "InstanceAdmin" ] && [ -n "${FAKE_DIAG:-}" ]; then cat "$FAKE_DIAG"; exit 1; fi
 	echo "Apply complete! Resources: 0 added, 3 changed, 0 destroyed." ;;
 plan) echo "No changes. Your infrastructure matches the configuration." ;;
@@ -130,6 +153,7 @@ lab_update() {
 	local name=$1 diag=$2 want=$3 calls=$4 rc
 	shift 4
 	: > "$work/calls.log"
+	: > "$work/calls.log.args"
 	FAKE_LOG="$work/calls.log" FAKE_DIAG="$diag" make -C "$DEMO" lab-update LAB_ENV= MAKE="$work/fakemake" \
 		KEYFACTOR_ENV_FILE=/dev/null > "$work/out.log" 2>&1
 	rc=$?
@@ -149,9 +173,24 @@ lab_update "plain wrapped diagnostic falls back to the default owner" "$work/wra
 	"cannot own certificates on this lab" "NOT exercised on this lab"
 lab_update "boxed wrapped diagnostic falls back to the default owner" "$work/wrapped-boxed.txt" 0 "$RETRY" \
 	"cannot own certificates on this lab"
+# The same, as terraform prints it when it is not run with -no-color (ANSI escapes around the box characters and words):
+# the kind lab's capture. The fallback did not fire on it when the match only joined the lines.
+lab_update "coloured boxed wrapped diagnostic (the kind lab capture) falls back to the default owner" "$COLORED" 0 "$RETRY" \
+	"cannot own certificates on this lab"
 # Any other failure still fails the step, with no retry.
 lab_update "another error is not retried" "$work/other-error.txt" 1 "apply owner=InstanceAdmin," \
 	"500 Internal Server Error"
+# The captured apply of step 1 runs with -no-color (its output is read as text), keeping any TF_CLI_ARGS_apply the caller has
+# (the harness sets one). Step 2 does not go through the captured step, so only the first recorded apply is checked.
+lab_update "no-color is added to the caller's TF_CLI_ARGS_apply" "" 0 \
+	"apply owner=InstanceAdmin,plan owner=InstanceAdmin,apply owner=,plan owner=," \
+	"Apply complete"
+[ "$(head -1 "$work/calls.log.args")" = "-no-color" ] || fail "lab-update: the captured apply did not get -no-color: $(head -1 "$work/calls.log.args")"
+TF_CLI_ARGS_apply="-input=false -compact-warnings" lab_update "no-color is appended to the harness's TF_CLI_ARGS_apply" "" 0 \
+	"apply owner=InstanceAdmin,plan owner=InstanceAdmin,apply owner=,plan owner=," \
+	"Apply complete"
+[ "$(head -1 "$work/calls.log.args")" = "-input=false -compact-warnings -no-color" ] || fail "lab-update: TF_CLI_ARGS_apply was not kept: $(head -1 "$work/calls.log.args")"
+
 # The alternate owner works: no retry and no warning.
 lab_update "alternate owner accepted" "" 0 \
 	"apply owner=InstanceAdmin,plan owner=InstanceAdmin,apply owner=,plan owner=," \

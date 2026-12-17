@@ -151,12 +151,15 @@ lab-owner-role-check:
 ## The owner role's refusal is recognised with $(DIAG_GREP), which reads the captured output as one line: Terraform
 ## wraps long diagnostics, so the message arrives as "...Certificate Ownership" / "disabled." on two lines and a plain
 ## grep for the phrase misses it (the fallback below then never ran and the step failed on the kind lab).
+## DIAG_GREP also drops the ANSI colour escapes terraform prints when it is not run with -no-color (the boxed, coloured
+## text has escapes between the words); the apply here is run with -no-color anyway (TF_CLI_ARGS_apply), since its
+## output is captured to a file and read as text.
 ## `make diag-grep-selftest` (in terraform/) runs this recipe against such a diagnostic.
 lab-update:
 	@echo "==> Step 1: update description + driver attributes (in-place update)..."
 	@OWNER="$(OWNER_ROLE_ALT)"; [ -n "$$OWNER" ] || OWNER="$(OWNER_ROLE)"; \
 	 step() { $(LAB_ENV) TF_VAR_description_override="Updated by harness" \
-	   TF_VAR_binding_use_spare_role=true TF_VAR_owner_role_name="$$OWNER" \
+	   TF_VAR_binding_use_spare_role=true TF_VAR_owner_role_name="$$OWNER" TF_CLI_ARGS_apply="$${TF_CLI_ARGS_apply:+$$TF_CLI_ARGS_apply }-no-color" \
 	   TF_VAR_ca_name="OpenBao Root CA" $(MAKE) $$1 SUFFIX=$(SUFFIX); }; \
 	 OUT=$$(mktemp "$${TMPDIR:-/tmp}/ep-update.XXXXXX"); trap 'rm -f "$$OUT"' EXIT; \
 	 echo "    default certificate owner role: $(OWNER_ROLE) -> $$OWNER"; \

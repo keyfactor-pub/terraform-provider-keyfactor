@@ -29,6 +29,8 @@ LAB_ENV_EXTRA_EXPORTS = TF_VAR_owner_role_name="$(OWNER_ROLE)"
 # if Command answers "Certificate Ownership disabled" it warns loudly and applies the rest of the update with the
 # owner unchanged (the owner change is then NOT exercised on that lab). OWNER_ROLE_ALT= (empty) skips the owner
 # change without trying; OWNER_ROLE_ALT=<another role> picks a different one.
+# On Command 26 a role can own certificates only when its "Enable Certificate Ownership" setting is on, which the
+# provider cannot set yet (see "Known limitations (Command 26)" in CHANGELOG.md).
 OWNER_ROLE_ALT ?= InstanceAdmin
 
 include ../demo-common.mk

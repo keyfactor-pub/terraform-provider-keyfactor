@@ -178,6 +178,7 @@
 
 ### Fixes
 
+- fix: **behavior change (for review):** `keyfactor_certificate_authority`'s `last_scan` is no longer carried from state into an update plan. Command changes it on every synchronization of the CA, so a plan made before a synchronization and applied after it failed with "Provider produced inconsistent result after apply: .last_scan", because the plan had promised the value from state. A plan that changes the resource now shows `last_scan` as "(known after apply)" and the state records the time Command reports; a plan with no change is unaffected.
 - fix: listing certificate authorities no longer fails with `json: cannot unmarshal string into Go value of type int32` when any CA has a weekly schedule that Command returns with day names (`"Monday"`), which broke every CA lookup by name. Fixed in `keyfactor-go-client-sdk/v25` (see Chores).
 - fix: the `keyfactor_certificate_authority` data source, looked up by name, now reads the certificate authority list page by page instead of only Command's default first page of 50, so a certificate authority beyond the first 50 is found instead of reported as not found. The name is still matched by the provider, ignoring case. A lookup by ID is unchanged. If Command ignores the paging parameter, or the list is not exhausted after 1000 pages of 100, the lookup now fails saying so instead of reporting the certificate authority missing
 

@@ -452,11 +452,17 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 				Description:   "Maximum denial count (read-only).",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
+			// No plan modifier on purpose: Command changes last_scan on every synchronization,
+			// without Terraform being involved. Carrying the prior value into a plan
+			// (UseStateForUnknown, or a state-or-null modifier) promises a value that a
+			// synchronization between plan and apply invalidates, which Terraform reports as
+			// "Provider produced inconsistent result after apply: .last_scan". Left alone, the
+			// framework plans it as unknown whenever the resource changes and keeps it as it is
+			// for a plan with no change.
 			"last_scan": {
-				Type:          types.StringType,
-				Computed:      true,
-				Description:   "A string indicating the date in UTC on which a synchronization was last performed (read-only).",
-				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
+				Type:        types.StringType,
+				Computed:    true,
+				Description: "A string indicating the date in UTC on which a synchronization was last performed (read-only).",
 			},
 		},
 	}, nil

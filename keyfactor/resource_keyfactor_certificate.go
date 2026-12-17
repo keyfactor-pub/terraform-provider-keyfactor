@@ -1134,8 +1134,12 @@ func (r resourceCommandCertificate) Read(
 
 	// Fetch certificate context
 	certGetResp, apiErr := r.p.client.GetCertificateContext(apiArgs)
-	if hasAPIErrors(ctx, apiErr, state.ID.Value, &response.Diagnostics) {
-		tflog.Warn(ctx, fmt.Sprintf("Failed to retrieve certificate from GET /Certificates/%d", certificateID))
+	if certificateRecordUnavailable(ctx, certGetResp, apiErr, state.ID.Value, &response.Diagnostics) {
+		// The error is recorded. Stop here, leaving the state as it was: nothing was read, so there is no
+		// certificate to recover or download, and carrying on only added errors that hid the real one (and
+		// sent certificate ID 0 to the client when the id is not a number).
+		tflog.Warn(ctx, fmt.Sprintf("Failed to retrieve certificate from GET /Certificates/%s", state.ID.Value))
+		return
 	}
 
 	// certificate_format is not case-sensitive and is stored as it was written ("pfx"), so the value is
@@ -2359,11 +2363,15 @@ func (r resourceCommandCertificate) ImportState(
 
 	// Fetch certificate context
 	certGetResp, apiErr := r.p.client.GetCertificateContext(apiArgs)
-	if hasAPIErrors(ctx, apiErr, state.ID.Value, &response.Diagnostics) {
-		tflog.Warn(ctx, fmt.Sprintf("Failed to retrieve certificate from GET /Certificates/%s", state.ID.Value))
+	// (state is a fresh, empty model here, so the id to report is the one being imported.)
+	if certificateRecordUnavailable(ctx, certGetResp, apiErr, certificateId, &response.Diagnostics) {
+		// The error is recorded. Stop here: nothing was read, so there is nothing to recover or download, and
+		// carrying on added errors that hid the real one and could dereference the missing record below.
+		tflog.Warn(ctx, fmt.Sprintf("Failed to retrieve certificate from GET /Certificates/%s", certificateId))
+		return
 	}
 
-	tflog.Info(ctx, fmt.Sprintf("Attempting to retrieve certificate '%s' from Keyfactor Command.", state.ID.Value))
+	tflog.Info(ctx, fmt.Sprintf("Attempting to retrieve certificate '%s' from Keyfactor Command.", certificateId))
 
 	var (
 		leafPEM          string

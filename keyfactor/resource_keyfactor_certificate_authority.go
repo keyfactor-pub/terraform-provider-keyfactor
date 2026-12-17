@@ -403,26 +403,28 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 			// --- Schedules (interval minutes) ---
 			// Command represents each of these three schedules as one of several mutually
 			// exclusive variants (Interval, Daily, Weekly, Monthly, ExactlyOnce, Immediate);
-			// this provider currently models the Interval variant only.
+			// this provider models the Interval variant only. A schedule of another variant
+			// reads as null here and is preserved, unchanged, by Update (see
+			// preserveUnmanagedSchedules); Read warns about it (see unmanagedScheduleWarning).
 			"full_scan_interval_minutes": {
 				Type:          types.Int64Type,
 				Optional:      true,
 				Computed:      true,
-				Description:   "Interval in minutes for the full synchronization schedule of this certificate authority. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720. Warning: for DCOM CAs this creates a Windows Task Scheduler entry on the CA host that Command can refuse to delete the CA over; when that happens on destroy, the provider clears the scan schedules and retries the delete.",
+				Description:   "Interval in minutes for the full synchronization schedule of this certificate authority. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720." + caScheduleVariantsNote + " Warning: for DCOM CAs this creates a Windows Task Scheduler entry on the CA host that Command can refuse to delete the CA over; when that happens on destroy, the provider clears the scan schedules and retries the delete.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"incremental_scan_interval_minutes": {
 				Type:          types.Int64Type,
 				Optional:      true,
 				Computed:      true,
-				Description:   "Interval in minutes for the incremental synchronization schedule of this certificate authority. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720. Warning: for DCOM CAs this creates a Windows Task Scheduler entry on the CA host that Command can refuse to delete the CA over; when that happens on destroy, the provider clears the scan schedules and retries the delete.",
+				Description:   "Interval in minutes for the incremental synchronization schedule of this certificate authority. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720." + caScheduleVariantsNote + " Warning: for DCOM CAs this creates a Windows Task Scheduler entry on the CA host that Command can refuse to delete the CA over; when that happens on destroy, the provider clears the scan schedules and retries the delete.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"threshold_check_interval_minutes": {
 				Type:          types.Int64Type,
 				Optional:      true,
 				Computed:      true,
-				Description:   "Interval in minutes for the threshold monitoring check schedule on this CA. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720.",
+				Description:   "Interval in minutes for the threshold monitoring check schedule on this CA. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720." + caScheduleVariantsNote,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 
@@ -550,8 +552,9 @@ type KeyfactorCertificateAuthority struct {
 
 	// Schedules. Command can represent each of these three schedules
 	// server-side as one of several variants (Interval, Daily, Weekly,
-	// Monthly, ExactlyOnce, Immediate); this provider currently models the
-	// Interval variant only.
+	// Monthly, ExactlyOnce, Immediate); this provider models the Interval
+	// variant only. A schedule of any other variant reads as null here, and
+	// Update sends it back unchanged unless the attribute is set.
 	FullScanIntervalMinutes        types.Int64 `tfsdk:"full_scan_interval_minutes"`
 	IncrementalScanIntervalMinutes types.Int64 `tfsdk:"incremental_scan_interval_minutes"`
 	ThresholdCheckIntervalMinutes  types.Int64 `tfsdk:"threshold_check_interval_minutes"`
@@ -649,14 +652,14 @@ func caResponseToState(resp *v1.CertificateAuthoritiesCertificateAuthorityRespon
 	}
 
 	// Schedules. Command represents FullScan/IncrementalScan/ThresholdCheck as a
-	// KeyfactorSchedule that can be Interval-shaped (among other variants not
-	// yet modeled here: Daily/Weekly/Monthly/ExactlyOnce/Immediate -- the
-	// Weekly variant in particular can't be modeled until the vendored SDK
-	// can deserialize it; see scheduleToState below). An unmodeled variant
-	// collapses to Null here, which is indistinguishable from "no schedule
-	// configured at all" -- buildCARequest would then omit the field entirely
-	// on the next PUT, which Command's full-replace semantics interpret as
-	// "clear this schedule."
+	// KeyfactorSchedule that can be Interval-shaped or one of the variants not
+	// modeled here (Daily/Weekly/Monthly/ExactlyOnce/Immediate). An unmodeled
+	// variant collapses to Null here, which is indistinguishable from "no
+	// schedule configured at all"; buildCARequest would then omit the field
+	// from the PUT, and Command's full-replace semantics would clear the
+	// schedule. Update therefore reads the CA again and sends such a schedule
+	// back unchanged (preserveUnmanagedSchedules), and Read/ImportState warn
+	// that Command holds one (unmanagedScheduleWarning).
 	state.FullScanIntervalMinutes = scheduleToState(resp.FullScan)
 	state.IncrementalScanIntervalMinutes = scheduleToState(resp.IncrementalScan)
 	state.ThresholdCheckIntervalMinutes = scheduleToState(resp.ThresholdCheck)
@@ -672,18 +675,180 @@ func caResponseToState(resp *v1.CertificateAuthoritiesCertificateAuthorityRespon
 // represent its Interval-shaped variant, *_interval_minutes.
 //
 // The returned value comes back Null when the schedule is nil (no schedule
-// configured) or when it holds a variant this provider does not yet model
-// (Daily, Weekly, Monthly, ExactlyOnce, Immediate). An unmodeled variant still
-// reads as "no schedule," so an Update() that doesn't touch this attribute
-// would omit it from the PUT and clear it. This is a known open gap for the
-// Weekly variant specifically: the vendored SDK cannot even deserialize it
-// (SystemDayOfWeek expects an int; Command returns day-name strings), so a
-// fix needs to land in the SDK, not here.
+// configured) or when it holds a variant this provider does not model (Daily,
+// Weekly, Monthly, ExactlyOnce, Immediate). An unmodeled variant therefore
+// reads as "no schedule": do not build a request from this value alone, or the
+// PUT omits the schedule and Command clears it. Update guards against that by
+// reading the CA again and sending such a schedule back unchanged
+// (preserveUnmanagedSchedules); scheduleUnmodeledVariant tells the two cases
+// apart.
 func scheduleToState(sched *v1.KeyfactorCommonSchedulingKeyfactorSchedule) types.Int64 {
 	if sched == nil || sched.Interval == nil {
 		return types.Int64{Null: true}
 	}
 	return types.Int64{Value: int64(sched.Interval.GetMinutes())}
+}
+
+// caScheduleVariantsNote is the part of the *_interval_minutes descriptions that explains what happens to a
+// schedule that is not an interval schedule.
+const caScheduleVariantsNote = " This provider manages interval schedules only. When Command holds a schedule of another kind for this (Daily, Weekly, Monthly, Exactly once or Immediate), this attribute is null, a refresh warns about it, and an update leaves that schedule unchanged. Setting this attribute replaces it with an interval schedule. Removing this attribute from the configuration keeps the schedule Command holds; it does not clear it."
+
+// scheduleUnmodeledVariant returns the name of the variant sched holds when it is one this provider does not
+// model (Daily, Weekly, Monthly, ExactlyOnce, Immediate), and "" for a nil or empty schedule and for an
+// Interval schedule. Command does not always omit the variants a schedule does not use: they can be present as
+// explicit nulls, and Immediate as false, which all mean "not this variant".
+func scheduleUnmodeledVariant(sched *v1.KeyfactorCommonSchedulingKeyfactorSchedule) string {
+	switch {
+	case sched == nil, sched.Interval != nil:
+		return ""
+	case sched.Daily != nil:
+		return "Daily"
+	case sched.Weekly != nil:
+		return "Weekly"
+	case sched.Monthly != nil:
+		return "Monthly"
+	case sched.ExactlyOnce != nil:
+		return "ExactlyOnce"
+	case sched.Immediate.Get() != nil && *sched.Immediate.Get():
+		return "Immediate"
+	}
+	return ""
+}
+
+// scheduleCopy returns a copy of sched that carries exactly the variant sched holds, or nil when it holds
+// none. Explicit nulls for the unused variants (which Command can return) are not carried over.
+func scheduleCopy(sched *v1.KeyfactorCommonSchedulingKeyfactorSchedule) *v1.KeyfactorCommonSchedulingKeyfactorSchedule {
+	if sched == nil {
+		return nil
+	}
+	out := &v1.KeyfactorCommonSchedulingKeyfactorSchedule{
+		Interval:    sched.Interval,
+		Daily:       sched.Daily,
+		Weekly:      sched.Weekly,
+		Monthly:     sched.Monthly,
+		ExactlyOnce: sched.ExactlyOnce,
+	}
+	if sched.Immediate.Get() != nil && *sched.Immediate.Get() {
+		out.SetImmediate(true)
+	}
+	if out.Interval == nil && out.Daily == nil && out.Weekly == nil && out.Monthly == nil && out.ExactlyOnce == nil && !out.Immediate.IsSet() {
+		return nil
+	}
+	return out
+}
+
+// caScheduleSlot describes one of a CA's three schedules.
+type caScheduleSlot struct {
+	label string // what the schedule is for, in prose
+	attr  string // the attribute that manages its Interval variant
+}
+
+var (
+	caFullScanSlot        = caScheduleSlot{"full scan", "full_scan_interval_minutes"}
+	caIncrementalScanSlot = caScheduleSlot{"incremental scan", "incremental_scan_interval_minutes"}
+	caThresholdCheckSlot  = caScheduleSlot{"threshold check", "threshold_check_interval_minutes"}
+)
+
+// caScheduleConfig is what the configuration says about the three interval attributes.
+type caScheduleConfig struct {
+	fullScan, incrementalScan, thresholdCheck types.Int64
+}
+
+// managesInterval reports whether the configuration sets the attribute (to a value). A null or unknown value
+// is "not managed": the attribute is Optional+Computed, so it then follows Command.
+func managesInterval(v types.Int64) bool { return !v.Null && !v.Unknown }
+
+// unmanagedScheduleWarning returns a warning when Command holds, for any of the CA's three schedules, a
+// schedule that is not an Interval schedule. Such a schedule reads as null in state, so without the warning a
+// user could not tell it from "no schedule".
+func unmanagedScheduleWarning(resp *v1.CertificateAuthoritiesCertificateAuthorityResponse) diag.Diagnostics {
+	var diags diag.Diagnostics
+	var lines []string
+	for _, s := range []struct {
+		slot  caScheduleSlot
+		sched *v1.KeyfactorCommonSchedulingKeyfactorSchedule
+	}{
+		{caFullScanSlot, resp.FullScan},
+		{caIncrementalScanSlot, resp.IncrementalScan},
+		{caThresholdCheckSlot, resp.ThresholdCheck},
+	} {
+		if variant := scheduleUnmodeledVariant(s.sched); variant != "" {
+			lines = append(lines, fmt.Sprintf("  - %s: %s schedule (%s)", s.slot.label, variant, s.slot.attr))
+		}
+	}
+	if len(lines) == 0 {
+		return diags
+	}
+	diags.AddWarning(
+		"Certificate authority schedules that Terraform does not manage",
+		fmt.Sprintf(
+			"Command holds schedules for certificate authority %q (ID %d) that this resource does not manage, because it manages interval schedules only:\n%s\n"+
+				"The matching *_interval_minutes attributes read as null. Terraform leaves these schedules unchanged when it updates the certificate authority; "+
+				"setting the matching attribute replaces the schedule with an interval schedule.",
+			resp.GetLogicalName(), resp.GetId(), strings.Join(lines, "\n"),
+		),
+	)
+	return diags
+}
+
+// preserveUnmanagedSchedules is the read-modify-write guard for Update. Command's PUT replaces the whole CA, so
+// a schedule left out of the request is cleared. buildCARequest sends a schedule only when the plan holds an
+// interval for it, and the plan cannot: a schedule that is not an Interval schedule reads as null, and a null
+// prior value leaves the attribute unknown in the plan (tfsdk.UseStateForUnknown does nothing without a state
+// value). req is the request built from the plan, live the CA as Command holds it right now (read just before
+// the PUT, not taken from state, which can be older).
+//
+// For each schedule the configuration does not manage (the attribute is null, or unknown):
+//   - when Command holds a schedule of another variant, that schedule is sent back unchanged;
+//   - when the request carries nothing but Command holds an Interval schedule (set after the last refresh), that
+//     one is sent back unchanged;
+//   - otherwise the request is left as built (an interval carried from state, or nothing).
+//
+// A schedule whose attribute the configuration sets is sent as that interval, replacing whatever Command
+// holds; a warning says so when that is a schedule of another variant.
+//
+// The one window this does not close is an apply that reuses a plan made before the schedule changed (for
+// example -refresh=false): the plan promised the interval it had in state, and Terraform reports an
+// inconsistent result for that apply once the preserved schedule comes back. The schedule itself is intact and
+// the next refresh settles the state.
+func preserveUnmanagedSchedules(
+	req *v1.CertificateAuthoritiesCertificateAuthorityRequest,
+	cfg caScheduleConfig,
+	live *v1.CertificateAuthoritiesCertificateAuthorityResponse,
+) diag.Diagnostics {
+	var diags diag.Diagnostics
+	if live == nil {
+		return diags
+	}
+	for _, s := range []struct {
+		slot    caScheduleSlot
+		managed types.Int64
+		dst     **v1.KeyfactorCommonSchedulingKeyfactorSchedule
+		live    *v1.KeyfactorCommonSchedulingKeyfactorSchedule
+	}{
+		{caFullScanSlot, cfg.fullScan, &req.FullScan, live.FullScan},
+		{caIncrementalScanSlot, cfg.incrementalScan, &req.IncrementalScan, live.IncrementalScan},
+		{caThresholdCheckSlot, cfg.thresholdCheck, &req.ThresholdCheck, live.ThresholdCheck},
+	} {
+		variant := scheduleUnmodeledVariant(s.live)
+		switch {
+		case managesInterval(s.managed):
+			if variant != "" {
+				diags.AddWarning(
+					"Certificate authority schedule replaced",
+					fmt.Sprintf(
+						"The %s of certificate authority %q (ID %d) was a %s schedule in Command; %s is set, so it is replaced with an interval schedule.",
+						s.slot.label, live.GetLogicalName(), live.GetId(), variant, s.slot.attr,
+					),
+				)
+			}
+		case variant != "":
+			*s.dst = scheduleCopy(s.live)
+		case *s.dst == nil && s.live != nil && s.live.Interval != nil:
+			*s.dst = scheduleCopy(s.live)
+		}
+	}
+	return diags
 }
 
 // buildSchedule constructs a Command KeyfactorSchedule from a plan/state
@@ -833,13 +998,18 @@ func buildCARequest(ctx context.Context, plan KeyfactorCertificateAuthority) (v1
 	setStringIfKnown(&req, plan.Scope, func(v string) { req.SetScope(v) })
 	setStringIfKnown(&req, plan.Audience, func(v string) { req.SetAudience(v) })
 
-	// Schedules. Each of FullScan/IncrementalScan/ThresholdCheck is represented
-	// as an Interval schedule. buildSchedule returns nil when the attribute is
-	// null/unknown, which -- per Command's full-replace PUT semantics -- omits
-	// the field from the request and clears it server-side; an update that
-	// simply didn't declare the attribute relies on Optional+Computed with
-	// UseStateForUnknown to carry the prior state value forward so this does
-	// not happen.
+	// Schedules. Each of FullScan/IncrementalScan/ThresholdCheck is built as an
+	// Interval schedule from its attribute. buildSchedule returns nil when the
+	// attribute is null/unknown, which -- per Command's full-replace PUT
+	// semantics -- omits the field from the request and clears it server-side.
+	// What each caller does about that:
+	//   - Create: nothing to clear, nothing to keep.
+	//   - Update: an Interval schedule is carried from state by Optional+Computed
+	//     with UseStateForUnknown, but a schedule of another variant reads as
+	//     null, so Update reads the CA again and sends such a schedule back
+	//     unchanged (preserveUnmanagedSchedules).
+	//   - Delete's clear-schedules fallback: clearing is the point, and it
+	//     records what Command held in order to restore it.
 	req.FullScan = buildSchedule(plan.FullScanIntervalMinutes)
 	req.IncrementalScan = buildSchedule(plan.IncrementalScanIntervalMinutes)
 	req.ThresholdCheck = buildSchedule(plan.ThresholdCheckIntervalMinutes)
@@ -1366,6 +1536,9 @@ func (r resourceCertificateAuthority) Read(ctx context.Context, request tfsdk.Re
 	preserveSecrets(&newState, state)
 	preserveKeyRetentionRepresentation(&newState, state)
 
+	// A schedule that is not an Interval schedule reads as null above; say so.
+	response.Diagnostics.Append(unmanagedScheduleWarning(resp)...)
+
 	diags = response.State.Set(ctx, &newState)
 	response.Diagnostics.Append(diags...)
 	LogFunctionExit(ctx, "resourceCertificateAuthority.Read")
@@ -1399,6 +1572,37 @@ func (r resourceCertificateAuthority) Update(ctx context.Context, request tfsdk.
 
 	tflog.Info(ctx, fmt.Sprintf("Updating certificate authority ID %d", id))
 
+	// Command's PUT replaces the whole CA, so a schedule left out of the request is cleared. Read the
+	// CA again right before building it: for every schedule the configuration does not manage as an
+	// interval, send the schedule Command holds now (see preserveUnmanagedSchedules). A failed read
+	// stops the update instead of falling back to a blind PUT, which is the very thing that clears a
+	// schedule this provider cannot represent.
+	var cfgSchedules caScheduleConfig
+	for _, a := range []struct {
+		name   string
+		target *types.Int64
+	}{
+		{caFullScanSlot.attr, &cfgSchedules.fullScan},
+		{caIncrementalScanSlot.attr, &cfgSchedules.incrementalScan},
+		{caThresholdCheckSlot.attr, &cfgSchedules.thresholdCheck},
+	} {
+		response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root(a.name), a.target)...)
+	}
+	if response.Diagnostics.HasError() {
+		return
+	}
+
+	caAPI := r.p.sdkClient.V1.CertificateAuthorityApi
+	liveResp, liveHTTPResp, err := caAPI.NewGetCertificateAuthorityByIdRequest(ctx, int32(id)).Execute()
+	if err != nil {
+		body := readHTTPResponseBody(liveHTTPResp)
+		response.Diagnostics.AddError(
+			"Error updating certificate authority.",
+			fmt.Sprintf("Could not read the current schedules of certificate authority %d before update: %s. Details: %s", id, err.Error(), body),
+		)
+		return
+	}
+
 	updateReq, buildDiags := buildCARequest(ctx, plan)
 	response.Diagnostics.Append(buildDiags...)
 	if response.Diagnostics.HasError() {
@@ -1406,8 +1610,8 @@ func (r resourceCertificateAuthority) Update(ctx context.Context, request tfsdk.
 	}
 	idInt32 := int32(id)
 	updateReq.Id = &idInt32
+	response.Diagnostics.Append(preserveUnmanagedSchedules(&updateReq, cfgSchedules, liveResp)...)
 
-	caAPI := r.p.sdkClient.V1.CertificateAuthorityApi
 	updateAPIReq := caAPI.NewUpdateCertificateAuthorityRequest(ctx).CertificateAuthoritiesCertificateAuthorityRequest(updateReq)
 	if !plan.ForceSave.Null && !plan.ForceSave.Unknown && plan.ForceSave.Value {
 		updateAPIReq = updateAPIReq.ForceSave(true)
@@ -1468,6 +1672,21 @@ func (r resourceCertificateAuthority) Delete(ctx context.Context, request tfsdk.
 			strings.Contains(strings.ToLower(body), "task scheduler")
 		if isTaskSchedulerError {
 			tflog.Info(ctx, fmt.Sprintf("CA %d has periodic tasks; clearing scan schedules before delete", id))
+
+			// Record the schedules Command holds before clearing them, so that a delete that is
+			// still refused can put them back as they were: state knows the Interval schedules
+			// only, and a Daily/Weekly/... schedule would otherwise be lost by a delete that did
+			// not happen. Without that record the clear is not safe, so stop here.
+			heldResp, heldHTTPResp, heldErr := caAPI.NewGetCertificateAuthorityByIdRequest(ctx, int32(id)).Execute()
+			if heldErr != nil {
+				heldBody := readHTTPResponseBody(heldHTTPResp)
+				response.Diagnostics.AddError(
+					"Error reading CA scan schedules before clearing them for delete.",
+					fmt.Sprintf("Could not read the current schedules of certificate authority %d before clearing them: %s. Details: %s", id, heldErr.Error(), heldBody),
+				)
+				return
+			}
+
 			clearState := state
 			clearState.FullScanIntervalMinutes = types.Int64{Null: true}
 			clearState.IncrementalScanIntervalMinutes = types.Int64{Null: true}
@@ -1502,6 +1721,10 @@ func (r resourceCertificateAuthority) Delete(ctx context.Context, request tfsdk.
 				if restoreBuildDiags.HasError() {
 					tflog.Error(ctx, fmt.Sprintf("CA %d schedule restore request could not be built: %v", id, restoreBuildDiags))
 				} else {
+					// Restore what Command held (of any variant), not what state can express.
+					restoreReq.FullScan = scheduleCopy(heldResp.FullScan)
+					restoreReq.IncrementalScan = scheduleCopy(heldResp.IncrementalScan)
+					restoreReq.ThresholdCheck = scheduleCopy(heldResp.ThresholdCheck)
 					restoreReq.Id = &idInt32
 					restoreAPIReq := caAPI.NewUpdateCertificateAuthorityRequest(ctx).
 						CertificateAuthoritiesCertificateAuthorityRequest(restoreReq).
@@ -1557,6 +1780,10 @@ func (r resourceCertificateAuthority) ImportState(
 	}
 
 	state := caResponseToState(resp)
+
+	// A schedule that is not an Interval schedule reads as null; say so.
+	response.Diagnostics.Append(unmanagedScheduleWarning(resp)...)
+
 	diags := response.State.Set(ctx, &state)
 	response.Diagnostics.Append(diags...)
 }

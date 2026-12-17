@@ -1067,14 +1067,17 @@ func ownerRoleNameForRead(serverOwnerRoleName string, priorOwnerRoleName types.S
 
 // requestIDForRead is the command_request_id Read stores: the request ID Command reports for the certificate, or
 // the value already in state when Command reports none (an unset request ID is 0, and 0 is never a real one), so
-// a refresh keeps what Create or ImportState stored. It is null when neither has one. Read used to leave the
-// attribute out of its result, which replaced the stored request ID with a known 0 on the first refresh.
+// a refresh keeps what Create or ImportState stored. When neither has one it is 0, the value a certificate without
+// a request ID has always had here (and what a PFX enrollment stores), never null: UseStateForUnknown does not
+// carry a null value forward, so every plan that changes something else would show it as "(known after apply)"
+// (Command 26.2.2 reports no request ID for any certificate). Read used to leave the attribute out of its result,
+// which replaced a real request ID with 0 on the first refresh.
 func requestIDForRead(certGetResp *api.GetCertificateResponse, prior types.Int64) types.Int64 {
 	if certGetResp != nil && certGetResp.CertRequestId > 0 {
 		return types.Int64{Value: int64(certGetResp.CertRequestId)}
 	}
-	if prior.Unknown {
-		return types.Int64{Null: true}
+	if prior.Unknown || prior.Null {
+		return types.Int64{Value: 0}
 	}
 	return prior
 }
@@ -1092,12 +1095,9 @@ func requestIDFromPlanOrRecord(plan types.Int64, certGetResp *api.GetCertificate
 }
 
 // requestIDFromEnrollment is the command_request_id stored for a new certificate: the request ID of the
-// enrollment, or null when the response carried none (never a made-up 0).
+// enrollment, or 0 when the response carried none (as a PFX enrollment stores it; see requestIDForRead).
 func requestIDFromEnrollment(requestID int) types.Int64 {
-	if requestID > 0 {
-		return types.Int64{Value: int64(requestID)}
-	}
-	return types.Int64{Null: true}
+	return types.Int64{Value: int64(requestID)}
 }
 
 func (r resourceCommandCertificate) Read(

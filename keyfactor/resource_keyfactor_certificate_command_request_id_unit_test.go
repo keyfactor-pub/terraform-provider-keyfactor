@@ -34,7 +34,8 @@ func TestUnitCertificateRead_KeepsTheCommandRequestID(t *testing.T) {
 		{"Command reports a different request ID", types.Int64{Value: 555}, 777, types.Int64{Value: 777}},
 		{"Command reports none, state keeps its own", types.Int64{Value: 555}, 0, types.Int64{Value: 555}},
 		{"state has none, Command reports one", types.Int64{Null: true}, 777, types.Int64{Value: 777}},
-		{"neither has one", types.Int64{Null: true}, 0, types.Int64{Null: true}},
+		{"neither has one: 0, not null (a null plans as known after apply)", types.Int64{Null: true}, 0, types.Int64{Value: 0}},
+		{"state holds 0 and Command reports none", types.Int64{Value: 0}, 0, types.Int64{Value: 0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeCertLookupCommand(t)
@@ -132,7 +133,7 @@ func TestUnitCertificateUpdate_LearnsTheRequestIDWhenStateHasNone(t *testing.T) 
 		_, stored, out := plannedAndStoredRequestID(t, prior, 0)
 
 		assert.True(t, stored.IsKnown())
-		assert.True(t, out.RequestId.Null, "no request ID is stored as null, not as 0")
+		assert.Equal(t, types.Int64{Value: 0}, out.RequestId, "no request ID is stored as 0, as before, not as null (a null plans as known after apply)")
 	})
 }
 
@@ -161,4 +162,10 @@ func TestUnitEnrollPFX_StoresTheCommandRequestID(t *testing.T) {
 
 	require.False(t, diags.HasError(), "%v", diags)
 	assert.Equal(t, types.Int64{Value: 999}, result.RequestId)
+}
+
+// A response without a request ID stores 0, the same as a PFX enrollment and a refresh do, never null.
+func TestUnitRequestIDFromEnrollment(t *testing.T) {
+	assert.Equal(t, types.Int64{Value: 4242}, requestIDFromEnrollment(4242))
+	assert.Equal(t, types.Int64{Value: 0}, requestIDFromEnrollment(0))
 }

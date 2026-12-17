@@ -388,4 +388,26 @@ state-count:
 release-clean:
 	@$(RELEASE_SH) clean --demo "$(CURDIR)"
 
-.PHONY: build terraformrc init validate post-import-check state-count lab-preflight lab-env-check lab-env-refresh lab-state-scan lab-state-claim release-clean
+## lab-refresh-only: `terraform apply -refresh-only`: write what Command reports into the state, with no other change. For a
+## demo whose `apply` takes only the suffix variable.
+lab-refresh-only:
+	$(LAB_ENV) $(UNSET_BASIC) $(TF) apply -refresh-only -auto-approve -no-color -input=false -var="suffix=$(SUFFIX)"
+
+## lab-check-request-ids: Read-only. For every keyfactor_certificate in this demo's state, compare command_request_id with
+## Command's CertRequestId for the certificate (GET /Certificates/<certificate_id>). Prints one line per certificate and fails
+## when they differ. (Command 26.2.2 reports no CertRequestId for any certificate on the kind lab: null in the API, 0 here, and 0 in the state.)
+## LABEL=<step> names the step in the output (create, refresh, update, import, ...).
+LABEL ?= check
+lab-check-request-ids:
+	@$(LAB_ENV) $(KF_CURL_AUTH) \
+	 ROWS=$$($(UNSET_BASIC) $(TF) show -json | jq -r '[.values.root_module | (.resources[]?, (.child_modules[]?.resources[]?))] | .[] | select(.type=="keyfactor_certificate") | [.address, ((.values.certificate_id // 0) | tostring), ((.values.command_request_id // 0) | tostring)] | @tsv'); \
+	 [ -n "$$ROWS" ] || { echo "FAIL ($(LABEL)): no keyfactor_certificate in the state"; exit 1; }; \
+	 RC=0; \
+	 while IFS=$$'\t' read -r ADDR CID RID; do \
+	   CMD=$$(curl -s $$CURL_TLS "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Certificates/$$CID" -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" -K "$$KFCFG" | jq -r '.CertRequestId // 0'); \
+	   if [ "$$RID" = "$$CMD" ]; then echo "OK ($(LABEL)) $$ADDR: certificate_id=$$CID command_request_id=$$RID Command CertRequestId=$$CMD$$([ "$$CMD" = "0" ] && echo " (Command reports no request ID for this certificate)")"; \
+	   else echo "FAIL ($(LABEL)) $$ADDR: certificate_id=$$CID command_request_id=$$RID Command CertRequestId=$$CMD"; RC=1; fi; \
+	 done < <(printf '%s\n' "$$ROWS"); \
+	 exit $$RC
+
+.PHONY: build terraformrc init validate post-import-check state-count lab-preflight lab-env-check lab-env-refresh lab-state-scan lab-state-claim release-clean lab-refresh-only lab-check-request-ids

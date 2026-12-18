@@ -330,6 +330,22 @@ testunit-repro-friendly-collection-bug:
 	@echo "==> Re-running test on fixed code (expected to PASS)"
 	go test ./keyfactor/ -run "TestUnitKeyfactorCertificateResource_PFX_FriendlyNameAndCollectionPreserved" -v -count=1 -timeout 5m
 
+## testunit-repro-ep-readonly-objects: Reproduce the keyfactor_enrollment_pattern schema
+## gaps (template/associated_roles/certificate_authorities settable in config,
+## template copying a null prior state into the plan, regexes[].regex optional)
+## by checking out the pre-fix resource file from 39af3c5, confirming the new
+## regression tests FAIL, then restoring HEAD's file and re-running them.
+EP_READONLY_TESTS := TestUnitEnrollmentPattern(ReadOnlyObjectsAreComputedOnly|CreatePlansReadOnlyObjectsUnknown|UpdateUnchangedDriversKeepReadOnlyObjects|UpdateChangedDriverPlansMirrorUnknown|UpdateFromNullObjectsPlansUnknown|ConfigSettingReadOnlyObjectsIsRejected|RegexIsRequired)
+testunit-repro-ep-readonly-objects:
+	@echo "==> Checking out pre-fix keyfactor/resource_keyfactor_enrollment_pattern.go from 39af3c5"
+	git checkout 39af3c5 -- keyfactor/resource_keyfactor_enrollment_pattern.go
+	@echo "==> Running the regression tests (expected to FAIL on pre-fix code)"
+	-go test ./keyfactor/ -run '$(EP_READONLY_TESTS)' -v -count=1 -timeout 5m
+	@echo "==> Restoring the fixed file from HEAD"
+	git checkout HEAD -- keyfactor/resource_keyfactor_enrollment_pattern.go
+	@echo "==> Re-running the regression tests on fixed code (expected to PASS)"
+	go test ./keyfactor/ -run '$(EP_READONLY_TESTS)' -v -count=1 -timeout 5m
+
 ## testunit-repro-f5: Reproduce the full-review finding F5 regression
 ## (validateEnrollmentPatternConfigConstraints treating a null/undeclared
 ## certificate_authority_ids or associated_role_names identically to a known,
@@ -1764,7 +1780,7 @@ api-get-cert-store:
 		-K "$$KFAUTH" | jq .
 
 .PHONY: release-harness release-harness-dev build release install test testacc testunit testunit-record testunit-record-one testunit-record-csr testunit-record-cert-import testunit-record-keytypes testunit-record-keytypes-pfx testunit-record-keytypes-csr testunit-record-application testunit-record-pam-provider testunit-record-pam-provider-type testunit-record-security-identity testunit-record-security-role testunit-record-cert-store-type testunit-record-cert-store-types testunit-record-cert-store-ds-guid testunit-record-agent-ds testunit-record-permission-set testunit-record-oauth-claim testunit-record-oauth-role testunit-record-oauth-role-ds testunit-record-oauth-role-claim-assoc testunit-record-enrollment-pattern testunit-record-application-schedules testunit-record-cert-authority testunit-record-cert-template testunit-record-cert-deploy testunit-record-template-role-binding testunit-record-template-role-binding-import testunit-record-cert-store-import testunit-record-oauth-role-import testunit-record-oauth-role-claim-assoc-import testunit-record-oauth-role-claim-assoc-multi testunit-record-oauth-role-nil testunit-record-oauth-claim-nil testunit-record-all testunit-check testunit-regenerate-synthetic testunit-ca testint testint-check testint-run testint-debug testint-debug-run testint-deploy-regression api-probe-mgmt-job-schedule api-probe-store-schedule-cause api-probe-store-create-cause api-probe-removal-methods api-list-stores-without-schedule testint-pam testint-ca testint-template testint-keytypes-pfx testint-keytypes-csr testint-oauth-access-token testint-ca-snapshot testint-ca-diff testall lint check vet fmtcheck fmt tag setversion vendor vendor-dev showlines api-list-applications api-list-cas api-get-ca api-list-cas-short api-update-ca api-ca-schema-diff api-ca-gap-fields api-get-application api-create-application api-update-application api-delete-application api-options-application api-list-pam-providers api-get-pam-provider api-delete-pam-provider api-list-pam-provider-types api-get-pam-provider-type api-delete-pam-provider-type api-list-templates api-get-template api-update-template api-list-certs api-get-cert api-download-cert api-inspect-cert-download api-recover-cert api-recover-cert-pfx api-inspect-cert-recover-pfx api-recover-cert-pem api-list-enrollment-patterns api-get-enrollment-pattern api-enroll-pfx-rsa api-enroll-pfx-rsa-2048 api-enroll-pfx-rsa-3072 api-enroll-pfx-rsa-4096 api-enroll-pfx-rsa-8192 api-enroll-pfx-ecc-p256 api-enroll-pfx-ecc-p384 api-enroll-pfx-ecc-p521 api-enroll-pfx-ecc-p256-both api-enroll-pfx-ecc-p384-both api-enroll-pfx-ecc-p521-both api-enroll-pfx-ecc-curve api-enroll-pfx-ecc-keylen api-enroll-pfx-ecc-nokey api-enroll-pfx-ed25519 api-enroll-pfx-ed448 api-enroll-pfx-ed25519-tmpl api-enroll-pfx-ed448-tmpl api-enroll-pfx-ed25519-both api-enroll-pfx-ed448-both api-enroll-pfx-ed25519-altkey api-enroll-pfx-ed448-altkey api-enroll-pfx-ed25519-255 api-enroll-pfx-ed25519-256 api-enroll-pfx-ed448-448 api-enroll-pfx-ed25519-v1 api-enroll-pfx-ed448-v1 api-check-cert-key api-list-agents
-.PHONY: tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate curl-secrets-selftest
+.PHONY: testunit-repro-ep-readonly-objects tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate curl-secrets-selftest
 
 
 # ===========================================================================

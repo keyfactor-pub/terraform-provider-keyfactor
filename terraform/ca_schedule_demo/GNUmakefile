@@ -3,10 +3,13 @@
 ## keyfactor_certificate_authority CA schedule lifecycle validation, covering
 ## the flat interval-minutes schedule fields (full_scan_interval_minutes,
 ## incremental_scan_interval_minutes, threshold_check_interval_minutes) --
-## see main.tf's header for schema notes. Step 4 exercises an out-of-band
-## Daily-shaped schedule (seeded via api-get-ca/api-update-ca, bypassing
-## Terraform) to demonstrate the known unmodeled-variant gap, and step5
-## exercises the still-open Weekly variant, a known SDK-level gap (#185).
+## see main.tf's header for schema notes. The provider models Interval
+## schedules only; steps 4-8 seed schedules of the other kinds (Daily,
+## Weekly, Monthly) out-of-band through the API, bypassing Terraform, and
+## check that Terraform preserves them across an unrelated update, warns about
+## them, replaces one only when its interval attribute is set, and still
+## preserves them after an import. Before the fix every one of these was wiped
+## by the next apply; a FAIL in steps 4-8 is therefore a regression.
 ##
 ## Creates a brand-new, deliberately unreachable CA (force_save=true) instead
 ## of touching any of the lab's real CA connections -- see main.tf header.
@@ -23,20 +26,29 @@
 ##   make step3-apply     # unrelated update (monitor_thresholds toggle only)
 ##   make step3-verify    # re-GET: threshold_check_interval_minutes must survive verbatim
 ##   make step4-seed-daily  # out-of-band: seed a Daily ThresholdCheck schedule
+##   make step4-plan        # the plan warns that Command holds a schedule Terraform does not manage
 ##   make step4-apply       # unrelated update (monitor_thresholds toggle back)
-##   make step4-verify       # known unmodeled-variant gap: Daily schedule is expected to wipe to null
-##   make step5-seed-weekly  # out-of-band: seed a Weekly ThresholdCheck schedule
-##   make step5-verify       # KNOWN BUG #185: terraform plan is expected to crash (JSON unmarshal)
-##   make step5-cleanup      # reset ThresholdCheck to null so terraform can read the CA again
+##   make step4-verify      # the Daily schedule must have survived
+##   make step5-seed-weekly # out-of-band: seed a Weekly ThresholdCheck schedule
+##   make step5-plan        # the plan succeeds (day names deserialize) and warns
+##   make step5-apply       # unrelated update
+##   make step5-verify      # the Weekly schedule must have survived
+##   make step6-seed-monthly / step6-apply / step6-verify   # the same for a Monthly schedule
+##   make step7-seed-daily-fullscan # out-of-band: a Daily FullScan, while full_scan_interval_minutes is declared
+##   make step7-apply       # the declared interval replaces it (and warns); other schedules still preserved
+##   make step7-verify      # FullScan is now the Interval schedule; ThresholdCheck (Monthly) untouched
 ##   make import-test     # import round-trip + drift-check
+##   make step8-apply       # an apply right after the import (the headline case) ...
+##   make step8-verify      # ... must not have cleared the Monthly ThresholdCheck
 ##   make destroy
-##   make lifecycle        # runs all of the above in order; see the lifecycle target
-##                          # itself for how step4/step5's expected failures are handled
+##   make lifecycle        # runs all of the above in order
 
 include ../demo-common.mk
 
 # Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
-DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)" -var="full_scan_interval_minutes=120" -var="incremental_scan_interval_minutes=15"
+# monitor_thresholds=true: step7-apply, the last apply before import-test, leaves the CA with it true, so the
+# plan right after the import must use that value or the check reports monitor_thresholds as drift.
+DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)" -var="full_scan_interval_minutes=120" -var="incremental_scan_interval_minutes=15" -var="monitor_thresholds=true"
 KNOWN_DRIFT_FILES = ../known-drift/ca-import-noise.txt
 
 ## authcert: Generate a throwaway self-signed authcert.pfx (never committed --
@@ -139,27 +151,63 @@ step3-verify:
 	$(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) | jq '.ThresholdCheck'
 
 # ---------------------------------------------------------------------------
-# Step 4: Daily-schedule wipe check (KNOWN PROVIDER GAP -- this release only
-# models the Interval variant; confirmed 2026-08-07)
+# Steps 4-7: schedules that are not Interval schedules (Daily, Weekly,
+# Monthly). The provider models Interval schedules only, so these read as null
+# in state. Command's PUT /CertificateAuthority replaces the whole CA: before
+# the fix an update left such a schedule out of the request and Command cleared
+# it, so ANY apply after an out-of-band Daily/Weekly/Monthly schedule (or after
+# an import of a CA that has one) wiped it. The update now reads the CA again
+# and sends such a schedule back unchanged unless its *_interval_minutes
+# attribute is set; the refresh warns that Command holds one. A FAIL in these
+# steps is a REGRESSION, not a known gap. (Weekly additionally used to crash
+# every terraform command that read the CA, SDK #185: Command returns the days
+# by name and the SDK only read numbers; the SDK now reads both.)
 #
-# Confirmed directly against Command 25.5 on kfclab: seed ThresholdCheck as
-# a Daily schedule out-of-band, then run ANY unrelated terraform apply (here:
-# monitor_thresholds toggle) -- the Daily schedule is WIPED to null
-# server-side. Root cause: resourceCertificateAuthority's Read()
-# (caResponseToState/scheduleToState) only understands the Interval variant
-# of KeyfactorCommonSchedulingKeyfactorSchedule; a Daily/Weekly/Monthly
-# ThresholdCheck always reads back as threshold_check_interval_minutes=null
-# in Terraform state regardless of the real server value. Because that field
-# is Optional+Computed with UseStateForUnknown, the null flows straight into
-# the next plan, so buildCARequest() omits ThresholdCheck from the PUT body
-# entirely -- and Command's PUT /CertificateAuthority endpoint treats an
-# omitted ThresholdCheck as "clear it" (full-object-replace semantics), not
-# "leave unchanged". Net effect: an out-of-band Daily/Weekly/Monthly CA
-# schedule is silently destroyed by the very next terraform apply, even one
-# that never touches schedules at all. This provider release does not model
-# a Daily/Weekly/Monthly schedule variant, so step4-verify is expected to
-# FAIL (KNOWN PROVIDER GAP) rather than pass.
+# Every step toggles monitor_thresholds so that the apply is an UPDATE of an
+# attribute unrelated to any schedule. CS_VARS are the variables of the
+# config as step2 left it (full_scan_interval_minutes=120 declared,
+# incremental_scan_interval_minutes=15 declared, threshold_check not declared).
 # ---------------------------------------------------------------------------
+CS_VARS = -var="suffix=$(SUFFIX)" -var="full_scan_interval_minutes=120" -var="incremental_scan_interval_minutes=15"
+
+## plan_expect_unmanaged_warning(label, monitor_thresholds): terraform plan must succeed, must not plan a
+##   schedule change, and must warn that Command holds a schedule Terraform does not manage.
+define plan_expect_unmanaged_warning
+@PLANFILE=$$(mktemp) && \
+ echo "    scratch plan file: $$PLANFILE" && \
+ $(LAB_ENV) $(TF) plan -no-color $(CS_VARS) -var="monitor_thresholds=$(2)" > "$$PLANFILE" 2>&1; \
+ PLAN_EXIT=$$?; \
+ cat "$$PLANFILE"; \
+ if [ $$PLAN_EXIT -ne 0 ]; then \
+   rm -f "$$PLANFILE"; \
+   echo "FAIL (regression): terraform plan failed reading a CA that holds $(1)."; exit 1; \
+ elif ! grep -q "schedules that Terraform does not manage" "$$PLANFILE"; then \
+   rm -f "$$PLANFILE"; \
+   echo "FAIL (regression): terraform plan did not warn that Command holds $(1) that Terraform does not manage."; exit 1; \
+ else \
+   rm -f "$$PLANFILE"; \
+   echo "PASS: terraform plan reads $(1) and warns that Terraform does not manage it."; \
+ fi
+endef
+
+## verify_ca_schedule(label, jq filter): GET the demo CA; the jq filter must be true.
+define verify_ca_schedule
+@if [ -z "$(CA_ID)" ]; then echo "Usage: make $@ CA_ID=<id>"; exit 1; fi
+@VERIFYFILE=$$(mktemp) && \
+ echo "    scratch verify file: $$VERIFYFILE" && \
+ $(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) > "$$VERIFYFILE" && \
+ jq '{FullScan, IncrementalScan, ThresholdCheck}' "$$VERIFYFILE" && \
+ if jq -e '$(2)' "$$VERIFYFILE" > /dev/null 2>&1; then \
+   rm -f "$$VERIFYFILE"; \
+   echo "PASS: $(1)"; \
+ else \
+   rm -f "$$VERIFYFILE"; \
+   echo "FAIL (regression): $(1) -- Command no longer holds it."; \
+   exit 1; \
+ fi
+endef
+
+# --- Step 4: Daily ThresholdCheck -------------------------------------------
 ## step4-seed-daily: Out-of-band PUT that sets ThresholdCheck to a Daily schedule.
 step4-seed-daily:
 	@if [ -z "$(CA_ID)" ]; then echo "Usage: make step4-seed-daily CA_ID=<id>"; exit 1; fi
@@ -168,45 +216,20 @@ step4-seed-daily:
 	  jq --arg b64 "$(AUTHCERT_B64)" '.ThresholdCheck = {"Interval": null, "Daily": {"Time": "2026-01-01T02:30:00"}, "Weekly": null, "Monthly": null, "ExactlyOnce": null} | .AuthCertificate = {"SecretValue": $$b64} | .AuthCertificatePassword = {"SecretValue": "fakepassword"}' | \
 	  $(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-update-ca KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)
 
-## step4-apply: Unrelated update (monitor_thresholds toggled back to false)
-##   -- no schedule attribute changes -- this is what is expected to WIPE
-##   the Daily schedule seeded by step4-seed-daily.
+## step4-plan: The plan reads the Daily schedule and warns about it.
+step4-plan:
+	$(call plan_expect_unmanaged_warning,a Daily ThresholdCheck schedule,false)
+
+## step4-apply: Unrelated update (monitor_thresholds toggled to false); must NOT clear the Daily schedule.
 step4-apply:
-	$(LAB_ENV) $(TF) apply -auto-approve -var="suffix=$(SUFFIX)" -var="full_scan_interval_minutes=120" -var="incremental_scan_interval_minutes=15" -var="monitor_thresholds=false"
+	$(LAB_ENV) $(TF) apply -auto-approve $(CS_VARS) -var="monitor_thresholds=false"
 
-## step4-verify: Re-GET the demo CA -- PASS if the Daily schedule survived
-##   (no bug on this Command/provider version), or a clearly-labeled
-##   KNOWN-BUG FAIL if it was wiped to null (the repro this step exists to
-##   demonstrate). A FAIL here is a correct harness outcome, not a crash.
+## step4-verify: The Daily ThresholdCheck schedule survived the unrelated apply.
 step4-verify:
-	@if [ -z "$(CA_ID)" ]; then echo "Usage: make step4-verify CA_ID=<id>"; exit 1; fi
-	@VERIFYFILE=$$(mktemp) && \
-	 echo "    scratch verify file: $$VERIFYFILE" && \
-	 $(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) > "$$VERIFYFILE" && \
-	 jq '.ThresholdCheck' "$$VERIFYFILE" && \
-	 if jq -e '.ThresholdCheck.Daily != null' "$$VERIFYFILE" > /dev/null 2>&1; then \
-	   rm -f "$$VERIFYFILE"; \
-	   echo "PASS: out-of-band Daily schedule survived an unrelated apply."; \
-	 else \
-	   rm -f "$$VERIFYFILE"; \
-	   echo "FAIL (KNOWN PROVIDER GAP): out-of-band Daily ThresholdCheck schedule was wiped to null by an unrelated terraform apply (monitor_thresholds toggle). See GNUmakefile step4 header for root cause. This is the known provider gap reproducing, not a harness failure."; \
-	   exit 1; \
-	 fi
+	$(call verify_ca_schedule,the Daily ThresholdCheck schedule survived an unrelated apply,.ThresholdCheck.Daily != null)
 
-# ---------------------------------------------------------------------------
-# Step 5: Weekly-schedule deserialization failure (KNOWN BUG #185, confirmed
-# 2026-08-07)
-#
-# Confirmed directly against Command 25.5 on kfclab: Command serializes
-# ThresholdCheck.Weekly.Days as an array of day-name STRINGS (e.g.
-# ["Monday","Wednesday","Friday"]), but keyfactor-go-client-sdk's generated
-# SystemDayOfWeek.UnmarshalJSON only accepts a JSON number. Any CA carrying
-# a Weekly schedule therefore makes EVERY terraform command that reads the
-# CA (plan/apply/refresh/destroy) fail outright with a JSON unmarshal error
-# -- this is the same ~80-enum int-only-unmarshal hazard tracked as
-# keyfactor-go-client-sdk issue #185.
-# ---------------------------------------------------------------------------
-## step5-seed-weekly: Out-of-band PUT that sets ThresholdCheck to a Weekly schedule.
+# --- Step 5: Weekly ThresholdCheck ------------------------------------------
+## step5-seed-weekly: Out-of-band PUT that sets ThresholdCheck to a Weekly schedule (Monday, Wednesday, Friday).
 step5-seed-weekly:
 	@if [ -z "$(CA_ID)" ]; then echo "Usage: make step5-seed-weekly CA_ID=<id>"; exit 1; fi
 	$(require_authcert_b64)
@@ -214,46 +237,76 @@ step5-seed-weekly:
 	  jq --arg b64 "$(AUTHCERT_B64)" '.ThresholdCheck = {"Interval": null, "Daily": null, "Weekly": {"Days": [1,3,5], "Time": "2026-01-01T03:00:00"}, "Monthly": null, "ExactlyOnce": null} | .AuthCertificate = {"SecretValue": $$b64} | .AuthCertificatePassword = {"SecretValue": "fakepassword"}' | \
 	  $(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-update-ca KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)
 
-## step5-verify: Run `terraform plan` against the Weekly-seeded CA -- a
-##   clearly-labeled KNOWN-BUG FAIL if it errors with the expected JSON
-##   unmarshal message (the repro this step exists to demonstrate), a
-##   distinct "harness/unexpected" FAIL if it errors any other way, or PASS
-##   if the SDK has since been fixed to tolerate string day names.
-step5-verify:
-	@PLANFILE=$$(mktemp) && \
-	 echo "    scratch plan file: $$PLANFILE" && \
-	 $(LAB_ENV) $(TF) plan -no-color -var="suffix=$(SUFFIX)" -var="full_scan_interval_minutes=120" -var="incremental_scan_interval_minutes=15" -var="monitor_thresholds=false" > "$$PLANFILE" 2>&1; \
-	 PLAN_EXIT=$$?; \
-	 cat "$$PLANFILE"; \
-	 FLAT=$$(tr '\n' ' ' < "$$PLANFILE" | sed 's/│//g; s/  */ /g'); \
-	 SIG_UNMARSHAL=0; SIG_WEEKLY=0; \
-	 if printf '%s' "$$FLAT" | grep -q 'cannot unmarshal string into'; then SIG_UNMARSHAL=1; fi; \
-	 if printf '%s' "$$FLAT" | grep -Eq '"Weekly" ?: ?\{ ?"Days" ?: ?\['; then SIG_WEEKLY=1; fi; \
-	 if [ $$PLAN_EXIT -ne 0 ] && [ $$SIG_UNMARSHAL -eq 1 ] && [ $$SIG_WEEKLY -eq 1 ]; then \
-	   rm -f "$$PLANFILE"; \
-	   echo "FAIL (KNOWN PROVIDER BUG #185): terraform plan crashed reading a Weekly CA schedule -- Command returns ThresholdCheck.Weekly.Days as day-name strings, but the SDK's SystemDayOfWeek only unmarshals integers. This is a genuine provider/SDK bug reproduction, not a harness failure."; \
-	   exit 1; \
-	 elif [ $$PLAN_EXIT -ne 0 ]; then \
-	   rm -f "$$PLANFILE"; \
-	   echo "FAIL (harness/unexpected): terraform plan failed for a reason other than the expected #185 signature (json 'cannot unmarshal string into' error: $$SIG_UNMARSHAL, response body with \"Weekly\":{\"Days\":[ : $$SIG_WEEKLY) -- investigate."; \
-	   exit 1; \
-	 else \
-	   rm -f "$$PLANFILE"; \
-	   echo "PASS: terraform plan succeeded reading a Weekly CA schedule (SDK #185 fix appears to be present)."; \
-	 fi
+## step5-plan: The plan reads the Weekly schedule (Command returns the days by name) and warns about it.
+step5-plan:
+	$(call plan_expect_unmanaged_warning,a Weekly ThresholdCheck schedule,true)
 
-## step5-cleanup: Reset ThresholdCheck to null via a direct API PUT so
-##   subsequent terraform commands (import-test/drift-check/destroy) can
-##   read the CA again. REQUIRED because step5 deliberately leaves the CA in
-##   a state that crashes every terraform Read (see step5-verify header) --
-##   always run this even when step5-verify FAILs, since that failure is the
-##   expected repro, not a reason to skip cleanup.
+## step5-apply: Unrelated update (monitor_thresholds toggled to true); must NOT clear the Weekly schedule.
+step5-apply:
+	$(LAB_ENV) $(TF) apply -auto-approve $(CS_VARS) -var="monitor_thresholds=true"
+
+## step5-verify: The Weekly ThresholdCheck schedule (three days) survived the unrelated apply.
+step5-verify:
+	$(call verify_ca_schedule,the Weekly ThresholdCheck schedule survived an unrelated apply,(.ThresholdCheck.Weekly.Days | length) == 3)
+
+## step5-cleanup: Reset ThresholdCheck to null with a direct API PUT. No longer part of the lifecycle (a Weekly
+##   schedule no longer makes terraform fail to read the CA); kept for resetting a CA by hand.
 step5-cleanup:
 	@if [ -z "$(CA_ID)" ]; then echo "Usage: make step5-cleanup CA_ID=<id>"; exit 1; fi
 	$(require_authcert_b64)
 	$(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) | \
 	  jq --arg b64 "$(AUTHCERT_B64)" '.ThresholdCheck = null | .AuthCertificate = {"SecretValue": $$b64} | .AuthCertificatePassword = {"SecretValue": "fakepassword"}' | \
 	  $(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-update-ca KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)
+
+# --- Step 6: Monthly ThresholdCheck -----------------------------------------
+## step6-seed-monthly: Out-of-band PUT that sets ThresholdCheck to a Monthly schedule (the 15th).
+step6-seed-monthly:
+	@if [ -z "$(CA_ID)" ]; then echo "Usage: make step6-seed-monthly CA_ID=<id>"; exit 1; fi
+	$(require_authcert_b64)
+	$(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) | \
+	  jq --arg b64 "$(AUTHCERT_B64)" '.ThresholdCheck = {"Interval": null, "Daily": null, "Weekly": null, "Monthly": {"Day": 15, "Time": "2026-01-01T04:45:00"}, "ExactlyOnce": null} | .AuthCertificate = {"SecretValue": $$b64} | .AuthCertificatePassword = {"SecretValue": "fakepassword"}' | \
+	  $(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-update-ca KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)
+
+## step6-apply: Unrelated update (monitor_thresholds toggled to false); must NOT clear the Monthly schedule.
+step6-apply:
+	$(LAB_ENV) $(TF) apply -auto-approve $(CS_VARS) -var="monitor_thresholds=false"
+
+## step6-verify: The Monthly ThresholdCheck schedule survived the unrelated apply.
+step6-verify:
+	$(call verify_ca_schedule,the Monthly ThresholdCheck schedule survived an unrelated apply,.ThresholdCheck.Monthly.Day == 15)
+
+# --- Step 7: a declared interval replaces a schedule of another kind --------
+# full_scan_interval_minutes IS declared (120). Seed a Daily FullScan out of
+# band: the refresh reads it as null, so the plan shows the attribute changing
+# to 120, and the apply replaces the Daily schedule with the Interval one
+# (with a warning that says so) while the Monthly ThresholdCheck, which is not
+# declared, is preserved.
+## step7-seed-daily-fullscan: Out-of-band PUT that sets FullScan to a Daily schedule.
+step7-seed-daily-fullscan:
+	@if [ -z "$(CA_ID)" ]; then echo "Usage: make step7-seed-daily-fullscan CA_ID=<id>"; exit 1; fi
+	$(require_authcert_b64)
+	$(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) | \
+	  jq --arg b64 "$(AUTHCERT_B64)" '.FullScan = {"Interval": null, "Daily": {"Time": "2026-01-01T01:15:00"}, "Weekly": null, "Monthly": null, "ExactlyOnce": null} | .AuthCertificate = {"SecretValue": $$b64} | .AuthCertificatePassword = {"SecretValue": "fakepassword"}' | \
+	  $(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-update-ca KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)
+
+## step7-apply: The apply replaces the Daily FullScan with the declared interval and says so.
+step7-apply:
+	@APPLYFILE=$$(mktemp) && \
+	 echo "    scratch apply file: $$APPLYFILE" && \
+	 $(LAB_ENV) $(TF) apply -auto-approve -no-color $(CS_VARS) -var="monitor_thresholds=true" > "$$APPLYFILE" 2>&1; \
+	 APPLY_EXIT=$$?; \
+	 cat "$$APPLYFILE"; \
+	 if [ $$APPLY_EXIT -ne 0 ]; then \
+	   rm -f "$$APPLYFILE"; echo "FAIL: terraform apply failed."; exit 1; \
+	 elif ! grep -q "Certificate authority schedule replaced" "$$APPLYFILE"; then \
+	   rm -f "$$APPLYFILE"; echo "FAIL (regression): the apply did not warn that it replaced the Daily FullScan schedule."; exit 1; \
+	 else \
+	   rm -f "$$APPLYFILE"; echo "PASS: the apply replaced the Daily FullScan schedule and warned."; \
+	 fi
+
+## step7-verify: FullScan is now the declared Interval schedule (Daily gone); the Monthly ThresholdCheck is untouched.
+step7-verify:
+	$(call verify_ca_schedule,the declared interval replaced the Daily FullScan and the Monthly ThresholdCheck survived,.FullScan.Interval.Minutes == 120 and .FullScan.Daily == null and .ThresholdCheck.Monthly.Day == 15)
 
 # ---------------------------------------------------------------------------
 # Import round-trip + destroy
@@ -278,6 +331,24 @@ import-test:
 ##   (known after apply) and are documented in ../known-drift/ca-import-noise.txt.
 import-drift-check:
 	$(LAB_ENV) $(call drift_check_sh,strict,drift-check)
+# ---------------------------------------------------------------------------
+# Step 8: the headline case -- an apply right after an IMPORT. This demo's
+# config declares write-only attributes (auth_certificate, its password,
+# force_save) that an import cannot bring into state, so the first plan after
+# `terraform import` is an update; before the fix that first apply wiped every
+# schedule of another kind that the CA held (and before the import fix an
+# import planned an update even for a config declaring none). Runs after import-test and import-drift-check, with the CA still
+# holding the Monthly ThresholdCheck from step 6 and the Interval FullScan
+# from step 7.
+# ---------------------------------------------------------------------------
+## step8-apply: Unrelated update (monitor_thresholds toggled to false) on the freshly imported resource.
+step8-apply:
+	$(LAB_ENV) $(TF) apply -auto-approve $(CS_VARS) -var="monitor_thresholds=false"
+
+## step8-verify: The imported CA's Monthly ThresholdCheck and Interval FullScan survived the first apply.
+step8-verify:
+	$(call verify_ca_schedule,the Monthly ThresholdCheck and the Interval FullScan survived the first apply after an import,.FullScan.Interval.Minutes == 120 and .ThresholdCheck.Monthly.Day == 15)
+
 
 ## destroy: Destroy the demo CA
 destroy:
@@ -311,25 +382,18 @@ import-all:
 ## drift-check: Alias for import-drift-check
 drift-check: import-drift-check
 
-## lifecycle: Full walk -- step1 (declare both intervals) -> step2 (in-place
-##   update) -> step3 (out-of-band threshold_check preservation across an
-##   unrelated update, Interval variant) -> step4 (out-of-band Daily
-##   schedule wipe check -- KNOWN PROVIDER GAP, Daily variant unmodeled in
-##   this release) -> step5 (out-of-band Weekly schedule deserialization
-##   check -- KNOWN BUG #185, unrelated SDK gap) -> import round-trip ->
+## lifecycle: Full walk -- step1 (declare both intervals) -> step2 (in-place update) -> step3 (out-of-band
+##   Interval threshold_check preserved across an unrelated update) -> step4 (Daily) -> step5 (Weekly) ->
+##   step6 (Monthly) each seeded out-of-band, read with a warning, and preserved across an unrelated update ->
+##   step7 (a declared interval replaces a Daily FullScan, with a warning, and preserves the rest) -> import
+##   round-trip + strict drift check -> step8 (the first apply after the import preserves the schedules) ->
 ##   destroy.
 ##
-##   step4 and step5 are both expected to FAIL as known, already-tracked
-##   gaps (unmodeled Daily/Weekly schedule variants), not regressions. Every
-##   step's exit code is captured (not chained with &&/||) so an unexpected
-##   failure anywhere never skips cleanup/destroy and never gets confused
-##   with an actual harness-mechanics failure in
-##   import-test/import-drift-check/destroy. `make lifecycle` exits non-zero
-##   overall only when a harness step, import-test, the STRICT import-drift-check
-##   or destroy failed; the summary names each failed check and its cause (for
-##   the drift check: how many non-allowlisted attrs). step4/step5 reproducing
-##   their known gap does not fail it -- read the summary lines to confirm they
-##   did so with the expected signature rather than something new.
+##   Every check in steps 3-8 is a regression check: a schedule that does not survive is a FAIL. Every step's
+##   exit code is captured (not chained with &&/||) so a failure anywhere never skips import-test/destroy;
+##   a failed step stops the walk through steps 3-7 (later steps would only cascade). `make lifecycle` exits
+##   non-zero overall when a step, import-test, the STRICT import-drift-check, step8 or destroy failed; the
+##   summary names each failed check and its cause (for the drift check: how many non-allowlisted attrs).
 lifecycle: terraformrc
 	$(MAKE) step1-apply SUFFIX=$(SUFFIX)
 	$(MAKE) step1-plan SUFFIX=$(SUFFIX)
@@ -337,20 +401,30 @@ lifecycle: terraformrc
 	$(MAKE) step2-plan SUFFIX=$(SUFFIX)
 	@CA_ID=$$($(LAB_ENV) $(TF) output -raw ca_id); \
 	 echo "==> demo CA id: $$CA_ID"; \
-	 HARNESS_FAIL=0; HARNESS_FAILED=""; STEP4_EXIT=0; STEP4_RAN=0; STEP5_EXIT=0; STEP5_RAN=0; \
+	 HARNESS_FAIL=0; HARNESS_FAILED=""; IMPORT_OK=0; \
 	 hfail() { echo "FAIL (harness): $$1 failed -- $${2:-see the output above.}"; HARNESS_FAIL=1; HARNESS_FAILED="$$HARNESS_FAILED  FAILED: $$1 -- $${2:-see the output above.}"$$'\n'; }; \
-	 if ! $(MAKE) step3-seed CA_ID=$$CA_ID; then hfail step3-seed; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step3-apply SUFFIX=$(SUFFIX); then hfail step3-apply; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step3-verify CA_ID=$$CA_ID; then hfail step3-verify; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step4-seed-daily CA_ID=$$CA_ID; then hfail step4-seed-daily; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step4-apply SUFFIX=$(SUFFIX); then hfail step4-apply; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ]; then STEP4_RAN=1; if ! $(MAKE) step4-verify CA_ID=$$CA_ID; then STEP4_EXIT=1; fi; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) step5-seed-weekly CA_ID=$$CA_ID; then hfail step5-seed-weekly; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ]; then STEP5_RAN=1; if ! $(MAKE) step5-verify SUFFIX=$(SUFFIX); then STEP5_EXIT=1; fi; fi; \
-	 if [ $$STEP5_RAN -eq 1 ] && ! $(MAKE) step5-cleanup CA_ID=$$CA_ID; then hfail step5-cleanup "CA may be unreadable by terraform until manually reset."; fi; \
+	 step() { if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) "$$@"; then hfail "$$1"; fi; }; \
+	 step step3-seed CA_ID=$$CA_ID; \
+	 step step3-apply SUFFIX=$(SUFFIX); \
+	 step step3-verify CA_ID=$$CA_ID; \
+	 step step4-seed-daily CA_ID=$$CA_ID; \
+	 step step4-plan SUFFIX=$(SUFFIX); \
+	 step step4-apply SUFFIX=$(SUFFIX); \
+	 step step4-verify CA_ID=$$CA_ID; \
+	 step step5-seed-weekly CA_ID=$$CA_ID; \
+	 step step5-plan SUFFIX=$(SUFFIX); \
+	 step step5-apply SUFFIX=$(SUFFIX); \
+	 step step5-verify CA_ID=$$CA_ID; \
+	 step step6-seed-monthly CA_ID=$$CA_ID; \
+	 step step6-apply SUFFIX=$(SUFFIX); \
+	 step step6-verify CA_ID=$$CA_ID; \
+	 step step7-seed-daily-fullscan CA_ID=$$CA_ID; \
+	 step step7-apply SUFFIX=$(SUFFIX); \
+	 step step7-verify CA_ID=$$CA_ID; \
 	 if ! $(MAKE) import-test CA_ID=$$CA_ID SUFFIX=$(SUFFIX); then \
 	   hfail import-test; \
 	 else \
+	   IMPORT_OK=1; \
 	   DRIFT_LOG=$$(mktemp); \
 	   $(MAKE) import-drift-check SUFFIX=$(SUFFIX) 2>&1 | tee "$$DRIFT_LOG"; DRIFT_RC=$${PIPESTATUS[0]}; \
 	   if [ $$DRIFT_RC -ne 0 ]; then \
@@ -363,30 +437,25 @@ lifecycle: terraformrc
 	   fi; \
 	   rm -f "$$DRIFT_LOG"; \
 	 fi; \
+	 if [ $$IMPORT_OK -eq 1 ]; then \
+	   for t in step8-apply step8-verify; do \
+	     if ! $(MAKE) $$t CA_ID=$$CA_ID SUFFIX=$(SUFFIX); then hfail $$t; break; fi; \
+	   done; \
+	 fi; \
 	 if ! $(MAKE) destroy SUFFIX=$(SUFFIX); then hfail destroy "Demo CA $$CA_ID may be orphaned; check manually."; fi; \
 	 echo "=============================================================="; \
 	 echo "ca_schedule_demo summary:"; \
 	 printf '%s' "$$HARNESS_FAILED"; \
-	 if [ $$STEP4_RAN -ne 1 ]; then \
-	   echo "  step4 (Daily-schedule wipe check, KNOWN PROVIDER GAP):   SKIPPED (an earlier step failed -- see the FAILED lines above)."; \
-	 elif [ $$STEP4_EXIT -ne 0 ]; then \
-	   echo "  step4 (Daily-schedule wipe check, KNOWN PROVIDER GAP):   KNOWN GAP reproduced (expected -- Daily schedule variant unmodeled in this release, not part of this pass)."; \
-	 else \
-	   echo "  step4 (Daily-schedule wipe check, KNOWN PROVIDER GAP):   PASS (unexpected -- Daily-variant preservation appears present)."; \
-	 fi; \
-	 if [ $$STEP5_RAN -ne 1 ]; then \
-	   echo "  step5 (Weekly-schedule deserialization, SDK #185):   SKIPPED (an earlier step failed -- see the FAILED lines above)."; \
-	 elif [ $$STEP5_EXIT -ne 0 ]; then \
-	   echo "  step5 (Weekly-schedule deserialization, SDK #185):   KNOWN BUG #185 reproduced (expected -- separate SDK-level fix, not part of this pass)."; \
-	 else \
-	   echo "  step5 (Weekly-schedule deserialization, SDK #185):   PASS (unexpected -- #185 appears fixed too)."; \
-	 fi; \
+	 if [ $$HARNESS_FAIL -eq 0 ]; then echo "  all steps passed: Daily, Weekly and Monthly schedules were read with a warning and preserved by updates and by the first apply after an import; a declared interval replaced a Daily schedule."; fi; \
 	 echo "=============================================================="; \
 	 if [ $$HARNESS_FAIL -ne 0 ]; then exit 1; fi
 
 .PHONY: build authcert init validate step1-apply step1-plan step2-apply step2-plan \
         step3-seed step3-apply step3-verify \
-        step4-seed-daily step4-apply step4-verify \
-        step5-seed-weekly step5-verify step5-cleanup \
+        step4-seed-daily step4-plan step4-apply step4-verify \
+        step5-seed-weekly step5-plan step5-apply step5-verify step5-cleanup \
+        step6-seed-monthly step6-apply step6-verify \
+        step7-seed-daily-fullscan step7-apply step7-verify \
+        step8-apply step8-verify \
         import-test import-drift-check destroy show clean \
         plan apply import-all drift-check lifecycle

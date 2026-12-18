@@ -1,11 +1,12 @@
 # ca_schedule_demo
 
 `keyfactor_certificate_authority` CA-schedule lifecycle validation: Interval
-schedule updates, out-of-band preservation of an undeclared Interval-shaped
-schedule attribute across an unrelated update, the known gap where an
-out-of-band Daily-shaped schedule is not preserved (the Daily variant is not
-modeled by this provider release), and the still-open Weekly variant
-deserialization gap (SDK issue #185).
+schedule updates, out-of-band preservation of an undeclared schedule across an
+unrelated update (Interval, Daily, Weekly and Monthly shapes, which the provider
+reads as null and must send back unchanged because Command's PUT replaces the
+whole CA), the plan warning that Command holds a schedule Terraform does not
+manage, a declared interval replacing a schedule of another kind (with a
+warning), and the first apply after an import preserving the schedules.
 
 Creates a brand-new, deliberately unreachable CA (`force_save = true`)
 instead of touching any of the lab's real CA connections; see `main.tf`'s
@@ -16,19 +17,22 @@ the exact step-by-step variant walk.
 
 - `keyfactor_certificate_authority`: Interval schedule in-place update,
   out-of-band Interval-shaped schedule preservation across an unrelated
-  update (confirmed working), import round-trip, CA deletion when the CA
-  carries an active schedule (fix #194: confirmed working, no more
-  OAuth/Client-Certificate auth field mixing on the
-  clear-schedules-before-delete fallback).
-- Known gaps, not part of this demo's overall pass/fail signal but clearly
-  labeled when they reproduce:
-  - An out-of-band Daily-shaped schedule is wiped to null by the very next
-    unrelated `terraform apply`; this provider release only models the
-    Interval variant of Command's scan/threshold schedules; step4 exists
-    to keep surfacing this.
-  - A Weekly-shaped schedule still crashes every `terraform` command that
-    reads the CA (SDK issue #185); step5 exists specifically to keep
-    surfacing this.
+  update, import round-trip, CA deletion when the CA carries an active
+  schedule (fix #194: no more OAuth/Client-Certificate auth field mixing on
+  the clear-schedules-before-delete fallback).
+- Schedules the provider does not model (steps 4-8). The provider manages
+  Interval schedules only, so a Daily, Weekly or Monthly schedule reads as
+  null; Command's PUT replaces the whole CA, so the provider must send such a
+  schedule back unchanged on every update (it reads the CA again just before
+  the PUT) or Command clears it. Each of steps 4, 5 and 6 seeds one kind
+  out-of-band, checks that `terraform plan` reads it and warns that Terraform
+  does not manage it, applies an unrelated change and checks that the schedule
+  survived. Step 7 checks the other direction: a declared
+  `full_scan_interval_minutes` replaces a Daily FullScan (with a warning).
+  Step 8 checks that the first apply after an import preserves them. A FAIL
+  in steps 4-8 is a regression (before the fix every one of them wiped the
+  schedule; a Weekly schedule used to crash every `terraform` command that
+  read the CA, SDK issue #185, fixed in the SDK).
 
 ## Known lab constraint
 

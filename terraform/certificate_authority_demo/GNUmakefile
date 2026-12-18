@@ -31,7 +31,12 @@ LAB_ENV_PRE    = R=$$($(LAB_RESOLVE) ca "$(CA_NAME)" --export CA_ID=Id TF_VAR_lo
 include ../demo-common.mk
 
 # Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
-KNOWN_DRIFT_FILES = ../known-drift/ca-import-noise.txt
+# No known-drift file: this config declares no write-only attribute, and ImportState leaves the four
+# write-only secrets null, so the plan right after import is empty. (It used to list ../known-drift/
+# ca-import-noise.txt: the secrets were imported as "", which planned an update and turned the computed
+# attributes Command returns as null into "(known after apply)".) Not yet confirmed on a lab: a failing
+# drift-check here is a real import regression -- do not put the list back without a raw API response
+# that shows what drifts.
 
 ## plan: Alias for drift-check (this demo never plans a create -- see apply)
 plan: drift-check
@@ -65,10 +70,9 @@ import-existing:
 import-all: import-existing
 
 ## drift-check: Final check, STRICT: plan -out + drift-check.sh; fails on anything that is not a
-##   write-only attribute or documented known drift. This demo only imports (no reconcile step), so the
-##   plan after import still shows the CA's computed attributes as (known after apply); they are
-##   documented in ../known-drift/ca-import-noise.txt. A NEW attribute in that plan fails the demo:
-##   either it is a real import regression or the list needs an entry with a reference.
+##   write-only attribute or documented known drift. This demo only imports (no reconcile step) and
+##   declares no write-only attribute, so the plan after import is expected to be empty; any change in it
+##   fails the demo and is a real import regression.
 drift-check:
 	$(drift_check_strict)
 

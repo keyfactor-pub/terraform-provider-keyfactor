@@ -38,11 +38,13 @@ CA is already in state, `import-existing` first runs `terraform state rm` on it 
 CA is never touched) and then imports it again, so every run exercises the full import round-trip instead
 of failing with "Resource already managed by Terraform".
 
-## The drift-check is strict, and the CA noise is documented
+## The drift-check is strict and expects an empty plan
 
 `make lab-drift-check` fails on any planned change that is not a write-only attribute or documented
-known drift. This demo imports the CA and never applies, so the plan right after import still lists the
-CA's computed attributes (`agent`, `allowed_requesters`, `audience`, `threshold_check_interval_minutes`,
-...) as `(known after apply)`. Those are listed in [`../known-drift/ca-import-noise.txt`](../known-drift/ca-import-noise.txt)
-and printed as `KNOWN-DRIFT ...` lines. An attribute that is not on that list fails the demo: either the
-import regressed or the list needs a new entry with a reference.
+known drift. This demo imports the CA and never applies, and its configuration declares no write-only
+attribute. `ImportState` leaves the write-only secrets null, so the plan right after import is expected to
+be empty, with no known-drift list. (Earlier versions imported the secrets as `""`, which planned an
+update and listed the CA's computed attributes (`agent`, `allowed_requesters`, `audience`, ...) as
+`(known after apply)`; those were tolerated through
+[`../known-drift/ca-import-noise.txt`](../known-drift/ca-import-noise.txt).) Not yet confirmed against a
+lab: if the check fails, it is an import regression, and the raw API response of the CA shows what drifts.

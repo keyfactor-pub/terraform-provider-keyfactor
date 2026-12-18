@@ -167,7 +167,7 @@ func (m privateKeyPlanModifier) Modify(ctx context.Context, req tfsdk.ModifyAttr
 //
 // keystoreFormat is set (PFX, JKS or ZIP) on the keystore attribute for that format. It is also left Unknown
 // while the certificate_format is stable but the keystore is going to be recovered again with a different
-// password (key_password changed in place), see keystorePasswordWillChange: Update then stores a new keystore.
+// password (key_password changed in place), see keystoreWillBeReprotected: Update then stores a new keystore.
 type formatDependentModifier struct {
 	keystoreFormat string
 }
@@ -204,7 +204,7 @@ func (m formatDependentModifier) Modify(ctx context.Context, req tfsdk.ModifyAtt
 		return // leave Unknown : format is changing, value will differ
 	}
 	if m.keystoreFormat != "" && effectiveCertificateFormat(config.CertificateFormat.Value) == m.keystoreFormat &&
-		keystorePasswordWillChange(config.CertificateFormat.Value, state.CertificateFormat.Value, config.KeyPassword, state.EnrollmentPassword) {
+		keystoreWillBeReprotected(config.CertificateFormat.Value, state.CertificateFormat.Value, config.KeyPassword, state.KeyPassword, state.EnrollmentPassword) {
 		return // leave Unknown : the keystore is recovered again with a different password
 	}
 	// Format is stable : preserve state (or null if state is null).
@@ -215,7 +215,7 @@ func (m formatDependentModifier) Modify(ctx context.Context, req tfsdk.ModifyAtt
 // useStateOrNullModifier (the prior state value is kept, so an unrelated change does not show the password as
 // "known after apply"), except when Update is going to store a keystore that is protected by a different
 // password (key_password changed in place, or the format changed to a keystore with no password stored: see
-// keystorePasswordWillChange). Update then reports that password as enrollment_password, so the plan has to
+// keystoreWillBeReprotected). Update then reports that password as enrollment_password, so the plan has to
 // leave it Unknown; a plan that kept the old value would be "Provider produced inconsistent result after
 // apply".
 type enrollmentPasswordModifier struct{}
@@ -236,13 +236,14 @@ func (m enrollmentPasswordModifier) Modify(ctx context.Context, req tfsdk.Modify
 		return
 	}
 
-	var keyPassword, planFormat, stateFormat types.String
+	var keyPassword, stateKeyPassword, planFormat, stateFormat types.String
 	diags := req.Config.GetAttribute(ctx, path.Root("key_password"), &keyPassword)
+	diags.Append(req.State.GetAttribute(ctx, path.Root("key_password"), &stateKeyPassword)...)
 	diags.Append(req.Config.GetAttribute(ctx, path.Root("certificate_format"), &planFormat)...)
 	diags.Append(req.State.GetAttribute(ctx, path.Root("certificate_format"), &stateFormat)...)
 	stateEnrollmentPassword, isString := req.AttributeState.(types.String)
 	if !diags.HasError() && isString &&
-		(planFormat.IsUnknown() || keystorePasswordWillChange(planFormat.Value, stateFormat.Value, keyPassword, stateEnrollmentPassword)) {
+		(planFormat.IsUnknown() || keystoreWillBeReprotected(planFormat.Value, stateFormat.Value, keyPassword, stateKeyPassword, stateEnrollmentPassword)) {
 		return // leave Unknown : Update reports the password that protects the keystore it stores
 	}
 
@@ -1120,6 +1121,21 @@ func (r resourceCommandCertificate) Read(
 
 	// Fetch certificate context
 	certGetResp, apiErr := r.p.client.GetCertificateContext(apiArgs)
+	if isCertificateNotFoundError(apiErr) && certificateConfirmedGone(ctx, r.p.client, apiArgs) {
+		// The certificate was deleted from Command outside Terraform. Remove it from the state so the next plan
+		// re-creates it, as other resources do for a 404. Any other failed read stays a hard error below.
+		// (ImportState does not do this: importing an id that does not exist is an error.)
+		tflog.Warn(ctx, fmt.Sprintf("Certificate '%s' was not found in Keyfactor Command, removing it from the state: %s", state.ID.Value, apiErr))
+		response.Diagnostics.AddWarning(
+			"Certificate not found",
+			fmt.Sprintf(
+				"Certificate '%s' no longer exists in Keyfactor Command (%s). It has been removed from the Terraform "+
+					"state, and the next plan will create it again.", state.ID.Value, apiErr,
+			),
+		)
+		response.State.RemoveResource(ctx)
+		return
+	}
 	if certificateRecordUnavailable(ctx, certGetResp, apiErr, state.ID.Value, &response.Diagnostics) {
 		// The error is recorded. Stop here, leaving the state as it was: nothing was read, so there is no
 		// certificate to recover or download, and carrying on only added errors that hid the real one (and
@@ -2072,7 +2088,7 @@ func (r resourceCommandCertificate) Update(
 		// enrollment_password already in state. A keystore the format change stores with neither gets a new
 		// generated password. Whichever it is, it is reported as enrollment_password below, so the stored
 		// pfx, jks or zip always opens with it. (The plan modifiers leave enrollment_password and the keystore
-		// unknown in exactly the cases keystorePasswordWillChange reports.)
+		// unknown in exactly the cases keystoreWillBeReprotected reports.)
 		keystorePassword := keystoreRecoveryPassword(plan.KeyPassword, state.EnrollmentPassword)
 		if keystorePassword == "" && formatChanged && isKeystoreFormat(effectivePlanFmt) {
 			generated, pwErr := generatePassword(PFXPasswordLength, PFXPasswordSpecialChars, PFXPasswordDigits, PFXPasswordUpperCases)
@@ -2086,7 +2102,7 @@ func (r resourceCommandCertificate) Update(
 			keystorePassword = generated
 		}
 
-		if !formatChanged && keystorePasswordWillChange(effectivePlanFmt, effectiveStateFmt, plan.KeyPassword, state.EnrollmentPassword) {
+		if !formatChanged && keystoreWillBeReprotected(effectivePlanFmt, effectiveStateFmt, plan.KeyPassword, state.KeyPassword, state.EnrollmentPassword) {
 			// key_password changed in place. The stored keystore is still protected by the previous password,
 			// and the next refresh would recover it with key_password, leaving the reported enrollment_password
 			// unable to open it. Recover it now, so the stored keystore and enrollment_password change together.
@@ -2103,7 +2119,9 @@ func (r resourceCommandCertificate) Update(
 				result.EnrollmentPassword = types.String{Value: keystorePassword}
 			} else {
 				// Command did not return a keystore (for example the private key is not retained). The stored
-				// keystore and enrollment_password are still the pair they were: keep both.
+				// keystore and enrollment_password are still the pair they were: keep both. The new key_password
+				// is stored, so the next plan does not try again (see keystoreWillBeReprotected); a later refresh
+				// that recovers the keystore with it reports it as enrollment_password.
 				tflog.Warn(ctx, "The keystore could not be recovered with the new key_password; keeping the stored keystore and enrollment_password.")
 				response.Diagnostics.AddWarning(
 					"Certificate keystore not refreshed",

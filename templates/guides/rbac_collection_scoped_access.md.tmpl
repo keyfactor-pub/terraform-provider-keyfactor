@@ -159,12 +159,23 @@ replacing the binding-managed roles on every apply.
 
 Use `associated_role_names` when a **single Terraform config owns the complete role list**
 for the pattern. Every `terraform apply` replaces the server-side list with exactly what is
-declared.
+declared. This example reuses the template data source and `app_a_role` from steps 2 and 5,
+and adds a second role, `app_b_role`, so the pattern has two owners. It is an alternative to
+steps 5 and 6, not an addition to them, so it uses its own pattern name.
 
 ```terraform
+resource "keyfactor_oauth_security_role" "app_b_role" {
+  name              = "AppB-Role"
+  description       = "Read access to the AppA collection for AppB's service principal"
+  permission_set_id = data.keyfactor_permission_set.global_permission_set.id
+  permissions = [
+    "/certificates/collections/read/${keyfactor_certificate_collection.app_a.id}/",
+  ]
+}
+
 resource "keyfactor_enrollment_pattern" "single_owner" {
-  name               = "AppA Enrollment Pattern"
-  template_id        = data.keyfactor_certificate_template.t.id
+  name               = "Single-Owner Enrollment Pattern"
+  template_id        = data.keyfactor_certificate_template.app_a_template.id
   use_ad_permissions = false
   associated_role_names = [
     keyfactor_oauth_security_role.app_a_role.name,

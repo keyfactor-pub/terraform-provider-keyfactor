@@ -111,7 +111,8 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Optional: true,
 				Description: fmt.Sprintf(
 					"Path to CA certificate to use when connecting to the Keyfactor Command API in PEM"+
-						" format."+EnvVarUsage, auth_providers.EnvKeyfactorCACert,
+						" format. When it is set, the system CA certificates are not used: the provider trusts only this "+
+						"certificate and, with OAuth client credentials authentication, `auth_ca_certificate`, if set. "+EnvVarUsage, auth_providers.EnvKeyfactorCACert,
 				),
 			},
 			"auth_ca_certificate": {
@@ -122,8 +123,13 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 						"token endpoint. Only used with OAuth client credentials authentication (it has no effect with "+
 						"`access_token`, basic or Kerberos authentication). The provider uses one trust store for the "+
 						"Keyfactor Command API and the identity provider, so this certificate is trusted for both "+
-						"connections together with `command_ca_certificate`, if set. As with `command_ca_certificate`, "+
-						"when a CA certificate is set the system CA certificates are not used. "+EnvVarUsage,
+						"connections. With `command_ca_certificate` set, the two connections trust only those two "+
+						"certificates. Without `command_ca_certificate`, they trust this certificate and the system CA "+
+						"certificates, which the provider reads from the system PEM bundle file (`SSL_CERT_FILE` when set, "+
+						"else the usual Linux, BSD or macOS location; on macOS it holds the roots Apple ships, not "+
+						"certificates added to a keychain). If no such file can be read (Windows without `SSL_CERT_FILE`), "+
+						"this certificate is not applied, a warning says so, and both connections use the system trust "+
+						"store; set `command_ca_certificate` to apply it. "+EnvVarUsage,
 					auth_providers.EnvAuthCACert,
 				),
 			},
@@ -683,7 +689,9 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 
 	if authCACert != "" && (isKerberos || isBasicAuth || !isOAuth) {
 		// The branches below are tried in this order: Kerberos, basic, then OAuth.
-		tflog.Warn(ctx, "auth_ca_certificate is only used with OAuth authentication and has no effect with the configured authentication method")
+		msg := "auth_ca_certificate is only used with OAuth authentication and has no effect with the configured authentication method"
+		tflog.Warn(ctx, msg)
+		d.AddWarning("auth_ca_certificate has no effect", msg)
 	}
 
 	tflog.Debug(ctx, "Beginning authentication")
@@ -740,28 +748,27 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 	} else if isOAuth {
 		// The identity provider's CA must be trusted by the connection that fetches the token. The auth library
 		// has a single trust store shared by the Command API and the token endpoint, so the CA is added to it
-		// (see combineCACertificates). With a static access_token the identity provider is never contacted.
+		// (see authCATrustBundle: with no command_ca_certificate the system roots are kept in it too, so that the
+		// auth CA does not replace the system trust of the Command API connection). With a static access_token
+		// the identity provider is never contacted.
 		oauthCACert := caCert
 		if authCACert != "" {
 			if accessToken != "" {
-				tflog.Warn(ctx, "auth_ca_certificate has no effect when an access token is used: the identity provider is not contacted")
+				msg := "auth_ca_certificate has no effect when an access token is used: the identity provider is not contacted"
+				tflog.Warn(ctx, msg)
+				d.AddWarning("auth_ca_certificate has no effect", msg)
 			} else {
-				if caCert == "" {
-					tflog.Warn(
-						ctx,
-						"auth_ca_certificate is set without command_ca_certificate: the provider trusts only the certificate "+
-							"authorities you configure, and the Keyfactor Command API connection shares that trust, "+
-							"so the Command certificate must also chain to auth_ca_certificate",
-					)
-				}
-				bundle, caErr := combineCACertificates(caCert, authCACert)
-				if caErr != nil {
-					errMsg := fmt.Sprintf("unable to load the configured CA certificates: %s", caErr)
-					tflog.Error(ctx, errMsg)
-					d.AddError("CA certificate error", errMsg)
+				bundle, applied, caDiags := authCATrustBundle(caCert, authCACert, skipVerifyBool)
+				d.Append(caDiags...)
+				if caDiags.HasError() {
+					tflog.Error(ctx, "unable to load the configured CA certificates")
 					return nil, d
 				}
-				oauthCACert = bundle
+				if applied {
+					oauthCACert = bundle
+				} else {
+					tflog.Warn(ctx, "auth_ca_certificate not applied: the system root certificates could not be read as PEM and command_ca_certificate is not set")
+				}
 			}
 		}
 

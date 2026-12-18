@@ -29,7 +29,12 @@
 ## using $$CURL_TLS / -K "$$KFCFG" exactly as before for the endpoint-specific
 ## request that follows -- this only replaces the preamble, nothing
 ## downstream of it.
-KF_CURL_AUTH = CURL_TLS=""; if [ "$$KEYFACTOR_SKIP_VERIFY" = "true" ]; then CURL_TLS="-k"; fi; if [ -n "$$KEYFACTOR_CA_CERT" ]; then CURL_TLS="$$CURL_TLS --cacert $$KEYFACTOR_CA_CERT"; fi; KFCFG=$$(mktemp); chmod 600 "$$KFCFG"; trap 'rm -f "$$KFCFG"' EXIT; printf 'data = "grant_type=client_credentials&client_id=%s&client_secret=%s"\n' "$$KEYFACTOR_AUTH_CLIENT_ID" "$$KEYFACTOR_AUTH_CLIENT_SECRET" > "$$KFCFG"; TOKEN=$$(curl -s $$CURL_TLS -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" -K "$$KFCFG" | jq -r '.access_token'); printf 'header = "Authorization: Bearer %s"\n' "$$TOKEN" > "$$KFCFG";
+
+## KF_CURL_TLS: only the TLS part of KF_CURL_AUTH -- sets $$CURL_TLS from KEYFACTOR_SKIP_VERIFY (-k only for
+## "true") and KEYFACTOR_CA_CERT (--cacert). For a curl call that authenticates some other way. Ends with `;`.
+KF_CURL_TLS = CURL_TLS=""; if [ "$$KEYFACTOR_SKIP_VERIFY" = "true" ]; then CURL_TLS="-k"; fi; if [ -n "$$KEYFACTOR_CA_CERT" ]; then CURL_TLS="$$CURL_TLS --cacert $$KEYFACTOR_CA_CERT"; fi;
+
+KF_CURL_AUTH = $(KF_CURL_TLS) KFCFG=$$(mktemp); chmod 600 "$$KFCFG"; trap 'rm -f "$$KFCFG"' EXIT; printf 'data = "grant_type=client_credentials&client_id=%s&client_secret=%s"\n' "$$KEYFACTOR_AUTH_CLIENT_ID" "$$KEYFACTOR_AUTH_CLIENT_SECRET" > "$$KFCFG"; TOKEN=$$(curl -s $$CURL_TLS -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" -K "$$KFCFG" | jq -r '.access_token'); printf 'header = "Authorization: Bearer %s"\n' "$$TOKEN" > "$$KFCFG";
 
 ## KF_API_TOKEN: the token preamble of the root GNUmakefile's api-* targets that call Command with `curl -sk`
 ## (TLS verification off, as they always did; KF_CURL_AUTH above is the variant that honours KEYFACTOR_SKIP_VERIFY

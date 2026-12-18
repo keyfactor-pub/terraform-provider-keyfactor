@@ -1168,20 +1168,26 @@ api-snapshot-cas:
 ##   controls' means it did not; the gateway's own log gives the reason (on the labs: "The request has a valid Bearer
 ##   header, but the issuer of the token is not registered"), and the live probe cannot pass Command's connection test
 ##   there. Nothing is created or modified, on the lab or on the gateway.
+##   The CA's TokenURL comes from a Command record, so the secret is sent to it only when its host is the host of the
+##   env file's KEYFACTOR_AUTH_TOKEN_URL or is listed in KEYFACTOR_TOKEN_URL_HOST_ALLOWLIST (env file; spaces or
+##   commas), and only over https (scripts/token-url-host-check.sh). TLS verification follows KEYFACTOR_SKIP_VERIFY
+##   and KEYFACTOR_CA_CERT (KF_CURL_TLS), for the token request and the gateway requests alike.
 ## Usage: make api-ca-gateway-trust CA_ID=<id of a CA that uses the gateway> KEYFACTOR_ENV_FILE=~/.env_<lab>
 api-ca-gateway-trust:
 	@if [ -z "$(CA_ID)" ]; then echo "Usage: make api-ca-gateway-trust CA_ID=<id> KEYFACTOR_ENV_FILE=~/.env_<lab>"; exit 1; fi
 	@R=$$($(MAKE) --no-print-directory api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)) && \
 	 GW=$$(jq -r .HostName <<<"$$R")/ejbca-rest-api/v1/ca && TOK=$$(jq -r .TokenURL <<<"$$R") && SCOPE=$$(jq -r '.Scope // ""' <<<"$$R") && unset R && \
 	 . $(KEYFACTOR_ENV_FILE) && \
+	 { KEYFACTOR_AUTH_TOKEN_URL="$$KEYFACTOR_AUTH_TOKEN_URL" KEYFACTOR_TOKEN_URL_HOST_ALLOWLIST="$${KEYFACTOR_TOKEN_URL_HOST_ALLOWLIST:-}" scripts/token-url-host-check.sh "$$TOK" || { echo "api-ca-gateway-trust: not sending the lab's client secret to the TokenURL of CA $(CA_ID)"; exit 1; }; } && \
+	 $(KF_CURL_TLS) \
 	 CFG=$$(mktemp "$${TMPDIR:-/tmp}/kf-gw.XXXXXX") && chmod 600 "$$CFG" && trap 'rm -f "$$CFG"' EXIT && \
-	 ACCESS=$$(printf 'data = "grant_type=client_credentials&client_id=%s&client_secret=%s&scope=%s"\n' "$$KEYFACTOR_AUTH_CLIENT_ID" "$$KEYFACTOR_AUTH_CLIENT_SECRET" "$$SCOPE" | curl -sk -X POST "$$TOK" -K - | jq -r '.access_token // empty') && \
+	 ACCESS=$$(printf 'data = "grant_type=client_credentials&client_id=%s&client_secret=%s&scope=%s"\n' "$$KEYFACTOR_AUTH_CLIENT_ID" "$$KEYFACTOR_AUTH_CLIENT_SECRET" "$$SCOPE" | curl -s $$CURL_TLS -X POST "$$TOK" -K - | jq -r '.access_token // empty') && \
 	 test -n "$$ACCESS" || { echo "api-ca-gateway-trust: the token endpoint of CA $(CA_ID) gave no access token for the lab's client"; exit 1; } && \
 	 printf 'header = "Authorization: Bearer %s"\n' "$$ACCESS" > "$$CFG" && unset ACCESS && \
 	 echo "CA $(CA_ID): gateway $$GW (scope '$$SCOPE')" && \
-	 echo "  lab client's token : $$(curl -sk -o /dev/null -D - -K "$$CFG" "$$GW" | tr -d '\r' | grep -iE '^(HTTP/|www-authenticate:)' | sed -E 's/^[Ww][Ww][Ww]-[Aa]uthenticate:/www-authenticate:/' | tr '\n' ' ')" && \
-	 echo "  control, no token  : $$(curl -sk -o /dev/null -D - "$$GW" | tr -d '\r' | grep -iE '^(HTTP/|www-authenticate:)' | sed -E 's/^[Ww][Ww][Ww]-[Aa]uthenticate:/www-authenticate:/' | tr '\n' ' ')" && \
-	 echo "  control, junk token: $$(curl -sk -o /dev/null -D - -H 'Authorization: Bearer not-a-token' "$$GW" | tr -d '\r' | grep -iE '^(HTTP/|www-authenticate:)' | sed -E 's/^[Ww][Ww][Ww]-[Aa]uthenticate:/www-authenticate:/' | tr '\n' ' ')" && \
+	 echo "  lab client's token : $$(curl -s $$CURL_TLS -o /dev/null -D - -K "$$CFG" "$$GW" | tr -d '\r' | grep -iE '^(HTTP/|www-authenticate:)' | sed -E 's/^[Ww][Ww][Ww]-[Aa]uthenticate:/www-authenticate:/' | tr '\n' ' ')" && \
+	 echo "  control, no token  : $$(curl -s $$CURL_TLS -o /dev/null -D - "$$GW" | tr -d '\r' | grep -iE '^(HTTP/|www-authenticate:)' | sed -E 's/^[Ww][Ww][Ww]-[Aa]uthenticate:/www-authenticate:/' | tr '\n' ' ')" && \
+	 echo "  control, junk token: $$(curl -s $$CURL_TLS -o /dev/null -D - -H 'Authorization: Bearer not-a-token' "$$GW" | tr -d '\r' | grep -iE '^(HTTP/|www-authenticate:)' | sed -E 's/^[Ww][Ww][Ww]-[Aa]uthenticate:/www-authenticate:/' | tr '\n' ' ')" && \
 	 echo "  (401 for the lab client's token as for the controls: the gateway did not accept it. Why is in the gateway's own log, e.g. kubectl logs of its pod: \"the issuer of the token is not registered\".)"
 
 api-list-cas-short:

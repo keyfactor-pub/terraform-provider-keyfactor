@@ -507,7 +507,7 @@ Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is req
 			"command_request_id": {
 				Type:          types.Int64Type,
 				Computed:      true,
-				Description:   "Keyfactor request ID.",
+				Description:   "ID of the Keyfactor Command certificate request (enrollment request) that issued this certificate, as Command reports it in the certificate record's `CertRequestId`, or the request ID returned by the enrollment. `0` when Command reports no request ID (for example a PFX enrollment, or a Command version that does not report one); a refresh keeps the value already in state rather than replacing it with `0`.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"certificate_pem": {

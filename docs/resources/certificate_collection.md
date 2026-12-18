@@ -31,7 +31,7 @@ import {
 ### Required
 
 - `name` (String) The name of the certificate collection.
-- `query` (String) The query expression that defines which certificates belong to this collection. This attribute must always be declared and must never be removed from configuration once set. Not returned by the server on read (a Keyfactor Command API limitation); the provider preserves the last-known value from state instead. Use `content` to see the server-normalized form. Changes to `query` made outside of Terraform (e.g. in the Command UI) will not be detected by the provider. Note: a certificate collection can only be imported and managed by Terraform if it has a non-empty query.
+- `query` (String) The query expression that defines which certificates belong to this collection. This attribute must always be declared and must never be removed from configuration once set. Not returned by the server on read (a Keyfactor Command API limitation); the provider keeps your configured value in state and uses `content` (the server-normalized form) to detect changes. If `query` is changed outside of Terraform (e.g. in the Command UI), the server's `content` no longer matches the last-applied `content`; the provider then refreshes `query` to the server's normalized form, so the next plan shows `query` drift and an apply restores the configured value. Note: a certificate collection can only be imported and managed by Terraform if it has a non-empty query.
 
 ### Optional
 

@@ -3,12 +3,12 @@
 page_title: "keyfactor_identity Data Source - terraform-provider-keyfactor"
 subcategory: ""
 description: |-
-  Reads an existing Keyfactor Command security identity (user or group) by account name, including its assigned roles.
+  Reads an existing Keyfactor Command security identity (user or group) by account name, including its assigned roles. Possible limitation (unverified): the identity is looked up in the list returned by a single, unpaged GET /Security/Identities request. If Keyfactor Command pages that response, an identity that is not on the first page could be reported as not found.
 ---
 
 # keyfactor_identity (Data Source)
 
-Reads an existing Keyfactor Command security identity (user or group) by account name, including its assigned roles.
+Reads an existing Keyfactor Command security identity (user or group) by account name, including its assigned roles. Possible limitation (unverified): the identity is looked up in the list returned by a single, unpaged `GET /Security/Identities` request. If Keyfactor Command pages that response, an identity that is not on the first page could be reported as not found.
 
 ## Example Usage
 

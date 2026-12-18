@@ -112,7 +112,7 @@ func (r dataSourceCertificateType) GetSchema(_ context.Context) (tfsdk.Schema, d
 				Type:          types.StringType,
 				Computed:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
-				Description:   "Short name of the certificate template the certificate was issued from. Ex: Server Authentication",
+				Description:   "Short name of the certificate template the certificate was issued from, for example `2yrWebServer`.",
 			},
 			"certificate_enrollment_pattern": {
 				Type:          types.StringType,

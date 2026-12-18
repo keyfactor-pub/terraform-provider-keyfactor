@@ -78,7 +78,7 @@ data "keyfactor_certificate" "cert_wo_pass_id" {
 - `certificate_enrollment_pattern` (String) Name of the enrollment pattern the certificate was enrolled with, as recorded by Keyfactor Command (read-only). If the pattern's name cannot be looked up (for example on Keyfactor Command versions without enrollment patterns), or the certificate has no pattern, the numeric pattern ID as a string is returned instead (`0` means no pattern).
 - `certificate_id` (Number) Keyfactor Command certificate ID.
 - `certificate_pem` (String) PEM formatted certificate
-- `certificate_template` (String) Short name of the certificate template the certificate was issued from. Ex: Server Authentication
+- `certificate_template` (String) Short name of the certificate template the certificate was issued from, for example `2yrWebServer`.
 - `command_request_id` (Number) ID of the Keyfactor Command certificate request (enrollment request) that issued this certificate, from the certificate record's `CertRequestId`. Null when Command reports no request ID.
 - `common_name` (String) Subject common name (CN) of the certificate.
 - `country` (String) Subject country of the certificate

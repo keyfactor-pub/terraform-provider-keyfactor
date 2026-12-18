@@ -193,26 +193,35 @@ For full information on enrollment patterns view the [product documentation](htt
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			// template/associated_roles/certificate_authorities are read-only
-			// (server-derived, nothing for a user to set), but MUST declare
-			// Optional in addition to Computed, matching every other nested
-			// attribute in this schema (policies, regexes, metadata_fields,
-			// defaults, enrollment_fields all already do). Reproduced live
-			// against kfclab: a Computed-only (no Optional) nested attribute
-			// with no prior Terraform state (first create) plans to an
-			// explicit Null -- not "(known after apply)" -- so when Create()'s
-			// real API response later populates it with actual data, Terraform
-			// rejects the apply with "Provider produced inconsistent result
-			// after apply: .template: was null, but now <object>" (same for
-			// .associated_roles). Adding Optional makes this attribute plan
-			// exactly like every sibling Optional+Computed attribute here:
-			// "(known after apply)" pre-apply, resolved to the real value
-			// post-apply -- no user-facing behavior changes since nothing
-			// about Create()/Update() ever reads these fields from the plan.
+			// objects Command expands from their input ("driver") attributes
+			// template_id / associated_role_names / certificate_authority_ids,
+			// so they are Computed-only. Each uses followsDriverModifier: with
+			// no prior state (create, or the create half of a replace) it
+			// leaves the framework's Unknown in place, so the object plans as
+			// "(known after apply)" and Create()'s response-derived value is
+			// consistent with the plan. On update it carries the prior state
+			// forward unless the driver changes.
+			//
+			// History: these were once Computed-only with useStateOrNullModifier
+			// and failed live with "was null, but now <object>"; Optional was
+			// added as a workaround. Optional does not change how they plan.
+			// On a create the framework passes a nil AttributeState, so no
+			// modifier touches the Unknown. The null comes from
+			// useStateOrNullModifier when a resource that already has state
+			// holds a null object (for example after an earlier failed or
+			// partial apply): the modifier copies that null into the plan,
+			// and Update() writes the object Command returns. followsDriverModifier
+			// leaves the plan Unknown when the prior value is null. See
+			// resource_keyfactor_enrollment_pattern_readonly_objects_unit_test.go.
 			"template": {
-				Optional:      true,
-				Computed:      true,
-				Description:   "Read-only in practice: the certificate template Command reports for the enrollment pattern, refreshed from Command on every read. Set `template_id` to choose the template and leave this attribute out of configuration. It is declared Optional only so that a new pattern plans it as known after apply. The provider never sends it to Command, and Terraform rejects a value for any of its nested attributes, which are read-only.",
-				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
+				Computed:    true,
+				Description: "Read-only. The certificate template Command reports for the enrollment pattern, refreshed from Command on every read. Set it with `template_id`.",
+				PlanModifiers: []tfsdk.AttributePlanModifier{
+					followsDriverModifier[types.Int64]{
+						driverPath:  path.Root("template_id"),
+						description: "Uses the prior state value unless template_id is changing this apply, in which case this attribute is left unknown so it can be recomputed from the server's response.",
+					},
+				},
 				Attributes: tfsdk.SingleNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"id":                   {Type: types.Int64Type, Computed: true, Description: "Keyfactor Command ID of the certificate template."},
@@ -262,12 +271,10 @@ For full information on enrollment patterns view the [product documentation](htt
 				Description:   "Names of the security roles associated with the enrollment pattern. Only users holding one of these roles will be able to use the enrollment pattern if use_ad_permissions is false. Modeled as a set (not a list): Command's create/update/GetById responses only ever echo this back as the expanded associated_roles objects, never as a flat name list, and don't guarantee that expansion preserves submission order -- a set's membership-based equality means this attribute is safely re-derived from associated_roles on every refresh (detecting drift from changes made outside Terraform) without risking a spurious reordering diff.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 			},
-			// Optional required alongside Computed -- see the comment on
-			// "template" above.
+			// Computed-only -- see the comment on "template" above.
 			"associated_roles": {
-				Optional:    true,
 				Computed:    true,
-				Description: "Read-only in practice: the security roles (ID and name) Command reports for the enrollment pattern, refreshed from Command on every read. Set `associated_role_names` (or use `keyfactor_enrollment_pattern_role_binding`) to manage roles and leave this attribute out of configuration. It is declared Optional only so that a new pattern plans it as known after apply. The provider never sends it to Command, and Terraform rejects a value for any of its nested attributes, which are read-only.",
+				Description: "Read-only. The security roles (ID and name) Command reports for the enrollment pattern, refreshed from Command on every read. Set them with `associated_role_names` (or manage them with `keyfactor_enrollment_pattern_role_binding`).",
 				// followsDriverModifier, not
 				// tfsdk.UseStateForUnknown(): this mirror must NOT be pinned
 				// to its stale prior membership when associated_role_names
@@ -300,12 +307,10 @@ For full information on enrollment patterns view the [product documentation](htt
 				Description:   "IDs of the certificate authorities to which the enrollment pattern is restricted, if applicable (see restrict_cas). Modeled as a set (not a list) because Command doesn't guarantee the order it returns them in; the value is re-derived from certificate_authorities on every refresh, so out-of-band changes may show up as drift.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 			},
-			// Optional required alongside Computed -- see the comment on
-			// "template" above.
+			// Computed-only -- see the comment on "template" above.
 			"certificate_authorities": {
-				Optional:    true,
 				Computed:    true,
-				Description: "Read-only in practice: the certificate authorities Command reports the enrollment pattern is restricted to, refreshed from Command on every read. Set `certificate_authority_ids` (with `restrict_cas = true`) to manage them and leave this attribute out of configuration. It is declared Optional only so that a new pattern plans it as known after apply. The provider never sends it to Command, and Terraform rejects a value for any of its nested attributes, which are read-only.",
+				Description: "Read-only. The certificate authorities Command reports the enrollment pattern is restricted to, refreshed from Command on every read. Set them with `certificate_authority_ids` (with `restrict_cas = true`).",
 				// followsDriverModifier -- see
 				// the identical rationale on associated_roles above,
 				// mirrored here for certificate_authority_ids. T is
@@ -343,11 +348,9 @@ For full information on enrollment patterns view the [product documentation](htt
 					map[string]tfsdk.Attribute{
 						"subject_part": {Type: types.StringType, Required: true, Description: "Subject part the regex applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`)."},
 						"regex": {
-							Description:   "Regular expression that the value of the subject part must match.",
-							Type:          types.StringType,
-							Optional:      true,
-							Computed:      true,
-							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
+							Description: "Regular expression that the value of the subject part must match.",
+							Type:        types.StringType,
+							Required:    true,
 						},
 						"error": {
 							Description:   "Error message shown when the value does not match the regex.",

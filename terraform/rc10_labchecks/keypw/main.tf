@@ -1,6 +1,9 @@
-# Check A: key_password convergence when Command cannot recover the keystore.
-# Both certificates are CSR-enrolled (Command holds no private key) with certificate_format = "PFX", so any
-# keystore recovery with a new key_password fails and the provider must warn once and then converge.
+# Check A: key_password convergence.
+# Intended: a certificate whose keystore Command cannot recover (template KeyRetention None, or CSR-enrolled with
+# certificate_format = "PFX"), so changing key_password gives the "Certificate keystore not refreshed" warning once.
+# Neither exists on kfclab: every template retains keys, and the provider rejects key_password and
+# certificate_format = "PFX" on a CSR enrollment. So these are PFX enrollments whose key IS recoverable: the
+# check is that key_password changes (and key_password added later) converge to "No changes", warning or not.
 #   cert "a":    key_password set at create (kp_a), then changed
 #   cert "late": created without key_password, key_password added later (kp_late)
 
@@ -21,39 +24,20 @@ variable "kp_late" {
   sensitive = true
 }
 
-resource "tls_private_key" "a" {
-  algorithm = "RSA"
-  rsa_bits  = 2048
-}
-resource "tls_cert_request" "a" {
-  private_key_pem = tls_private_key.a.private_key_pem
-  subject {
-    common_name = "tf-${var.run_id}-kp-a.example.com"
-  }
-}
-resource "tls_private_key" "late" {
-  algorithm = "RSA"
-  rsa_bits  = 2048
-}
-resource "tls_cert_request" "late" {
-  private_key_pem = tls_private_key.late.private_key_pem
-  subject {
-    common_name = "tf-${var.run_id}-kp-late.example.com"
-  }
-}
-
 resource "keyfactor_certificate" "a" {
+  common_name                    = "tf-${var.run_id}-kp-a.example.com"
   certificate_authority          = var.certificate_authority
   certificate_enrollment_pattern = var.certificate_enrollment_pattern
-  csr                            = tls_cert_request.a.cert_request_pem
+  use_cn_as_friendly_name        = false
   certificate_format             = "PFX"
   key_password                   = var.kp_a
 }
 
 resource "keyfactor_certificate" "late" {
+  common_name                    = "tf-${var.run_id}-kp-late.example.com"
   certificate_authority          = var.certificate_authority
   certificate_enrollment_pattern = var.certificate_enrollment_pattern
-  csr                            = tls_cert_request.late.cert_request_pem
+  use_cn_as_friendly_name        = false
   certificate_format             = "PFX"
   key_password                   = var.kp_late
 }

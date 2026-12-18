@@ -12,6 +12,7 @@ resource "keyfactor_certificate" "c" {
   common_name                    = "tf-${var.run_id}-deploy-gone.example.com"
   certificate_authority          = var.certificate_authority
   certificate_enrollment_pattern = var.certificate_enrollment_pattern
+  use_cn_as_friendly_name        = false
 }
 
 resource "keyfactor_certificate_deployment" "d" {

@@ -2,7 +2,7 @@
 ##
 ## Throwaway lab checks for the v2.10 rc10 review fixes. NOT part of the harness (not in DEMOS).
 ## Every scenario has its own Terraform state in a subdirectory:
-##   keypw/         check A: key_password convergence (CSR-enrolled, certificate_format = PFX, no recoverable key)
+##   keypw/         check A: key_password convergence (PFX enrollment, certificate_format = PFX; see keypw/main.tf)
 ##   cert404/       cert 404: certificate deleted outside Terraform, with and without collection_id
 ##   ep_nested/     check B: enrollment pattern nested lists (var.step 1..5, see main.tf)
 ##   deploy_store/  check F: throwaway K8S JKS store (own state)

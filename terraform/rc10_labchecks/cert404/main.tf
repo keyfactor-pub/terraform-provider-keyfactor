@@ -19,6 +19,7 @@ resource "keyfactor_certificate" "plain" {
   common_name                    = "tf-${var.run_id}-404-plain.example.com"
   certificate_authority          = var.certificate_authority
   certificate_enrollment_pattern = var.certificate_enrollment_pattern
+  use_cn_as_friendly_name        = false
 }
 
 resource "keyfactor_certificate_collection" "scope" {
@@ -34,6 +35,7 @@ resource "keyfactor_certificate" "scoped" {
   common_name                    = "tf-${var.run_id}-404-scoped.example.com"
   certificate_authority          = var.certificate_authority
   certificate_enrollment_pattern = var.certificate_enrollment_pattern
+  use_cn_as_friendly_name        = false
   collection_id                  = keyfactor_certificate_collection.scope[0].id
 }
 

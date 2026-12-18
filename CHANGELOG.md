@@ -11,7 +11,7 @@
 
 ## Known limitations
 
-- **A `keyfactor_template_role_binding` apply clears template settings the provider cannot carry.** Every `Create`, `Update` and `Delete` sends a full `PUT /Templates`, and Command clears any field the request omits. The legacy template model this resource uses has no `CertificateCleanupEnabled`, `TimeAfterExpiration`, `TimeAfterExpirationUnits`, `DeleteWithArchivedKey`, `AllowOneClickRenewals` or `TemplateDefaults` field, so they are not sent and Command clears them; on Command 25.5.1, a binding apply changed a template's `AllowOneClickRenewals` from `true` to `false`. If a template needs those settings, re-apply them after a binding change. The resource description and its deprecation warning now say this. Moving the resource to the newer SDK template model, which has those fields, would fix it.
+- **A `keyfactor_template_role_binding` apply omits template settings the provider cannot carry, and Command may clear them.** Every `Create`, `Update` and `Delete` sends a full `PUT /Templates`. The legacy template model this resource uses has no `CertificateCleanupEnabled`, `TimeAfterExpiration`, `TimeAfterExpirationUnits`, `DeleteWithArchivedKey`, `AllowOneClickRenewals` or `TemplateDefaults` field, so they are omitted from that PUT, and Command's PUT Templates documentation says omitted fields are cleared. On Command 25.5.1 this was observed for `AllowOneClickRenewals` (`true` to `false`). If a template needs those settings, re-apply them after a binding change. The resource description and its deprecation warning now say this. Moving the resource to the newer SDK template model, which has those fields, would fix it.
 
 ## Known limitations (Command 26)
 

@@ -3258,6 +3258,31 @@ func hasAPIErrors(
 	return false
 }
 
+// certificateRecordUnavailable reports whether there is no certificate record to go on with, after a
+// GetCertificateContext call: the read failed (hasAPIErrors has added that error), or Command answered without
+// a record (an error is added for that). The caller returns when it is true; carrying on would try to recover or
+// download a certificate that was never read, adding errors that hide the real one, and would dereference the
+// missing record.
+func certificateRecordUnavailable(
+	ctx context.Context,
+	certGetResp *api.GetCertificateResponse,
+	apiErr error,
+	certID string,
+	diags *diag.Diagnostics,
+) bool {
+	if hasAPIErrors(ctx, apiErr, certID, diags) {
+		return true
+	}
+	if certGetResp == nil {
+		diags.AddError(
+			ERR_SUMMARY_CERTIFICATE_RESOURCE_READ,
+			fmt.Sprintf("Could not retrieve certificate '%s' from Keyfactor Command: the API returned an empty response.", certID),
+		)
+		return true
+	}
+	return false
+}
+
 // notFoundStatusCodePattern matches a standalone "404" status-code token
 // (e.g. the leading "404" in "404 - Unknown error connecting to Keyfactor
 // ..."). Word boundaries prevent it from matching "404" when it's merely a
@@ -4283,6 +4308,12 @@ func getSecurityPermissionSetByName(
 				break
 			}
 		}
+	}
+
+	// Id is an optional field of the response. The caller needs it (it becomes the data source's id), so a
+	// match that carries none is an error rather than a nil dereference here or in the caller.
+	if model.Id == nil {
+		return nil, fmt.Errorf("permission set %q was found but Keyfactor Command returned it without an ID", permissionSetName)
 	}
 
 	tflog.Debug(ctx, fmt.Sprintf("Found permission set with matching name %s. ID: %s", permissionSetName, *model.Id))

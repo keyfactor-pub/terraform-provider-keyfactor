@@ -1065,6 +1065,41 @@ func ownerRoleNameForRead(serverOwnerRoleName string, priorOwnerRoleName types.S
 	return types.String{Null: true}
 }
 
+// requestIDForRead is the command_request_id Read stores: the request ID Command reports for the certificate, or
+// the value already in state when Command reports none (an unset request ID is 0, and 0 is never a real one), so
+// a refresh keeps what Create or ImportState stored. When neither has one it is 0, the value a certificate without
+// a request ID has always had here (and what a PFX enrollment stores), never null: UseStateForUnknown does not
+// carry a null value forward, so every plan that changes something else would show it as "(known after apply)"
+// (Command 26.2.2 reports no request ID for any certificate). Read used to leave the attribute out of its result,
+// which replaced a real request ID with 0 on the first refresh.
+func requestIDForRead(certGetResp *api.GetCertificateResponse, prior types.Int64) types.Int64 {
+	if certGetResp != nil && certGetResp.CertRequestId > 0 {
+		return types.Int64{Value: int64(certGetResp.CertRequestId)}
+	}
+	if prior.Unknown || prior.Null {
+		return types.Int64{Value: 0}
+	}
+	return prior
+}
+
+// requestIDFromPlanOrRecord is the command_request_id Update stores. An update never changes the certificate's
+// request ID, and the plan carries the one in state (UseStateForUnknown), so a known planned value is stored as
+// it is: Terraform rejects an apply that stores anything else. A plan with nothing to carry (no request ID in
+// state) leaves it unknown, and an unknown value must never reach the state, so it is learned from the certificate
+// record Update has just read, as Read does.
+func requestIDFromPlanOrRecord(plan types.Int64, certGetResp *api.GetCertificateResponse, state types.Int64) types.Int64 {
+	if !plan.Unknown {
+		return plan
+	}
+	return requestIDForRead(certGetResp, state)
+}
+
+// requestIDFromEnrollment is the command_request_id stored for a new certificate: the request ID of the
+// enrollment, or 0 when the response carried none (as a PFX enrollment stores it; see requestIDForRead).
+func requestIDFromEnrollment(requestID int) types.Int64 {
+	return types.Int64{Value: int64(requestID)}
+}
+
 func (r resourceCommandCertificate) Read(
 	ctx context.Context,
 	request tfsdk.ReadResourceRequest,
@@ -1099,8 +1134,12 @@ func (r resourceCommandCertificate) Read(
 
 	// Fetch certificate context
 	certGetResp, apiErr := r.p.client.GetCertificateContext(apiArgs)
-	if hasAPIErrors(ctx, apiErr, state.ID.Value, &response.Diagnostics) {
-		tflog.Warn(ctx, fmt.Sprintf("Failed to retrieve certificate from GET /Certificates/%d", certificateID))
+	if certificateRecordUnavailable(ctx, certGetResp, apiErr, state.ID.Value, &response.Diagnostics) {
+		// The error is recorded. Stop here, leaving the state as it was: nothing was read, so there is no
+		// certificate to recover or download, and carrying on only added errors that hid the real one (and
+		// sent certificate ID 0 to the client when the id is not a number).
+		tflog.Warn(ctx, fmt.Sprintf("Failed to retrieve certificate from GET /Certificates/%s", state.ID.Value))
+		return
 	}
 
 	// certificate_format is not case-sensitive and is stored as it was written ("pfx"), so the value is
@@ -1403,6 +1442,7 @@ func (r resourceCommandCertificate) Read(
 		//CertificateTemplate: types.String{Value: templateName, Null: isNullString(templateName)},
 		Metadata:          metadata,
 		CertificateId:     types.Int64{Value: int64(certificateID), Null: isNullId(certificateID)},
+		RequestId:         requestIDForRead(certGetResp, state.RequestId),
 		ExpiryWarningDays: state.ExpiryWarningDays,
 		IsExpired: types.Bool{
 			Value: expired,
@@ -1856,6 +1896,7 @@ func (r resourceCommandCertificate) Update(
 			KeyPassword:          plan.KeyPassword,
 			EnrollmentPassword:   state.EnrollmentPassword,
 			CertificateId:        state.CertificateId,
+			RequestId:            requestIDFromPlanOrRecord(plan.RequestId, certGetResp, state.RequestId),
 			CertificateAuthority: knownStringFromPlan(plan.CertificateAuthority),
 			CertificateTemplate:  plan.CertificateTemplate,
 			Metadata:             knownMetadataFromPlan(plan.Metadata),
@@ -1984,6 +2025,7 @@ func (r resourceCommandCertificate) Update(
 			KeyPassword:          plan.KeyPassword,
 			EnrollmentPassword:   state.EnrollmentPassword,
 			CertificateId:        state.CertificateId,
+			RequestId:            requestIDFromPlanOrRecord(plan.RequestId, certGetResp, state.RequestId),
 			CertificateAuthority: state.CertificateAuthority,
 			CertificateTemplate:  plan.CertificateTemplate,
 			Metadata:             knownMetadataFromPlan(plan.Metadata),
@@ -2321,11 +2363,15 @@ func (r resourceCommandCertificate) ImportState(
 
 	// Fetch certificate context
 	certGetResp, apiErr := r.p.client.GetCertificateContext(apiArgs)
-	if hasAPIErrors(ctx, apiErr, state.ID.Value, &response.Diagnostics) {
-		tflog.Warn(ctx, fmt.Sprintf("Failed to retrieve certificate from GET /Certificates/%s", state.ID.Value))
+	// (state is a fresh, empty model here, so the id to report is the one being imported.)
+	if certificateRecordUnavailable(ctx, certGetResp, apiErr, certificateId, &response.Diagnostics) {
+		// The error is recorded. Stop here: nothing was read, so there is nothing to recover or download, and
+		// carrying on added errors that hid the real one and could dereference the missing record below.
+		tflog.Warn(ctx, fmt.Sprintf("Failed to retrieve certificate from GET /Certificates/%s", certificateId))
+		return
 	}
 
-	tflog.Info(ctx, fmt.Sprintf("Attempting to retrieve certificate '%s' from Keyfactor Command.", state.ID.Value))
+	tflog.Info(ctx, fmt.Sprintf("Attempting to retrieve certificate '%s' from Keyfactor Command.", certificateId))
 
 	var (
 		leafPEM          string
@@ -2392,16 +2438,17 @@ func (r resourceCommandCertificate) ImportState(
 		requestId     int
 	)
 
-	// The owner is part of the certificate record, whichever way the PEM was obtained: it used to be read only
-	// when the PEM had to be encoded from the record below, so an import that recovered the certificate (the
-	// usual case) imported no owner, and only the refresh that follows an import filled it in.
+	// The owner and the request ID are part of the certificate record, whichever way the PEM was obtained: they
+	// used to be read only when the PEM had to be encoded from the record below, so an import that recovered or
+	// downloaded the certificate (the usual case) imported neither, and only the refresh that follows an import
+	// filled the owner in. (Read does not refresh command_request_id, so it stayed empty until the next apply.)
 	if certGetResp != nil {
 		ownerRoleName = certGetResp.OwnerRoleName
+		requestId = certGetResp.CertRequestId
 	}
 
 	// Handle leaf PEM encoding for certificates without private keys
 	if certGetResp != nil && leafPEM == "" {
-		requestId = certGetResp.CertRequestId
 		leafPEM, _ = encodeCertificate(ctx, certGetResp.ContentBytes, certGetResp.Id)
 	} else if rawData != nil && leafPEM == "" {
 		leafPEM, _ = encodeCertificate(ctx, rawData, certGetResp.Id)
@@ -4110,6 +4157,7 @@ func (r resourceCommandCertificate) enrollCSR(
 		EnrollmentPassword:   types.String{Null: true}, // Null because CSR enrollment does not provide an enrollment password
 		CertificateAuthority: knownStringFromPlan(plan.CertificateAuthority),
 		CertificateId:        types.Int64{Value: int64(enrollResponse.CertificateInformation.KeyfactorID)},
+		RequestId:            requestIDFromEnrollment(enrollResponse.CertificateInformation.KeyfactorRequestID),
 		CertificateTemplate:  plan.CertificateTemplate,
 		Metadata:             knownMetadataFromPlan(plan.Metadata),
 		CollectionId:         plan.CollectionId,

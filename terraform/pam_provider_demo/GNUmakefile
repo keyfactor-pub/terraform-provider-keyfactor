@@ -12,6 +12,9 @@
 
 include ../demo-common.mk
 
+# Evidence directory of lab-oob-clear-params-check (mode 700; override on the command line).
+OOB_DIR ?= /tmp/pam_provider_demo.oob
+
 # Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
 DRIFT_PLAN_ARGS   = -var="suffix=$(SUFFIX)"
 
@@ -88,5 +91,38 @@ lifecycle: terraformrc
 	  $(MAKE) lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy; \
 	fi
 
+PAM_URL = https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/PamProviders
+
+## lab-oob-clear-params-check: Does Command accept param_values = [] (an explicit empty list) on an update, and does the
+##   request reach it? Steps: apply with the three parameter values; read the provider back through the API (parameter
+##   value count); apply with clear_param_values=true and record whether Command accepted it or answered with an error
+##   (the answer is the result, not a failure of this target); read it back again; plan (must be empty after an
+##   accepted clear); ALWAYS destroy at the end. Prints "RESULT:" lines; exits non-zero only if a setup or cleanup step failed.
+lab-oob-clear-params-check:
+	@set -e; umask 077; mkdir -p "$(OOB_DIR)"; chmod 700 "$(OOB_DIR)"; RC=0; \
+	 count_params() { $(LAB_ENV) $(KF_CURL_AUTH) \
+	   curl -s $$CURL_TLS "$(PAM_URL)/$$1" -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" -K "$$KFCFG" \
+	     | jq -c '{Id, Name, ParamValueCount: ((.ProviderTypeParamValues // []) | length)}'; }; \
+	 echo "==> [1/6] apply with the three parameter values"; \
+	 $(LAB_ENV) $(UNSET_BASIC) $(TF) apply -auto-approve -no-color -input=false -var="suffix=$(SUFFIX)" > "$(OOB_DIR)/apply_params.log" 2>&1 || { echo "FAIL: setup apply failed ($(OOB_DIR)/apply_params.log)"; RC=1; }; \
+	 if [ $$RC -eq 0 ]; then \
+	   PID=$$($(LAB_ENV) $(UNSET_BASIC) $(TF) output -raw pam_provider_id); \
+	   echo "==> [2/6] API read-back before the clear"; echo "    $$(count_params $$PID)"; \
+	   echo "==> [3/6] apply with param_values = []"; \
+	   if $(LAB_ENV) $(UNSET_BASIC) $(TF) apply -auto-approve -no-color -input=false -var="suffix=$(SUFFIX)" -var="clear_param_values=true" > "$(OOB_DIR)/apply_clear.log" 2>&1; then \
+	     echo "RESULT: Command ACCEPTED param_values = [] (apply succeeded)"; \
+	   else \
+	     echo "RESULT: Command REJECTED param_values = [] (apply failed); the error text:"; sed -n '/^Could not update/,$$p' "$(OOB_DIR)/apply_clear.log" | head -4 | sed 's/^/    /'; \
+	   fi; \
+	   echo "==> [4/6] API read-back after the clear"; echo "    $$(count_params $$PID)"; \
+	   echo "==> [5/6] plan with param_values = []"; \
+	   PRC=0; \
+	   $(LAB_ENV) $(UNSET_BASIC) $(TF) plan -no-color -input=false -detailed-exitcode -var="suffix=$(SUFFIX)" -var="clear_param_values=true" > "$(OOB_DIR)/plan_clear.log" 2>&1 || PRC=$$?; \
+	   echo "    plan exit $$PRC (0 = no changes, 2 = changes); $(OOB_DIR)/plan_clear.log"; \
+	 fi; \
+	 echo "==> [6/6] destroy"; \
+	 $(LAB_ENV) $(UNSET_BASIC) $(TF) destroy -auto-approve -no-color -input=false -var="suffix=$(SUFFIX)" > "$(OOB_DIR)/destroy.log" 2>&1 || { echo "FAIL: destroy failed ($(OOB_DIR)/destroy.log)"; RC=1; }; \
+	 exit $$RC
+
 .PHONY: build init validate plan apply import-all post-import-check reconcile drift-check destroy clean all \
-        lab-plan lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy lifecycle
+        lab-plan lab-apply lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy lifecycle lab-oob-clear-params-check

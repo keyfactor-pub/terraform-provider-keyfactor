@@ -38,7 +38,8 @@ resource "keyfactor_pam_provider" "demo" {
   provider_type_id = data.keyfactor_pam_provider_type.vault.id
   remote           = false
 
-  param_values = [
+  # clear_param_values = true declares an explicit empty list (lab-oob-clear-params-check).
+  param_values = var.clear_param_values ? [] : [
     {
       param_id = data.keyfactor_pam_provider_type.vault.parameters[0].id
       name     = data.keyfactor_pam_provider_type.vault.parameters[0].name

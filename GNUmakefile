@@ -96,6 +96,12 @@ install-githooks:
 test-docs-gate:
 	@scripts/test-docs-gate.sh
 
+## curl-secrets-selftest: Proves no make target or script puts the OAuth client secret or a bearer token on a curl
+##   command line (visible to every local user in `ps`): a static scan plus real api-* targets run against a stub curl.
+##   No network, lab or credentials.
+curl-secrets-selftest:
+	@scripts/curl-secrets-selftest.sh
+
 ## tfdocs-preview: Renders every docs/**/*.md to standalone HTML approximating
 ##   the Terraform Registry presentation, into build/docs-preview/, plus an
 ##   index.html linking every page. Local review aid only -- run after
@@ -635,11 +641,9 @@ api-probe-store-server-password:
 # modified. Usage: make api-list-stores-without-schedule KEYFACTOR_ENV_FILE=<env file>
 api-list-stores-without-schedule:
 	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-list-stores-without-schedule: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
-	@set -a && . $(KEYFACTOR_ENV_FILE) && set +a && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@set -a && . $(KEYFACTOR_ENV_FILE) && set +a && $(KF_API_TOKEN) && \
 	B="https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}" && \
-	get() { curl -sk "$$B/$$1" -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" -H "Authorization: Bearer $$TOKEN"; } && \
+	get() { curl -sk "$$B/$$1" -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" -K "$$KFAUTH"; } && \
 	TYPES=$$(get CertificateStoreTypes | jq -c '[.[] | {key: (.StoreType|tostring), value: .ShortName}] | from_entries') && \
 	AGENTS=$$(get Agents | jq -c '[.[] | {key: .AgentId, value: .ClientMachine}] | from_entries') && \
 	echo "host: $$KEYFACTOR_HOSTNAME" && \
@@ -884,80 +888,66 @@ APP_OVERWRITE ?= false
 
 # Internal helper: get OAuth token from env file
 define get_token
-	. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token')
+	. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN)
 endef
 
 api-list-applications:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Applications" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq .
+		-K "$$KFAUTH" | jq .
 
 api-get-application:
 	@if [ -z "$(APP_ID)" ]; then echo "Usage: make api-get-application APP_ID=<id>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Applications/$(APP_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq .
+		-K "$$KFAUTH" | jq .
 
 api-create-application:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk -w "\nHTTP_STATUS: %{http_code}\n" -X POST \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Applications" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
 		-H "Content-Type: application/json" \
-		-H "Authorization: Bearer $$TOKEN" \
+		-K "$$KFAUTH" \
 		-d "{\"Name\":\"$(APP_NAME)\",\"OverwriteSchedules\":$(APP_OVERWRITE),\"Schedule\":{\"Interval\":{\"Minutes\":$(APP_INTERVAL)}}}" | jq .
 
 api-update-application:
 	@if [ -z "$(APP_ID)" ]; then echo "Usage: make api-update-application APP_ID=<id> [APP_NAME=...] [APP_INTERVAL=...]"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk -w "\nHTTP_STATUS: %{http_code}\n" -X PUT \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Applications" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
 		-H "Content-Type: application/json" \
-		-H "Authorization: Bearer $$TOKEN" \
+		-K "$$KFAUTH" \
 		-d "{\"Id\":$(APP_ID),\"Name\":\"$(APP_NAME)\",\"OverwriteSchedules\":$(APP_OVERWRITE),\"Schedule\":{\"Interval\":{\"Minutes\":$(APP_INTERVAL)}}}" | jq .
 
 api-delete-application:
 	@if [ -z "$(APP_ID)" ]; then echo "Usage: make api-delete-application APP_ID=<id>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk -w "\nHTTP_STATUS: %{http_code}\n" -X DELETE \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Applications/$(APP_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN"
+		-K "$$KFAUTH"
 
 api-options-application:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	echo "--- OPTIONS /Applications ---" && \
 	curl -sk -i -X OPTIONS "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Applications" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" 2>&1 | grep -i "^allow:" && \
+		-K "$$KFAUTH" 2>&1 | grep -i "^allow:" && \
 	echo "--- OPTIONS /Applications/$(APP_ID) ---" && \
 	curl -sk -i -X OPTIONS "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Applications/$(APP_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" 2>&1 | grep -i "^allow:"
+		-K "$$KFAUTH" 2>&1 | grep -i "^allow:"
 
 # ---------------------------------------------------------------------------
 # Certificate Store raw API debugging targets
@@ -971,27 +961,23 @@ CLIENT_MACHINE ?= tf-harness-debug
 CONTAINER_NAME ?= tf-int-app-test
 
 api-create-store-raw:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk -w "\nHTTP_STATUS: %{http_code}\n" -X POST \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateStores" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
 		-H "Content-Type: application/json" \
-		-H "Authorization: Bearer $$TOKEN" \
+		-K "$$KFAUTH" \
 		-d "{\"ClientMachine\":\"$(CLIENT_MACHINE)\",\"Storepath\":\"default/curl-raw-test\",\"CertStoreType\":$(STORE_TYPE_ID),\"ContainerName\":\"$(CONTAINER_NAME)\",\"AgentId\":\"$(AGENT_ID)\",\"Properties\":\"{\\\"KubeSecretType\\\":\\\"tls\\\",\\\"ServerUseSsl\\\":\\\"true\\\"}\",\"ServerUsername\":\"kubeconfig\"}" | jq .
 
 api-delete-store-raw:
 	@if [ -z "$(STORE_ID)" ]; then echo "Usage: make api-delete-store-raw STORE_ID=<guid>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk -w "\nHTTP_STATUS: %{http_code}\n" -X DELETE \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateStores/$(STORE_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN"
+		-K "$$KFAUTH"
 
 # Read-only: GET any Command API path (relative to the API root, query string allowed) and print the body through a jq
 # filter. Meant for looking at one object or at the Swagger document without a throwaway curl. Credentials reach curl
@@ -1059,35 +1045,29 @@ api-send-raw:
 STORE_TYPE_ID ?= 154
 
 api-list-store-types:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateStoreTypes" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq '[.[] | {StoreType, ShortName, Name}]'
+		-K "$$KFAUTH" | jq '[.[] | {StoreType, ShortName, Name}]'
 
 api-get-store-type:
 	@if [ -z "$(STORE_TYPE_ID)" ]; then echo "Usage: make api-get-store-type STORE_TYPE_ID=<id>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateStoreTypes/$(STORE_TYPE_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq '{ShortName, PasswordOptions, Properties: [.Properties[]? | {Name, Required, DefaultValue}], EntryParameters: [.EntryParameters[]? | {Name, Required, DefaultValue}]}'
+		-K "$$KFAUTH" | jq '{ShortName, PasswordOptions, Properties: [.Properties[]? | {Name, Required, DefaultValue}], EntryParameters: [.EntryParameters[]? | {Name, Required, DefaultValue}]}'
 
 # ---------------------------------------------------------------------------
 # Certificate Authority API debugging targets (uses KEYFACTOR_ENV_FILE credentials)
 # Usage examples:
 api-list-agents:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Agents" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq '[.[] | {AgentId, ClientMachine, Status, LastSeen, Capabilities}]'
+		-K "$$KFAUTH" | jq '[.[] | {AgentId, ClientMachine, Status, LastSeen, Capabilities}]'
 
 #   make api-list-cas
 #   make api-get-ca CA_ID=1
@@ -1095,13 +1075,11 @@ api-list-agents:
 CA_ID ?= 1
 
 api-list-cas:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateAuthority" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq .
+		-K "$$KFAUTH" | jq .
 
 ## api-get-ca is hardened via the shared KF_API_GET recipe (see its
 ## definition below, next to KF_API_PUT): unlike the other api-list-*/api-get-*
@@ -1118,24 +1096,20 @@ api-get-ca:
 	$(call KF_API_GET,https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateAuthority/$(CA_ID))
 
 api-list-cas-short:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateAuthority" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq '[.[] | {Id, LogicalName, HostName, CAType, Standalone, Remote}]'
+		-K "$$KFAUTH" | jq '[.[] | {Id, LogicalName, HostName, CAType, Standalone, Remote}]'
 
 ## api-ca-gap-fields: Show the fields missing from the provider for the first CA (UseForEnrollment,
 ##   CertificateCleanupEnabled, DeleteWithArchivedKey, TimeAfterExpiration, TimeAfterExpirationUnits).
 api-ca-gap-fields:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateAuthority/$${CA_ID:-1}" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq '{UseForEnrollment, CertificateCleanupEnabled, DeleteWithArchivedKey, TimeAfterExpiration, TimeAfterExpirationUnits}'
+		-K "$$KFAUTH" | jq '{UseForEnrollment, CertificateCleanupEnabled, DeleteWithArchivedKey, TimeAfterExpiration, TimeAfterExpirationUnits}'
 
 # KF_API_PUT: shared canned recipe for a stdin-body PUT against a Command API
 # endpoint, parameterized on the full target URL ($(1)). api-update-ca and
@@ -1242,35 +1216,29 @@ api-update-ca:
 ## testint-ca-snapshot: Capture current CA state to /tmp/ca_snapshot_<CA_ID>.json.
 ##   Usage: make testint-ca-snapshot [CA_ID=1]
 testint-ca-snapshot:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-KeyfactorAPI}/CertificateAuthority/$(CA_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq . | tee /tmp/ca_snapshot_$(CA_ID).json
+		-K "$$KFAUTH" | jq . | tee /tmp/ca_snapshot_$(CA_ID).json
 	@echo "Snapshot saved to /tmp/ca_snapshot_$(CA_ID).json"
 
 ## testint-ca-diff: Run the CA update test and diff CA state before/after.
 ##   Usage: make testint-ca-diff [CA_ID=1]
 ##   Saves before snapshot to /tmp/ca_before_<CA_ID>.json, after to /tmp/ca_after_<CA_ID>.json.
 testint-ca-diff:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-KeyfactorAPI}/CertificateAuthority/$(CA_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq . > /tmp/ca_before_$(CA_ID).json
+		-K "$$KFAUTH" | jq . > /tmp/ca_before_$(CA_ID).json
 	@echo "Before snapshot saved to /tmp/ca_before_$(CA_ID).json"
 	$(MAKE) testint-run TEST_NAME=TestIntKeyfactorCertificateAuthorityResourceUpdate 2>&1 | tee /tmp/ca_test_output.txt; \
-	. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-KeyfactorAPI}/CertificateAuthority/$(CA_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq . > /tmp/ca_after_$(CA_ID).json
+		-K "$$KFAUTH" | jq . > /tmp/ca_after_$(CA_ID).json
 	@echo "After snapshot saved to /tmp/ca_after_$(CA_ID).json"
 	@echo "=== CA diff (before vs after) ==="
 	@diff /tmp/ca_before_$(CA_ID).json /tmp/ca_after_$(CA_ID).json || true
@@ -1279,12 +1247,10 @@ testint-ca-diff:
 ##   Prints: fields only in GET (read-only), fields only in PUT (write-only), fields in both.
 ##   Useful for identifying provider gaps.
 api-ca-schema-diff:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	JQ_FILTER=$$'(.components.schemas["Keyfactor.Web.KeyfactorApi.Models.CertificateAuthorities.CertificateAuthorityResponse"].properties | keys) as $$get | (.components.schemas["Keyfactor.Web.KeyfactorApi.Models.CertificateAuthorities.CertificateAuthorityRequest"].properties | keys) as $$put | {"GET_only_readonly": [$$get[] | select(. as $$k | $$put | index($$k) | not)], "PUT_only_writeonly": [$$put[] | select(. as $$k | $$get | index($$k) | not)], "in_both": [$$get[] | select(. as $$k | $$put | index($$k))]}' && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/swagger/v1/swagger.json" \
-		-H "Authorization: Bearer $$TOKEN" | jq "$$JQ_FILTER"
+		-K "$$KFAUTH" | jq "$$JQ_FILTER"
 
 # ---------------------------------------------------------------------------
 # PAM Providers API debugging targets (uses KEYFACTOR_ENV_FILE credentials)
@@ -1302,84 +1268,68 @@ PAM_NAME ?= test-pam-provider
 PAM_TYPE_GUID ?=
 
 api-list-pam-providers:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/PamProviders" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq .
+		-K "$$KFAUTH" | jq .
 
 api-get-pam-provider:
 	@if [ -z "$(PAM_ID)" ]; then echo "Usage: make api-get-pam-provider PAM_ID=<id>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/PamProviders/$(PAM_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq .
+		-K "$$KFAUTH" | jq .
 
 api-delete-pam-provider:
 	@if [ -z "$(PAM_ID)" ]; then echo "Usage: make api-delete-pam-provider PAM_ID=<id>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk -w "\nHTTP_STATUS: %{http_code}\n" -X DELETE \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/PamProviders/$(PAM_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN"
+		-K "$$KFAUTH"
 
 api-list-pam-provider-types:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/PamProviders/Types" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq .
+		-K "$$KFAUTH" | jq .
 
 api-get-pam-provider-type:
 	@if [ -z "$(PAM_TYPE_ID)" ]; then echo "Usage: make api-get-pam-provider-type PAM_TYPE_ID=<guid>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/PamProviders/Types/$(PAM_TYPE_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq .
+		-K "$$KFAUTH" | jq .
 
 api-delete-pam-provider-type:
 	@if [ -z "$(PAM_TYPE_ID)" ]; then echo "Usage: make api-delete-pam-provider-type PAM_TYPE_ID=<guid>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk -w "\nHTTP_STATUS: %{http_code}\n" -X DELETE \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/PamProviders/Types/$(PAM_TYPE_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN"
+		-K "$$KFAUTH"
 
 TEMPLATE_ID ?= 1
 
 api-list-templates:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Templates" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq .
+		-K "$$KFAUTH" | jq .
 
 api-get-template:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Templates/$(TEMPLATE_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq .
+		-K "$$KFAUTH" | jq .
 
 # api-update-template: PUT /Templates with a raw JSON body (UpdateTemplateArg
 #   shape) piped via stdin -- mirrors api-update-ca via the shared KF_API_PUT
@@ -1404,50 +1354,44 @@ CERT_PASSWORD ?= Tftest123456
 CERT_QUERY ?=
 
 api-list-certs:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	QUERY="pq.returnLimit=10&pq.sortAscending=0&pq.includeParameters=IncludeHasPrivateKey"; \
 	if [ -n "$(CERT_QUERY)" ]; then QUERY="$$QUERY&pq.queryString=$(CERT_QUERY)"; fi; \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Certificates?$$QUERY" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq '[.[] | {Id, IssuedCN, Thumbprint, HasPrivateKey}]'
+		-K "$$KFAUTH" | jq '[.[] | {Id, IssuedCN, Thumbprint, HasPrivateKey}]'
 
 api-get-cert:
 	@if [ -z "$(CERT_ID)" ]; then echo "Usage: make api-get-cert CERT_ID=<id>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Certificates/$(CERT_ID)?IncludeHasPrivateKey=true&IncludeMetadata=true" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq .
+		-K "$$KFAUTH" | jq .
 
 api-download-cert:
 	@if [ -z "$(CERT_ID)" ]; then echo "Usage: make api-download-cert CERT_ID=<id>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk -w "\nHTTP_STATUS: %{http_code}\n" -X POST \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Certificates/Download" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
 		-H "x-certificateformat: P7B" \
 		-H "Content-Type: application/json" \
-		-H "Authorization: Bearer $$TOKEN" \
+		-K "$$KFAUTH" \
 		-d "{\"CertID\": $(CERT_ID), \"IncludeChain\": true}" | head -200
 
 api-inspect-cert-download:
 	@if [ -z "$(CERT_ID)" ]; then echo "Usage: make api-inspect-cert-download CERT_ID=<id>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	RESP=$$(curl -sk -X POST \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Certificates/Download" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
 		-H "x-certificateformat: P7B" \
 		-H "Content-Type: application/json" \
-		-H "Authorization: Bearer $$TOKEN" \
+		-K "$$KFAUTH" \
 		-d "{\"CertID\": $(CERT_ID), \"IncludeChain\": true}") && \
 	B64=$$(echo "$$RESP" | jq -r '.Content // empty') && \
 	if [ -z "$$B64" ] || [ "$$B64" = "null" ]; then echo "No Content field. Full response:"; echo "$$RESP" | jq .; exit 1; fi && \
@@ -1461,40 +1405,36 @@ api-inspect-cert-download:
 
 api-recover-cert:
 	@if [ -z "$(CERT_ID)" ]; then echo "Usage: make api-recover-cert CERT_ID=<id>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk -w "\nHTTP_STATUS: %{http_code}\n" -X POST \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Certificates/Recover" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
 		-H "Content-Type: application/json" \
-		-H "Authorization: Bearer $$TOKEN" \
+		-K "$$KFAUTH" \
 		-d '{"CertID": $(CERT_ID), "Password": "$(CERT_PASSWORD)", "IncludeChain": true}' | head -200
 
 api-recover-cert-pfx:
 	@if [ -z "$(CERT_ID)" ]; then echo "Usage: make api-recover-cert-pfx CERT_ID=<id>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk -w "\nHTTP_STATUS: %{http_code}\n" -X POST \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Certificates/Recover" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
 		-H "Content-Type: application/json" \
-		-H "Authorization: Bearer $$TOKEN" \
+		-K "$$KFAUTH" \
 		-d '{"CertID": $(CERT_ID), "Password": "$(CERT_PASSWORD)", "IncludeChain": true, "CertFormat": "PFX"}' | head -200
 
 api-inspect-cert-recover-pfx:
 	@if [ -z "$(CERT_ID)" ]; then echo "Usage: make api-inspect-cert-recover-pfx CERT_ID=<id> [CERT_PASSWORD=Tftest123456]"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	RESP=$$(curl -sk -X POST \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Certificates/Recover" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
 		-H "x-certificateformat: PFX" \
 		-H "Content-Type: application/json" \
-		-H "Authorization: Bearer $$TOKEN" \
+		-K "$$KFAUTH" \
 		-d "{\"CertID\": $(CERT_ID), \"Password\": \"$(CERT_PASSWORD)\", \"IncludeChain\": true}") && \
 	echo "=== JSON keys ===" && echo "$$RESP" | jq 'keys' && \
 	B64=$$(echo "$$RESP" | jq -r '.PFX // .PKCS12Blob // .Content // empty') && \
@@ -1512,15 +1452,13 @@ api-inspect-cert-recover-pfx:
 
 api-recover-cert-pem:
 	@if [ -z "$(CERT_ID)" ]; then echo "Usage: make api-recover-cert-pem CERT_ID=<id>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk -w "\nHTTP_STATUS: %{http_code}\n" -X POST \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Certificates/Recover" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
 		-H "Content-Type: application/json" \
-		-H "Authorization: Bearer $$TOKEN" \
+		-K "$$KFAUTH" \
 		-d '{"CertID": $(CERT_ID), "Password": "$(CERT_PASSWORD)", "IncludeChain": true, "CertFormat": "PEM"}' | head -200
 
 # ---------------------------------------------------------------------------
@@ -1531,23 +1469,19 @@ api-recover-cert-pem:
 EP_ID ?= 1
 
 api-list-enrollment-patterns:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/EnrollmentPatterns" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq .
+		-K "$$KFAUTH" | jq .
 
 api-get-enrollment-pattern:
 	@if [ -z "$(EP_ID)" ]; then echo "Usage: make api-get-enrollment-pattern EP_ID=<id>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/EnrollmentPatterns/$(EP_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq .
+		-K "$$KFAUTH" | jq .
 
 # ---------------------------------------------------------------------------
 # PFX enrollment API targets: raw curl against POST /Enrollment/PFX
@@ -1595,159 +1529,158 @@ P521_OID      := 1.3.132.0.35
 # NOTE: GNU Make $(call) splits on commas so we avoid it; use explicit targets instead.
 _ENROLL_HDR = -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 2" -H "x-certificateformat: PFX" -H "Content-Type: application/json"
 _ENROLL_JQ  = jq '{disposition: .CertificateInformation.RequestDisposition, id: .CertificateInformation.KeyfactorId, msg: .CertificateInformation.DispositionMessage, err: .Message}'
-_TOKEN_CMD  = curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" -d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" | jq -r '.access_token'
 
 # --- RSA ---
 api-enroll-pfx-rsa-2048:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"RSA\",\"KeyLength\":2048,\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-rsa-3072:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"RSA\",\"KeyLength\":3072,\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-rsa-4096:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"RSA\",\"KeyLength\":4096,\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-rsa-8192:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"RSA\",\"KeyLength\":8192,\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-rsa: api-enroll-pfx-rsa-2048
 
 # --- ECC (KeyLength only ; P-256/P-384/P-521 inferred from size) ---
 api-enroll-pfx-ecc-p256:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"ECC\",\"KeyLength\":256,\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-ecc-p384:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"ECC\",\"KeyLength\":384,\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-ecc-p521:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"ECC\",\"KeyLength\":521,\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 # --- ECC (KeyLength + Curve OID both set) ---
 api-enroll-pfx-ecc-p256-both:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"ECC\",\"KeyLength\":256,\"Curve\":\"$(P256_OID)\",\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-ecc-p384-both:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"ECC\",\"KeyLength\":384,\"Curve\":\"$(P384_OID)\",\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-ecc-p521-both:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"ECC\",\"KeyLength\":521,\"Curve\":\"$(P521_OID)\",\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 # --- ECC (Curve OID only, no KeyLength; for comparison/debugging) ---
 api-enroll-pfx-ecc-curve:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"ECC\",\"Curve\":\"$(P256_OID)\",\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-ecc-keylen: api-enroll-pfx-ecc-p256
 
 api-enroll-pfx-ecc-nokey:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"Curve\":\"$(P256_OID)\",\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 # --- Ed25519 / Ed448 (EnrollmentPatternId) ---
 api-enroll-pfx-ed25519:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"Ed25519\",\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-ed448:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"Ed448\",\"KeyLength\":448,\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 # --- Ed25519 / Ed448 (Template name; UI uses this form; compare against EnrollmentPatternId) ---
 ENROLL_TEMPLATE ?= Server_tlsServerAuth-1y
 
 api-enroll-pfx-ed25519-tmpl:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"Template\":\"$(ENROLL_TEMPLATE)\",\"KeyType\":\"Ed25519\",\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-ed448-tmpl:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"Template\":\"$(ENROLL_TEMPLATE)\",\"KeyType\":\"Ed448\",\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 # --- Ed25519 / Ed448 (Template + EnrollmentPatternId both set) ---
 api-enroll-pfx-ed25519-both:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"Template\":\"$(ENROLL_TEMPLATE)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"Ed25519\",\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-ed448-both:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"Template\":\"$(ENROLL_TEMPLATE)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"Ed448\",\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 # --- Ed25519 / Ed448 as AlternativeKeyType (hybrid cert; primary=RSA 2048) ---
 api-enroll-pfx-ed25519-altkey:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"RSA\",\"KeyLength\":2048,\"AlternativeKeyType\":\"Ed25519\",\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-ed448-altkey:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"RSA\",\"KeyLength\":2048,\"AlternativeKeyType\":\"Ed448\",\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 # --- Ed25519 / Ed448 with explicit KeyLength ---
 api-enroll-pfx-ed25519-255:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"Ed25519\",\"KeyLength\":255,\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-ed25519-256:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"Ed25519\",\"KeyLength\":256,\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-ed448-448:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"Ed448\",\"KeyLength\":448,\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 # --- Ed25519 / Ed448 with API version 1 (compare against version 2) ---
 _ENROLL_HDR_V1 = -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" -H "x-certificateformat: PFX" -H "Content-Type: application/json"
 
 api-enroll-pfx-ed25519-v1:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"Ed25519\",\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR_V1) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR_V1) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 api-enroll-pfx-ed448-v1:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	BODY="{\"Subject\":\"CN=$(ENROLL_CN)\",\"CertificateAuthority\":\"$(ENROLL_CA)\",\"EnrollmentPatternId\":$(EP_ID),\"KeyType\":\"Ed448\",\"Password\":\"$(ENROLL_PW)\",\"IncludeChain\":true,\"Timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\"}" && \
-	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR_V1) -H "Authorization: Bearer $$TOKEN" -d "$$BODY" | $(_ENROLL_JQ)
+	curl -sk -X POST "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Enrollment/PFX" $(_ENROLL_HDR_V1) -K "$$KFAUTH" -d "$$BODY" | $(_ENROLL_JQ)
 
 # --- Check key type of any issued cert ---
 api-check-cert-key:
 	@if [ -z "$(CERT_ID)" ]; then echo "Usage: make api-check-cert-key CERT_ID=<id>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$($(_TOKEN_CMD)) && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Certificates/$(CERT_ID)?IncludeHasPrivateKey=true" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" \
+		-K "$$KFAUTH" \
 		| jq '{Id, IssuedCN, KeyAlgorithm, KeySizeInBits, Curve}'
 
 # Certificate store targets
@@ -1756,28 +1689,24 @@ api-check-cert-key:
 #   make api-get-cert-store STORE_ID=<guid>      get a specific store by GUID
 STORE_QUERY ?=
 api-list-cert-stores:
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	QUERY="certificateStoreQuery.returnLimit=10"; \
 	if [ -n "$(STORE_QUERY)" ]; then QUERY="$$QUERY&certificateStoreQuery.queryString=$(STORE_QUERY)"; fi; \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateStores?$$QUERY" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq '[.[] | {Id, ClientMachine, Storepath, CertStoreType, Properties}]'
+		-K "$$KFAUTH" | jq '[.[] | {Id, ClientMachine, Storepath, CertStoreType, Properties}]'
 
 api-get-cert-store:
 	@if [ -z "$(STORE_ID)" ]; then echo "Usage: make api-get-cert-store STORE_ID=<guid>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && TOKEN=$$(curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" \
-		-d "grant_type=client_credentials&client_id=$$KEYFACTOR_AUTH_CLIENT_ID&client_secret=$$KEYFACTOR_AUTH_CLIENT_SECRET" \
-		| jq -r '.access_token') && \
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateStores/$(STORE_ID)" \
 		-H "x-keyfactor-requested-with: APIClient" \
 		-H "x-keyfactor-api-version: 1" \
-		-H "Authorization: Bearer $$TOKEN" | jq .
+		-K "$$KFAUTH" | jq .
 
 .PHONY: release-harness release-harness-dev build release install test testacc testunit testunit-record testunit-record-one testunit-record-csr testunit-record-cert-import testunit-record-keytypes testunit-record-keytypes-pfx testunit-record-keytypes-csr testunit-record-application testunit-record-pam-provider testunit-record-pam-provider-type testunit-record-security-identity testunit-record-security-role testunit-record-cert-store-type testunit-record-cert-store-types testunit-record-cert-store-ds-guid testunit-record-agent-ds testunit-record-permission-set testunit-record-oauth-claim testunit-record-oauth-role testunit-record-oauth-role-ds testunit-record-oauth-role-claim-assoc testunit-record-enrollment-pattern testunit-record-application-schedules testunit-record-cert-authority testunit-record-cert-template testunit-record-cert-deploy testunit-record-template-role-binding testunit-record-template-role-binding-import testunit-record-cert-store-import testunit-record-oauth-role-import testunit-record-oauth-role-claim-assoc-import testunit-record-oauth-role-claim-assoc-multi testunit-record-oauth-role-nil testunit-record-oauth-claim-nil testunit-record-all testunit-check testunit-regenerate-synthetic testunit-ca testint testint-check testint-run testint-debug testint-debug-run testint-deploy-regression api-probe-mgmt-job-schedule api-probe-store-schedule-cause api-probe-store-create-cause api-probe-removal-methods api-list-stores-without-schedule testint-pam testint-ca testint-template testint-keytypes-pfx testint-keytypes-csr testint-oauth-access-token testint-ca-snapshot testint-ca-diff testall lint check vet fmtcheck fmt tag setversion vendor vendor-dev showlines api-list-applications api-list-cas api-get-ca api-list-cas-short api-update-ca api-ca-schema-diff api-ca-gap-fields api-get-application api-create-application api-update-application api-delete-application api-options-application api-list-pam-providers api-get-pam-provider api-delete-pam-provider api-list-pam-provider-types api-get-pam-provider-type api-delete-pam-provider-type api-list-templates api-get-template api-update-template api-list-certs api-get-cert api-download-cert api-inspect-cert-download api-recover-cert api-recover-cert-pfx api-inspect-cert-recover-pfx api-recover-cert-pem api-list-enrollment-patterns api-get-enrollment-pattern api-enroll-pfx-rsa api-enroll-pfx-rsa-2048 api-enroll-pfx-rsa-3072 api-enroll-pfx-rsa-4096 api-enroll-pfx-rsa-8192 api-enroll-pfx-ecc-p256 api-enroll-pfx-ecc-p384 api-enroll-pfx-ecc-p521 api-enroll-pfx-ecc-p256-both api-enroll-pfx-ecc-p384-both api-enroll-pfx-ecc-p521-both api-enroll-pfx-ecc-curve api-enroll-pfx-ecc-keylen api-enroll-pfx-ecc-nokey api-enroll-pfx-ed25519 api-enroll-pfx-ed448 api-enroll-pfx-ed25519-tmpl api-enroll-pfx-ed448-tmpl api-enroll-pfx-ed25519-both api-enroll-pfx-ed448-both api-enroll-pfx-ed25519-altkey api-enroll-pfx-ed448-altkey api-enroll-pfx-ed25519-255 api-enroll-pfx-ed25519-256 api-enroll-pfx-ed448-448 api-enroll-pfx-ed25519-v1 api-enroll-pfx-ed448-v1 api-check-cert-key api-list-agents
-.PHONY: tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate
+.PHONY: tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate curl-secrets-selftest
 
 
 # ===========================================================================

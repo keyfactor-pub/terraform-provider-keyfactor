@@ -22,7 +22,7 @@ import (
 // These are ADDITIONS to TestIntKeyfactorCertificateDeployResource, _WithInventory and _BothPaths, which are left
 // unchanged on purpose: they keep proving that the old configurations (none of the new attributes) still work.
 //
-// Lab selection is the usual one (discoverAgent, discoverDeployStoreTypeForAgent), including its environment
+// Lab selection is the deployment tests' usual one (discoverDeployAgent, discoverDeployStoreTypeForAgent), including its environment
 // overrides. On a lab with several agents, pin the one to use:
 //
 //	KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID, KEYFACTOR_CERTIFICATE_STORE_CLIENT_MACHINE,
@@ -75,7 +75,7 @@ type deployIntLab struct {
 func newDeployIntLab(t *testing.T, tag string) *deployIntLab {
 	t.Helper()
 	client := testAccIntegrationPreCheck(t)
-	agentID, clientMachine := discoverAgent(t, client)
+	agentID, clientMachine := discoverDeployAgent(t, client)
 	requireActiveAgent(t, client)
 	storeType := discoverDeployStoreTypeForAgent(t, client, agentID)
 	if !testAccCertStoreCredentialsAvailable(storeType) {

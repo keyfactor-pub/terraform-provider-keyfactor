@@ -252,7 +252,63 @@ lab-oob-useallowed-restore:
 	   echo "    full template GET after restore is IDENTICAL to the pre-check snapshot"; \
 	 else echo "    WARNING: template differs from snapshot after restore: $$(wc -l < $(OOB_DIR)/template_diff.txt) diff lines in $(OOB_DIR)/template_diff.txt"; exit 1; fi
 
-.PHONY: lab-oob-template-get lab-role-replace lab-oob-template-put lab-oob-useallowed-destroy lab-oob-useallowed-count-puts lab-oob-useallowed-restore
+## lab-oob-detach-check: Refresh notices a role detached from the template outside Terraform. Steps: snapshot the
+##   template; apply; PUT the template with the demo role removed from AllowedRequesters (still enforced); `plan` must
+##   warn that the role is no longer attached and plan an in-place update of template_short_names (no replacement);
+##   apply re-attaches the role and the API shows it again; then the same with UseAllowedRequesters=false (role still
+##   listed) when Command accepts that; ALWAYS destroy and restore the snapshot's UseAllowedRequesters/
+##   AllowedRequesters at the end (even if a step failed). Evidence (plans, template JSON) goes to $(OOB_DIR).
+lab-oob-detach-check:
+	@set -e; umask 077; mkdir -p "$(OOB_DIR)"; chmod 700 "$(OOB_DIR)"; RC=0; \
+	 plan_check() { PL="$(OOB_DIR)/plan_$$1.log"; \
+	   $(LAB_ENV) $(UNSET_BASIC) $(TF) plan -no-color -input=false -detailed-exitcode -var="suffix=$(SUFFIX)" > "$$PL" 2>&1; PRC=$$?; \
+	   if [ $$PRC -ne 2 ]; then echo "FAIL: plan after $$1 exited $$PRC, want 2 (changes)"; return 1; fi; \
+	   if ! $(DIAG_GREP) 'is no longer an enforced allowed requester' "$$PL"; then echo "FAIL: plan after $$1 lacks the 'role no longer attached' warning"; return 1; fi; \
+	   if grep -q 'must be replaced' "$$PL"; then echo "FAIL: plan after $$1 replaces something"; return 1; fi; \
+	   if ! grep -qE 'Plan: 0 to add, 1 to change, 0 to destroy' "$$PL"; then echo "FAIL: plan after $$1 is not one in-place change"; return 1; fi; \
+	   echo "    OK ($$1): refresh warned the role is no longer attached, plan = 1 in-place change ($$PL)"; }; \
+	 reattach() { $(LAB_ENV) $(UNSET_BASIC) $(TF) apply -auto-approve -no-color -input=false -var="suffix=$(SUFFIX)" > "$(OOB_DIR)/apply_$$1.log" 2>&1 || return 1; \
+	   if $(MAKE) --no-print-directory lab-oob-template-get | jq -e --arg r "$$ROLE" '.UseAllowedRequesters == true and (.AllowedRequesters | index($$r) != null)' > /dev/null; then \
+	     echo "    OK ($$1): apply re-attached the role (listed and enforced)"; else echo "FAIL: after the apply the role is not listed and enforced"; return 1; fi; }; \
+	 echo "==> [1/7] snapshot template"; \
+	 $(LAB_ENV) $(KF_CURL_AUTH) \
+	 TID=$$(curl -s $$CURL_TLS "$(TPL_URL)" -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" -K "$$KFCFG" \
+	   | jq -r --arg n "$(TEMPLATE_SHORT_NAME)" '[.[] | select(.TemplateName==$$n or .CommonName==$$n)][0].Id'); \
+	 echo "$$TID" > "$(OOB_DIR)/template_id"; \
+	 curl -s $$CURL_TLS "$(TPL_URL)/$$TID" -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" -K "$$KFCFG" > "$(OOB_DIR)/template_before.json"; \
+	 echo "    template id $$TID: UseAllowedRequesters=$$(jq .UseAllowedRequesters $(OOB_DIR)/template_before.json) AllowedRequesters=$$(jq -c .AllowedRequesters $(OOB_DIR)/template_before.json)"; \
+	 echo "==> [2/7] apply binding"; \
+	 $(LAB_ENV) $(UNSET_BASIC) $(TF) apply -auto-approve -no-color -input=false -var="suffix=$(SUFFIX)" > "$(OOB_DIR)/apply_first.log" 2>&1 || RC=$$?; \
+	 if [ $$RC -eq 0 ]; then \
+	   ROLE=$$($(LAB_ENV) $(UNSET_BASIC) $(TF) output -raw role_name); \
+	   $(MAKE) --no-print-directory lab-oob-template-get; \
+	   echo "==> [3/7] out-of-band: PUT the template without role $$ROLE in AllowedRequesters (still enforced)"; \
+	   $(LAB_ENV) $(KF_CURL_AUTH) \
+	   curl -s $$CURL_TLS "$(TPL_URL)/$$TID" -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" -K "$$KFCFG" \
+	     | jq --arg r "$$ROLE" '$(TPL_PUT_FILTER) | .AllowedRequesters = (.AllowedRequesters - [$$r])' > "$(OOB_DIR)/template_put_detach.json"; \
+	   $(MAKE) --no-print-directory lab-oob-template-put PUT_FILE="$(OOB_DIR)/template_put_detach.json" || RC=$$?; \
+	   $(MAKE) --no-print-directory lab-oob-template-get; \
+	   echo "==> [4/7] plan: refresh must notice the detach"; \
+	   plan_check "role removed" || RC=1; \
+	   echo "==> [5/7] apply re-attaches the role"; \
+	   reattach "role removed" || RC=1; \
+	   echo "==> [6/7] out-of-band: PUT UseAllowedRequesters=false (role stays listed)"; \
+	   $(LAB_ENV) $(KF_CURL_AUTH) \
+	   curl -s $$CURL_TLS "$(TPL_URL)/$$TID" -H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" -K "$$KFCFG" \
+	     | jq '$(TPL_PUT_FILTER) | .UseAllowedRequesters = false' > "$(OOB_DIR)/template_put_off.json"; \
+	   $(MAKE) --no-print-directory lab-oob-template-put PUT_FILE="$(OOB_DIR)/template_put_off.json" || RC=$$?; \
+	   if [ "$$($(MAKE) --no-print-directory lab-oob-template-get | jq .UseAllowedRequesters)" = "false" ]; then \
+	     plan_check "enforcement off" || RC=1; \
+	     reattach "enforcement off" || RC=1; \
+	   else echo "    SKIPPED: Command did not accept UseAllowedRequesters=false with the role still listed"; fi; \
+	 else echo "FAIL: apply exited $$RC (see $(OOB_DIR)/apply_first.log)"; fi; \
+	 echo "==> [7/7] destroy and restore the snapshot"; \
+	 $(LAB_ENV) $(UNSET_BASIC) $(TF) destroy -auto-approve -no-color -input=false -var="suffix=$(SUFFIX)" > "$(OOB_DIR)/destroy.log" 2>&1 || RC=$$?; \
+	 $(MAKE) --no-print-directory lab-oob-useallowed-restore || RC=$$?; \
+	 echo "    lab-oob-detach-check exit: $$RC"; \
+	 exit $$RC
+
+.PHONY: lab-oob-template-get lab-role-replace lab-oob-template-put lab-oob-useallowed-destroy lab-oob-useallowed-count-puts lab-oob-useallowed-restore lab-oob-detach-check
 
 ## lab-oob-template-list: List every template's short name, id, UseAllowedRequesters and AllowedRequesters (read-only)
 lab-oob-template-list:

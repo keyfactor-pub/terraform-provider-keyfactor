@@ -429,7 +429,11 @@ func (r dataSourceCertificate) Read(
 	// Fetch certificate context
 	certGetResp, apiErr := r.p.client.GetCertificateContext(apiArgs)
 	if hasAPIErrors(ctx, apiErr, state.ID.Value, &response.Diagnostics) {
+		// hasAPIErrors has recorded the error. Stop here: nothing was read, so there is no certificate to
+		// recover a key for. Carrying on sent certificate ID 0 (an id that is not a number) or an unread id to
+		// the key recovery and added a second, unrelated error that hid the real cause.
 		tflog.Warn(ctx, fmt.Sprintf("Failed to retrieve certificate from GET /Certificates/%d", certificateID))
+		return
 	}
 
 	if certGetResp != nil {

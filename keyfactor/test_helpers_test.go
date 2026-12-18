@@ -758,16 +758,286 @@ func discoverDeployStoreTypeForAgent(t *testing.T, client *api.Client, agentID s
 		return discoverStoreTypeForAgent(t, client, agentID)
 	}
 
-	st, aliasFree, ok := pickStoreTypeWithoutRequiredAlias(deployStoreTypeCandidates(capabilities, *storeTypes))
+	st, usable, ok, notes := pickDeployStoreType(deployStoreTypeCandidates(capabilities, *storeTypes))
+	for _, note := range notes {
+		t.Log(note)
+	}
 	if !ok {
 		t.Logf("No store type matched agent %s capabilities %v, using the regular store type discovery", agentID, capabilities)
 		return discoverStoreTypeForAgent(t, client, agentID)
 	}
-	if !aliasFree {
-		t.Logf("Warning: every store type agent %s supports requires an alias (%s: CustomAliasAllowed=%q); a deployment without an alias will be refused by Command", agentID, st.ShortName, st.CustomAliasAllowed)
+	if !usable {
+		t.Logf("Warning: every store type agent %s supports has a problem for the deployment tests (see above); using %s, and Command will refuse it", agentID, st.ShortName)
 	}
-	t.Logf("Discovered deployment store type %s (CustomAliasAllowed=%q) for agent %s", st.ShortName, st.CustomAliasAllowed, agentID)
+	t.Logf("Discovered deployment store type %s (CustomAliasAllowed=%q, StorePathValue=%q) for agent %s", st.ShortName, st.CustomAliasAllowed, st.StorePathValue, agentID)
 	return st.ShortName
+}
+
+// storeTypeStorePathRestriction says why the test cannot choose the store path of a store of this type, or ""
+// when it can. The store type's own metadata decides: a store type whose StorePathType is Fixed or Multiple
+// Choice, or which carries a StorePathValue (a single required value such as "/" or "n/a", or a list of choices),
+// accepts only those paths; Command refuses any other: "The certificate store 'Storepath' value '/tf-int-test-...'
+// is not valid. Valid values are '/'." A free-form type has no StorePathType (or "Freeform") and no StorePathValue.
+// The tests make each store unique through its path, which a restricted type does not allow, so they do not use one.
+func storeTypeStorePathRestriction(st api.CertificateStoreType) string {
+	pathType := strings.TrimSpace(st.StorePathType)
+	value := strings.TrimSpace(st.StorePathValue)
+	switch strings.ToLower(pathType) {
+	case "", "freeform", "free form", "free-form", "0":
+		if value == "" {
+			return ""
+		}
+	}
+	return fmt.Sprintf("its store path is restricted (StorePathType=%q, StorePathValue=%q), so a test cannot give each store a unique path", pathType, value)
+}
+
+// deployStoreTypeProblems lists why the deployment tests cannot use a store type, from its own metadata: it needs
+// an alias for every entry (the tests deploy without one), it restricts the store path (see
+// storeTypeStorePathRestriction), or it needs credentials testAccCertStoreConfig does not supply. Empty means usable.
+func deployStoreTypeProblems(st api.CertificateStoreType) []string {
+	var problems []string
+	if storeTypeRequiresAlias(st) {
+		problems = append(problems, fmt.Sprintf("it requires an alias (CustomAliasAllowed=%q) and the tests deploy without one", st.CustomAliasAllowed))
+	}
+	if reason := storeTypeStorePathRestriction(st); reason != "" {
+		problems = append(problems, reason)
+	}
+	if storeTypeNeedsCredentialsTestConfigLacks(st) {
+		problems = append(problems, "it needs a store password or server credentials the test config does not supply")
+	}
+	return problems
+}
+
+// pickDeployStoreType chooses the store type for a deployment test from the candidates (in the caller's order).
+// It returns the first candidate without problems (usable true). When every candidate has some, it still returns
+// the least bad one, so the test fails with Command's own message and not with a missing type: the first that only
+// requires an alias, else the first whose store path is free, else the first candidate. ok is false only when
+// there are no candidates. notes say why each candidate with problems was passed over.
+func pickDeployStoreType(candidates []api.CertificateStoreType) (st api.CertificateStoreType, usable, ok bool, notes []string) {
+	if len(candidates) == 0 {
+		return api.CertificateStoreType{}, false, false, nil
+	}
+	var onlyAlias, freePath *api.CertificateStoreType
+	for i, c := range candidates {
+		problems := deployStoreTypeProblems(c)
+		if len(problems) == 0 {
+			return c, true, true, notes
+		}
+		notes = append(notes, fmt.Sprintf("store type %s skipped: %s", c.ShortName, strings.Join(problems, "; ")))
+		if onlyAlias == nil && len(problems) == 1 && storeTypeRequiresAlias(c) {
+			onlyAlias = &candidates[i]
+		}
+		if freePath == nil && storeTypeStorePathRestriction(c) == "" {
+			freePath = &candidates[i]
+		}
+	}
+	switch {
+	case onlyAlias != nil:
+		return *onlyAlias, false, true, notes
+	case freePath != nil:
+		return *freePath, false, true, notes
+	}
+	return candidates[0], false, true, notes
+}
+
+// deployAgentChoice is the agent a deployment test uses and the store type it uses on that agent.
+type deployAgentChoice struct {
+	Agent     api.Agent
+	StoreType api.CertificateStoreType
+	Fresh     bool // the agent checked in within the staleness window (or its LastSeen could not be read)
+}
+
+// pickDeployAgent chooses the orchestrator agent for the deployment tests: an approved agent (Status 2) that
+// manages a store type the tests can use (see deployStoreTypeProblems). The order is fixed by the agents'
+// identity, not by who checked in last: agents seen within maxStale come first, each group ordered by client
+// machine and then agent ID, so two runs against the same lab choose the same agent whichever heartbeat
+// came later. (discoverAgent takes the most recently seen one, which on a lab with two orchestrators picked one
+// or the other from run to run.) notes say why each agent that was not chosen, or was passed over, was not used.
+func pickDeployAgent(agents []api.Agent, storeTypes []api.CertificateStoreType, now time.Time, maxStale time.Duration) (choice deployAgentChoice, ok bool, notes []string) {
+	sorted := sortAgentsByIdentity(agents)
+	describe := describeAgent
+
+	var usable []deployAgentChoice
+	for _, a := range sorted {
+		if a.Status != 2 {
+			notes = append(notes, fmt.Sprintf("%s skipped: not approved (status %d)", describe(a), a.Status))
+			continue
+		}
+		st, typeUsable, found, typeNotes := pickDeployStoreType(deployStoreTypeCandidates(a.Capabilities, storeTypes))
+		if !found || !typeUsable {
+			reason := "none of its capabilities is a known store type"
+			if found {
+				reason = strings.Join(typeNotes, "; ")
+			}
+			notes = append(notes, fmt.Sprintf("%s skipped: no store type the tests can use: %s", describe(a), reason))
+			continue
+		}
+		fresh := agentIsActive(a, now, maxStale)
+		if !fresh {
+			notes = append(notes, fmt.Sprintf("%s last seen %s, longer ago than %s: used only if no active agent can be", describe(a), a.LastSeen, maxStale))
+		}
+		usable = append(usable, deployAgentChoice{Agent: a, StoreType: st, Fresh: fresh})
+	}
+
+	for i, c := range usable {
+		if c.Fresh {
+			choice, ok = c, true
+			usable = append(usable[:i:i], usable[i+1:]...)
+			break
+		}
+	}
+	if !ok && len(usable) > 0 {
+		choice, ok = usable[0], true
+		usable = usable[1:]
+	}
+	for _, c := range usable {
+		notes = append(notes, fmt.Sprintf("%s not used: it can run the tests too, but %s comes first", describe(c.Agent), describe(choice.Agent)))
+	}
+	return choice, ok, notes
+}
+
+// sortAgentsByIdentity returns the agents ordered by client machine and then agent ID: an order that does not
+// change from one run to the next, unlike who checked in last. It is the order every deterministic agent
+// discovery of the integration tests uses (pickDeployAgent, pickAgentWithCapability).
+func sortAgentsByIdentity(agents []api.Agent) []api.Agent {
+	sorted := append([]api.Agent(nil), agents...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].ClientMachine != sorted[j].ClientMachine {
+			return sorted[i].ClientMachine < sorted[j].ClientMachine
+		}
+		return sorted[i].AgentId < sorted[j].AgentId
+	})
+	return sorted
+}
+
+// agentIsActive reports whether the agent checked in within maxStale of now. A LastSeen that cannot be read counts
+// as active, as it does for requireActiveAgent.
+func agentIsActive(a api.Agent, now time.Time, maxStale time.Duration) bool {
+	seen, err := time.Parse(time.RFC3339Nano, a.LastSeen)
+	return err != nil || now.Sub(seen) <= maxStale
+}
+
+func describeAgent(a api.Agent) string {
+	return fmt.Sprintf("agent %s (machine %s)", a.AgentId, a.ClientMachine)
+}
+
+// pickAgentWithCapability chooses the orchestrator agent for a test that needs one capability (a store type it
+// manages), the same way pickDeployAgent chooses: an approved agent (Status 2) whose capabilities include
+// capability, compared without regard to case; agents seen within maxStale first, then by client machine and agent
+// ID, never by who checked in last. ok is false when no approved agent has the capability. notes say why each agent
+// was not used.
+func pickAgentWithCapability(agents []api.Agent, capability string, now time.Time, maxStale time.Duration) (agent api.Agent, ok bool, notes []string) {
+	var capable []api.Agent
+	for _, a := range sortAgentsByIdentity(agents) {
+		if a.Status != 2 {
+			notes = append(notes, fmt.Sprintf("%s skipped: not approved (status %d)", describeAgent(a), a.Status))
+			continue
+		}
+		has := false
+		for _, c := range a.Capabilities {
+			if strings.EqualFold(c, capability) {
+				has = true
+				break
+			}
+		}
+		if !has {
+			notes = append(notes, fmt.Sprintf("%s skipped: no %s capability (capabilities: %v)", describeAgent(a), capability, a.Capabilities))
+			continue
+		}
+		if !agentIsActive(a, now, maxStale) {
+			notes = append(notes, fmt.Sprintf("%s last seen %s, longer ago than %s: used only if no active agent can be", describeAgent(a), a.LastSeen, maxStale))
+		}
+		capable = append(capable, a)
+	}
+
+	for i, a := range capable {
+		if agentIsActive(a, now, maxStale) {
+			agent, ok = a, true
+			capable = append(capable[:i:i], capable[i+1:]...)
+			break
+		}
+	}
+	if !ok && len(capable) > 0 {
+		agent, ok = capable[0], true
+		capable = capable[1:]
+	}
+	for _, a := range capable {
+		notes = append(notes, fmt.Sprintf("%s not used: it has %s too, but %s comes first", describeAgent(a), capability, describeAgent(agent)))
+	}
+	return agent, ok, notes
+}
+
+// discoverAgentWithCapability is discoverAgent for a test that needs an agent managing one particular store type:
+// it picks an approved agent with that capability the same way on every run (see pickAgentWithCapability), logs why
+// each other agent was not used, and skips the test, saying why, only when no approved agent has the capability.
+// The KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID override still wins; a test that needs the capability checks
+// the pinned agent itself.
+func discoverAgentWithCapability(t *testing.T, client *api.Client, capability string) (agentID, clientMachine string) {
+	t.Helper()
+
+	if os.Getenv("KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID") != "" {
+		return discoverAgent(t, client)
+	}
+
+	agents, err := client.GetAgentList()
+	if err != nil {
+		t.Fatalf("Failed to list agents for discovery: %s", err)
+	}
+	agent, ok, notes := pickAgentWithCapability(agents, capability, time.Now(), deployAgentMaxStale())
+	for _, note := range notes {
+		t.Log(note)
+	}
+	if !ok {
+		t.Skipf("Skipping: no approved orchestrator agent has the %s capability", capability)
+	}
+	t.Logf("Discovered approved agent with the %s capability: %s (machine: %s, capabilities: %v)", capability, agent.AgentId, agent.ClientMachine, agent.Capabilities)
+	return agent.AgentId, agent.ClientMachine
+}
+
+// deployAgentMaxStale is how long ago an agent may have last checked in and still count as active:
+// KEYFACTOR_AGENT_MAX_STALE_HOURS (the value requireActiveAgent uses), default 24 hours.
+func deployAgentMaxStale() time.Duration {
+	hours := 24.0
+	if v := os.Getenv("KEYFACTOR_AGENT_MAX_STALE_HOURS"); v != "" {
+		if h, err := strconv.ParseFloat(v, 64); err == nil && h > 0 {
+			hours = h
+		}
+	}
+	return time.Duration(hours * float64(time.Hour))
+}
+
+// discoverDeployAgent is discoverAgent for the deployment tests: an approved agent that manages a store type the
+// tests can use (alias-free, free-form store path, configurable), chosen the same way on every run (see
+// pickDeployAgent), with the reason for every agent and store type passed over in the log. When no agent has one it
+// logs why and falls back to discoverAgent, so the test fails with Command's own message as before. The
+// KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID override still wins.
+func discoverDeployAgent(t *testing.T, client *api.Client) (agentID, clientMachine string) {
+	t.Helper()
+
+	if os.Getenv("KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID") != "" {
+		return discoverAgent(t, client)
+	}
+
+	agents, err := client.GetAgentList()
+	if err != nil {
+		t.Fatalf("Failed to list agents for discovery: %s", err)
+	}
+	storeTypes, err := client.ListCertificateStoreTypes()
+	if err != nil || storeTypes == nil || len(*storeTypes) == 0 {
+		t.Logf("Warning: Could not list store types (%v), using the regular agent discovery", err)
+		return discoverAgent(t, client)
+	}
+
+	choice, ok, notes := pickDeployAgent(agents, *storeTypes, time.Now(), deployAgentMaxStale())
+	for _, note := range notes {
+		t.Log(note)
+	}
+	if !ok {
+		t.Logf("Warning: no approved agent manages a store type the deployment tests can use, using the regular agent discovery")
+		return discoverAgent(t, client)
+	}
+	t.Logf("Discovered approved agent for deployment tests: %s (machine: %s, capabilities: %v), store type %s", choice.Agent.AgentId, choice.Agent.ClientMachine, choice.Agent.Capabilities, choice.StoreType.ShortName)
+	return choice.Agent.AgentId, choice.Agent.ClientMachine
 }
 
 // discoverExistingStore returns the details of an existing certificate store in the lab.

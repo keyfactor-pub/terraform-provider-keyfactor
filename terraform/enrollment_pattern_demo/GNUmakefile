@@ -29,6 +29,8 @@ LAB_ENV_EXTRA_EXPORTS = TF_VAR_owner_role_name="$(OWNER_ROLE)"
 # if Command answers "Certificate Ownership disabled" it warns loudly and applies the rest of the update with the
 # owner unchanged (the owner change is then NOT exercised on that lab). OWNER_ROLE_ALT= (empty) skips the owner
 # change without trying; OWNER_ROLE_ALT=<another role> picks a different one.
+# On Command 26 a role can own certificates only when its "Enable Certificate Ownership" setting is on, which the
+# provider cannot set yet (see "Known limitations (Command 26)" in CHANGELOG.md).
 OWNER_ROLE_ALT ?= InstanceAdmin
 
 include ../demo-common.mk
@@ -145,16 +147,24 @@ lab-owner-role-check:
 ## role: the bootstrap role is the pattern's only role at this point, and
 ## destroying a binding for the last remaining role is rejected by Command
 ## ("Enrollment Pattern needs to have at least one associated role").
+##
+## The owner role's refusal is recognised with $(DIAG_GREP), which reads the captured output as one line: Terraform
+## wraps long diagnostics, so the message arrives as "...Certificate Ownership" / "disabled." on two lines and a plain
+## grep for the phrase misses it (the fallback below then never ran and the step failed on the kind lab).
+## DIAG_GREP also drops the ANSI colour escapes terraform prints when it is not run with -no-color (the boxed, coloured
+## text has escapes between the words); the apply here is run with -no-color anyway (TF_CLI_ARGS_apply), since its
+## output is captured to a file and read as text.
+## `make diag-grep-selftest` (in terraform/) runs this recipe against such a diagnostic.
 lab-update:
 	@echo "==> Step 1: update description + driver attributes (in-place update)..."
 	@OWNER="$(OWNER_ROLE_ALT)"; [ -n "$$OWNER" ] || OWNER="$(OWNER_ROLE)"; \
 	 step() { $(LAB_ENV) TF_VAR_description_override="Updated by harness" \
-	   TF_VAR_binding_use_spare_role=true TF_VAR_owner_role_name="$$OWNER" \
+	   TF_VAR_binding_use_spare_role=true TF_VAR_owner_role_name="$$OWNER" TF_CLI_ARGS_apply="$${TF_CLI_ARGS_apply:+$$TF_CLI_ARGS_apply }-no-color" \
 	   TF_VAR_ca_name="OpenBao Root CA" $(MAKE) $$1 SUFFIX=$(SUFFIX); }; \
 	 OUT=$$(mktemp "$${TMPDIR:-/tmp}/ep-update.XXXXXX"); trap 'rm -f "$$OUT"' EXIT; \
 	 echo "    default certificate owner role: $(OWNER_ROLE) -> $$OWNER"; \
 	 if step apply > "$$OUT" 2>&1; then cat "$$OUT"; \
-	 elif [ "$$OWNER" != "$(OWNER_ROLE)" ] && grep -q 'Certificate Ownership disabled' "$$OUT"; then \
+	 elif [ "$$OWNER" != "$(OWNER_ROLE)" ] && $(DIAG_GREP) 'Certificate Ownership disabled' "$$OUT"; then \
 	   cat "$$OUT"; \
 	   echo "WARNING: '$$OWNER' cannot own certificates on this lab (Command: Role has Certificate Ownership disabled), and no API field says so beforehand."; \
 	   echo "WARNING: applying the rest of the update with the owner unchanged ($(OWNER_ROLE)); the in-place owner change is NOT exercised on this lab. OWNER_ROLE_ALT=<role> picks another."; \

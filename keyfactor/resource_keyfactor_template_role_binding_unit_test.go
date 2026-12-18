@@ -60,9 +60,13 @@ func templatesServer(t *testing.T, templates []api.GetTemplateResponse, putBody 
 
 func TestUnitTemplateRoleBindingRead_DropsMissingTemplatesFromState(t *testing.T) {
 	ctx := context.Background()
+	// The two templates that exist carry "Role" as an enforced allowed requester. The earlier fixture listed
+	// them without the role, which models a role that was detached from them: it only passed because Read
+	// checked nothing but the template's existence (before Read detected a detached role). The purpose of this
+	// test, a deleted template leaves state, is unchanged.
 	srv := templatesServer(t, []api.GetTemplateResponse{
-		{Id: 4, CommonName: "WebServer"},
-		{Id: 5, CommonName: "Client"},
+		{Id: 4, CommonName: "WebServer", UseAllowedRequesters: true, AllowedRequesters: []string{"Role"}},
+		{Id: 5, CommonName: "Client", UseAllowedRequesters: true, AllowedRequesters: []string{"Role"}},
 	}, nil)
 	defer srv.Close()
 
@@ -96,7 +100,13 @@ func TestUnitTemplateRoleBindingRead_DropsMissingTemplatesFromState(t *testing.T
 
 func TestUnitTemplateRoleBindingRead_AllTemplatesPresentIsUnchanged(t *testing.T) {
 	ctx := context.Background()
-	srv := templatesServer(t, []api.GetTemplateResponse{{Id: 4, CommonName: "WebServer"}}, nil)
+	// The template carries "Role" as an enforced allowed requester. The earlier fixture listed it without the
+	// role, which models a role that was detached from it: it only passed because Read checked nothing but the
+	// template's existence (before Read detected a detached role). The purpose of this test, a binding whose
+	// templates are all still attached is left alone, is unchanged.
+	srv := templatesServer(t, []api.GetTemplateResponse{
+		{Id: 4, CommonName: "WebServer", UseAllowedRequesters: true, AllowedRequesters: []string{"Role"}},
+	}, nil)
 	defer srv.Close()
 
 	res := resourceCertificateTemplateRoleBinding{p: provider{client: newTemplateTestClient(srv)}}

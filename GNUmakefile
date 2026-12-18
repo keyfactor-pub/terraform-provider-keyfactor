@@ -1127,6 +1127,32 @@ api-snapshot-cas:
 	 jq -s -S 'sort_by(.Id)' "$$TMP" > "$(OUT)" && rm -f "$$TMP" && chmod 600 "$(OUT)" && \
 	 echo "snapshot: $$(jq length "$(OUT)") CAs -> $(OUT) (sha256 $$(shasum -a 256 "$(OUT)" | cut -c1-12))"
 
+## api-ca-gateway-trust: READ-ONLY. Does the gateway of an existing CA accept a token of the lab's OWN OAuth client (the
+##   KEYFACTOR_AUTH_CLIENT_ID/SECRET of the env file), which is what ca_secret_probe's `live` variant would give Command
+##   as the probe CA's credential? One GET of the CA (its host and scope are read), one token request with that scope
+##   (the secret travels in a mode-600 curl config, never on a command line), one GET of the gateway's CA list
+##   (<HostName>/ejbca-rest-api/v1/ca, a route that needs authentication; the base URL answers 404 to everyone) with the
+##   bearer token, and the same GET with no token and with a junk token as controls. Prints the HTTP status and the
+##   WWW-Authenticate header of each (never the token). A 200 means the gateway accepted the token. A 401 like the
+##   controls' means it did not; the gateway's own log gives the reason (on the labs: "The request has a valid Bearer
+##   header, but the issuer of the token is not registered"), and the live probe cannot pass Command's connection test
+##   there. Nothing is created or modified, on the lab or on the gateway.
+## Usage: make api-ca-gateway-trust CA_ID=<id of a CA that uses the gateway> KEYFACTOR_ENV_FILE=~/.env_<lab>
+api-ca-gateway-trust:
+	@if [ -z "$(CA_ID)" ]; then echo "Usage: make api-ca-gateway-trust CA_ID=<id> KEYFACTOR_ENV_FILE=~/.env_<lab>"; exit 1; fi
+	@R=$$($(MAKE) --no-print-directory api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)) && \
+	 GW=$$(jq -r .HostName <<<"$$R")/ejbca-rest-api/v1/ca && TOK=$$(jq -r .TokenURL <<<"$$R") && SCOPE=$$(jq -r '.Scope // ""' <<<"$$R") && unset R && \
+	 . $(KEYFACTOR_ENV_FILE) && \
+	 CFG=$$(mktemp "$${TMPDIR:-/tmp}/kf-gw.XXXXXX") && chmod 600 "$$CFG" && trap 'rm -f "$$CFG"' EXIT && \
+	 ACCESS=$$(printf 'data = "grant_type=client_credentials&client_id=%s&client_secret=%s&scope=%s"\n' "$$KEYFACTOR_AUTH_CLIENT_ID" "$$KEYFACTOR_AUTH_CLIENT_SECRET" "$$SCOPE" | curl -sk -X POST "$$TOK" -K - | jq -r '.access_token // empty') && \
+	 test -n "$$ACCESS" || { echo "api-ca-gateway-trust: the token endpoint of CA $(CA_ID) gave no access token for the lab's client"; exit 1; } && \
+	 printf 'header = "Authorization: Bearer %s"\n' "$$ACCESS" > "$$CFG" && unset ACCESS && \
+	 echo "CA $(CA_ID): gateway $$GW (scope '$$SCOPE')" && \
+	 echo "  lab client's token : $$(curl -sk -o /dev/null -D - -K "$$CFG" "$$GW" | tr -d '\r' | grep -iE '^(HTTP/|www-authenticate:)' | sed -E 's/^[Ww][Ww][Ww]-[Aa]uthenticate:/www-authenticate:/' | tr '\n' ' ')" && \
+	 echo "  control, no token  : $$(curl -sk -o /dev/null -D - "$$GW" | tr -d '\r' | grep -iE '^(HTTP/|www-authenticate:)' | sed -E 's/^[Ww][Ww][Ww]-[Aa]uthenticate:/www-authenticate:/' | tr '\n' ' ')" && \
+	 echo "  control, junk token: $$(curl -sk -o /dev/null -D - -H 'Authorization: Bearer not-a-token' "$$GW" | tr -d '\r' | grep -iE '^(HTTP/|www-authenticate:)' | sed -E 's/^[Ww][Ww][Ww]-[Aa]uthenticate:/www-authenticate:/' | tr '\n' ' ')" && \
+	 echo "  (401 for the lab client's token as for the controls: the gateway did not accept it. Why is in the gateway's own log, e.g. kubectl logs of its pod: \"the issuer of the token is not registered\".)"
+
 api-list-cas-short:
 	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateAuthority" \

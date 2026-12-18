@@ -57,7 +57,7 @@ func (r resourceOAuthSecurityClaimType) GetSchema(_ context.Context) (tfsdk.Sche
 				},
 				Computed:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
-				Description:   "An object mapping of the identity provider associated with the OAuth security claim in Keyfactor",
+				Description:   "The identity provider associated with the OAuth security claim, as Command reports it (the provider whose authentication scheme is `provider_authentication_scheme`). Fields: `id` (Keyfactor Command ID of the identity provider, a GUID), `authentication_scheme` (authentication scheme of the identity provider, for example `System`) and `display_name` (display name of the identity provider).",
 			},
 		},
 		Description:         "Used to manage Keyfactor Command Security Claims using the V1 `/Security/Claims` API. This resource is compatible with Keyfactor Command versions 11+. For more information about this construct and its fields, please refer to the API documentation for Security Claims: https://software.keyfactor.com/Core-OnPrem/Current/Content/WebAPI/KeyfactorAPI/SecurityClaims.htm",

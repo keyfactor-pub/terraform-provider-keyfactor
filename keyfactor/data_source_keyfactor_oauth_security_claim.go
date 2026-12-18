@@ -46,7 +46,7 @@ func (r dataSourceOAuthSecurityClaimType) GetSchema(_ context.Context) (tfsdk.Sc
 					AttrTypes: OAuthSecurityClaimAuthenticationProviderType,
 				},
 				Computed:    true,
-				Description: "An object containing the provider of the OAuth security claim in Keyfactor",
+				Description: "The identity provider associated with the OAuth security claim, as Command reports it. Fields: `id` (Keyfactor Command ID of the identity provider, a GUID), `authentication_scheme` (authentication scheme of the identity provider, for example `System`) and `display_name` (display name of the identity provider).",
 			},
 		},
 		Description: "Reads an existing security claims from Keyfactor Command using the V1 `/Security/Claims` API. Compatible with Keyfactor Command versions 11+.",

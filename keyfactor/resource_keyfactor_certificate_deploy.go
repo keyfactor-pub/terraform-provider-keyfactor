@@ -99,10 +99,25 @@ func storeNotFoundDiagnostic(certificateId int64, storeId, alias string) (summar
 				"It was most likely deleted outside Terraform. The deployment's state has been kept. "+
 				"Either restore the store, or remove this deployment from your configuration and from state "+
 				"(`terraform state rm <address of this keyfactor_certificate_deployment>`). "+
-				"`terraform destroy` refreshes state first and fails with this error as well, so run it with `-refresh=false` "+
-				"or remove the deployment from state first.",
+				"`terraform destroy` refreshes state first and fails with this error as well, so run it with `-refresh=false`: "+
+				"the destroy then finds the store gone, submits no removal job and removes the deployment from state.",
 			storeId, certificateId, aliasClause,
 		)
+}
+
+// storeGoneOnDeleteWarningDetail is the Delete warning for a deployment whose certificate store no
+// longer exists in Command: no removal job is submitted and the deployment leaves state.
+func storeGoneOnDeleteWarningDetail(certificateId int64, storeId, alias string) string {
+	aliasClause := ""
+	if alias != "" {
+		aliasClause = fmt.Sprintf(" with alias '%s'", alias)
+	}
+	return fmt.Sprintf(
+		"The certificate store '%s', to which certificate '%d'%s is deployed, cannot be found in Keyfactor Command; it was most "+
+			"likely deleted outside Terraform. There is nothing left to remove the certificate from, so no removal job was "+
+			"submitted and the deployment has been removed from state.",
+		storeId, certificateId, aliasClause,
+	)
 }
 
 // deploymentOverwriteOnCertIDChange is the plan modifier on the certificate
@@ -1111,6 +1126,18 @@ func (r resourceCommandCertificateDeployment) Delete(
 
 	tflog.Info(ctx, "Removing certificate from store.")
 	store, storeErr := getStoreIdentity(kfClient, storeId)
+	if errors.Is(storeErr, errCertificateStoreNotFound) {
+		// The store itself is gone (Command answered the store read with "no such store"): there is nothing
+		// left to remove the certificate from, and Command refuses a removal job for a store it cannot
+		// locate. The deployment leaves state with a warning instead of a removal that cannot succeed.
+		response.Diagnostics.AddWarning(
+			"Certificate store not found.",
+			storeGoneOnDeleteWarningDetail(certificateId, storeId, state.CertificateAlias.Value)+
+				" Command responded: "+strings.TrimPrefix(storeErr.Error(), errCertificateStoreNotFound.Error()+": "),
+		)
+		response.State.RemoveResource(ctx)
+		return
+	}
 	if storeErr != nil {
 		// Only the freshness shortcut of the wait needs it; the removal itself does not.
 		tflog.Warn(ctx, "Cannot read the store to follow the removal job: "+storeErr.Error())

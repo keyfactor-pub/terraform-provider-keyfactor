@@ -126,6 +126,22 @@ func getStoreIdentity(conn *api.Client, storeId string) (storeIdentity, error) {
 	return storeIdentity{ClientMachine: storeResp.ClientMachine, StorePath: storeResp.StorePath}, nil
 }
 
+// storeGoneOrInventoryError classifies a failed read of the store's inventory. Command answers
+// GET CertificateStores/{id}/Inventory for a deleted store with the same 404 "Unable to locate a
+// certificate store ..." as GET CertificateStores/{id}, so an inventory error that looks like a
+// not-found is confirmed with the store read itself (the only classifier of errCertificateStoreNotFound):
+// when that read also says the store is gone, its error (wrapping errCertificateStoreNotFound) is
+// returned. Any other case returns invErr unchanged, so a transient failure stays a generic read error.
+func storeGoneOrInventoryError(conn *api.Client, storeId string, invErr error) error {
+	if !isStoreNotFoundError(invErr) {
+		return invErr
+	}
+	if _, storeErr := getStoreIdentity(conn, storeId); errors.Is(storeErr, errCertificateStoreNotFound) {
+		return storeErr
+	}
+	return invErr
+}
+
 // ---- Command reads ----
 
 // isManagementJobExists reports whether err is Command's "a management job already exists for this
@@ -800,7 +816,7 @@ func evaluateDeploymentOnRead(
 		var err error
 		present, err = deploymentPresentInInventory(ctx, conn, storeId, certAlias, certObj)
 		if err != nil {
-			return v, err
+			return v, storeGoneOrInventoryError(conn, storeId, err)
 		}
 	}
 	if present {

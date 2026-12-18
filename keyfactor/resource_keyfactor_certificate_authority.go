@@ -284,7 +284,7 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 				Type:        types.StringType,
 				Optional:    true,
 				Sensitive:   true,
-				Description: "The password for `explicit_user`, used for explicit-credential authentication to the CA. Pass it as a plain string: the provider wraps it in the secret object Command expects. Write-only; cannot be read back from the server. Unlike this resource's other write-only fields, this one is not preserved when omitted: removing it from config clears the stored credential on the next apply.",
+				Description: "The password for `explicit_user`, used for explicit-credential authentication to the CA. Pass it as a plain string: the provider wraps it in the secret object Command expects. Write-only; cannot be read back from the server. When it is omitted from the configuration the provider sends no value. Set a new value to change it.",
 			},
 
 			// --- Auth Certificate (write-only) ---
@@ -292,13 +292,13 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 				Type:        types.StringType,
 				Optional:    true,
 				Sensitive:   true,
-				Description: "The client certificate used to provide authentication to the HTTPS CA. Pass it as a plain string in the format Command expects for the client certificate: the provider wraps it in the secret object Command expects. Write-only. Unlike this resource's other write-only fields, this one is not preserved when omitted: removing it from config clears the stored credential on the next apply.",
+				Description: "The client certificate used to provide authentication to the HTTPS CA. Pass it as a plain string in the format Command expects for the client certificate: the provider wraps it in the secret object Command expects. Write-only; cannot be read back from the server. When it is omitted from the configuration the provider sends no value and Command keeps the certificate it already stores; set a new value to change it.",
 			},
 			"auth_certificate_password": {
 				Type:        types.StringType,
 				Optional:    true,
 				Sensitive:   true,
-				Description: "The password for the client certificate in `auth_certificate`. Pass it as a plain string: the provider wraps it in the secret object Command expects. Write-only. Unlike this resource's other write-only fields, this one is not preserved when omitted: removing it from config clears the stored credential on the next apply.",
+				Description: "The password for the client certificate in `auth_certificate`. Pass it as a plain string: the provider wraps it in the secret object Command expects. Write-only; cannot be read back from the server. When it is omitted from the configuration the provider sends no value. Set it together with `auth_certificate` when you set a new certificate.",
 			},
 
 			// --- Auth Certificate metadata (read-only from server) ---
@@ -379,7 +379,7 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 				Type:        types.StringType,
 				Optional:    true,
 				Sensitive:   true,
-				Description: "For HTTPS CAs, the secret for the OAuth client (`client_id`) used to authenticate. Pass it as a plain string: the provider wraps it in the secret object Command expects. Write-only; cannot be read back from the server. Unlike this resource's other write-only fields, this one is not preserved when omitted: removing it from config clears the stored credential on the next apply.",
+				Description: "For HTTPS CAs, the secret for the OAuth client (`client_id`) used to authenticate. Pass it as a plain string: the provider wraps it in the secret object Command expects. Write-only; cannot be read back from the server. When it is omitted from the configuration the provider sends no value and Command keeps the credential it already stores; set a new value to change it.",
 			},
 			"scope": {
 				Type:        types.StringType,

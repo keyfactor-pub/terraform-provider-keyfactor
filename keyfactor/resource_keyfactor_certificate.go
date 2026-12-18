@@ -328,7 +328,7 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				Required:      false,
 				Optional:      true,
 				PlanModifiers: []tfsdk.AttributePlanModifier{RequiresReplaceIfPreviouslySet()},
-				Description:   "A string that sets the name of the certificate template that should be used to issue the certificate. The template short name should be used. See also `certificate_enrollment_pattern`.\n\nAt least one of `certificate_template` or `certificate_enrollment_pattern` must be set: the provider rejects a configuration that sets neither at plan time. If both are provided and the enrollment pattern resolves, the enrollment pattern takes precedence: the template is not sent with the enrollment request, and the template linked to the enrollment pattern is used.\n\nImportant:  The template must be configured with at least one enrollment pattern in order to be used for enrollment (see POST Enrollment Patterns in the Command API).\nNote:  Command deprecates this parameter as of Keyfactor Command v25.1.0 and it may be removed in a future release. The provider itself does not mark the attribute deprecated.",
+				Description:   "A string that sets the name of the certificate template that should be used to issue the certificate. The template short name should be used. See also `certificate_enrollment_pattern`. At least one of `certificate_template` or `certificate_enrollment_pattern` must be set: the provider rejects a configuration that sets neither at plan time. If both are provided and the enrollment pattern resolves, the enrollment pattern takes precedence: the template is not sent with the enrollment request, and the template linked to the enrollment pattern is used. Important: the template must be configured with at least one enrollment pattern in order to be used for enrollment (see POST Enrollment Patterns in the Command API). Note: Command deprecates this parameter as of Keyfactor Command v25.1.0 and it may be removed in a future release. The provider itself does not mark the attribute deprecated.",
 				Validators: []tfsdk.AttributeValidator{
 					atLeastOneOfValidator{otherAttr: "certificate_enrollment_pattern"},
 				},
@@ -340,7 +340,7 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 				PlanModifiers: []tfsdk.AttributePlanModifier{RequiresReplaceIfPreviouslySet()},
 				Description: "Either the `name` or internal `ID` (" +
 					"integer) indicating the enrollment pattern to use when" +
-					" requesting the certificate. If this value is not provided, the default enrollment pattern defined for the template provided in the request (see `certificate_template`) will be used.\n\nAt least one of `certificate_template` or `certificate_enrollment_pattern` must be set: the provider rejects a configuration that sets neither at plan time. If both are provided and the enrollment pattern resolves, the enrollment pattern takes precedence: the template is not sent with the enrollment request, and the template linked to the enrollment pattern is used. IMPORTANT: Requires Keyfactor Command v25.1.0+",
+					" requesting the certificate. If this value is not provided, the default enrollment pattern defined for the template provided in the request (see `certificate_template`) will be used. At least one of `certificate_template` or `certificate_enrollment_pattern` must be set: the provider rejects a configuration that sets neither at plan time. If both are provided and the enrollment pattern resolves, the enrollment pattern takes precedence: the template is not sent with the enrollment request, and the template linked to the enrollment pattern is used. IMPORTANT: Requires Keyfactor Command v25.1.0+",
 				Validators: []tfsdk.AttributeValidator{
 					atLeastOneOfValidator{otherAttr: "certificate_template"},
 				},
@@ -481,21 +481,14 @@ func (r resourceCommandCertificateType) GetSchema(_ context.Context) (tfsdk.Sche
 					"(for example one assigned by default at enrollment or set outside Terraform) and Terraform never changes it. " +
 					"A change made outside Terraform is shown as a difference only when owner_role_name is declared. " +
 					"An explicit empty string (\"\") declaratively clears the certificate's owner.",
-				MarkdownDescription: `
-A string containing the name of the security role assigned as the certificate owner. This name must match the existing name of the security role.
-
-**Note:** Omitting ` + "`owner_role_name`" + ` from config leaves ownership unmanaged: the attribute reports the owner the server holds (for example one assigned by default at enrollment, set outside Terraform, or present when the certificate was imported), and Terraform never sends a value to change or clear it. A change made outside Terraform is shown as a difference only when ` + "`owner_role_name`" + ` is declared. Setting it to an explicit empty string (` + "`owner_role_name = \"\"`" + `) clears the certificate's owner.
-
-Expanded Change Owner Permission: A user who holds the Certificates > Expanded Change Owner permission can set the certificate owner to any role within the permission sets they are a member of. This permission setting overrides the Certificates > Collections > Change Owner permission (both Global and Collection-level) if both are set.
-
-Collections > Change Owner Permission:
-
-Global or Collection Level:No Default Value: A user who holds only the Certificates > Collections > Change Owner permission at either the Global or Collection level can set the certificate owner to any role they belong to if there is not a default value populated from the enrollment pattern or existing certificate on a renewal.
-Global or Collection Level:Default Value: A user who holds only the Certificates > Collections > Change Owner permission at either the Global or Collection level can change the default certificate owner to any role they belong to. If the default value populated from the enrollment pattern or existing certificate on a renewal is not a role held by the acting user, the this value will not be populated in the Certificate Owner Role field. The user will still be allowed to add a new owner value.
-Note:  To assign a certificate owner, one of OwnerRoleId or OwnerRoleName is required, not both. A certificate owner is required if the enrollment pattern or system-wide settings Certificate Owner Role policy has been configured as Required.
-
-**Important:** Only compatible with Keyfactor Command versions v12.3.0 and later.
-`,
+				MarkdownDescription: "A string containing the name of the security role assigned as the certificate owner. This name must match the existing name of the security role. " +
+					"**Note:** Omitting `owner_role_name` from config leaves ownership unmanaged: the attribute reports the owner the server holds (for example one assigned by default at enrollment, set outside Terraform, or present when the certificate was imported), and Terraform never sends a value to change or clear it. " +
+					"A change made outside Terraform is shown as a difference only when `owner_role_name` is declared. Setting it to an explicit empty string (`owner_role_name = \"\"`) clears the certificate's owner. " +
+					"**Permissions:** a user who holds the Certificates > Expanded Change Owner permission can set the certificate owner to any role within the permission sets they are a member of; this permission overrides the Certificates > Collections > Change Owner permission (both Global and Collection-level) if both are set. " +
+					"A user who holds only the Certificates > Collections > Change Owner permission, at either the Global or Collection level, can set the certificate owner to any role they belong to when no default value is populated from the enrollment pattern or from the existing certificate on a renewal. " +
+					"When a default value is populated, that user can change it to any role they belong to; if the default role is not one the user holds, it is not populated in the Certificate Owner Role field, and the user can still add a new owner value. " +
+					"A certificate owner is required if the enrollment pattern or the system-wide Certificate Owner Role policy is configured as Required. " +
+					"**Important:** Only compatible with Keyfactor Command versions v12.3.0 and later.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 			},
 			"certificate_id": {
@@ -840,18 +833,11 @@ Triggers replacement of resource when true.
 					" locations/endpoints. " +
 					"To deploy the updated certificate you must define a `keyfactor_certificate_deployment` resource" +
 					" or deploy via the Command UI.",
-				MarkdownDescription: `Configuration for certificate renewal.
-
-This block is what makes Terraform replace (re-enroll) a certificate that is about to expire or has expired. With a
-positive ` + "`renew_days`" + `, the next plan replaces the certificate when the time left until ` + "`not_after`" + ` is no more than
-` + "`renew_days`" + ` days, or when it has already expired. Without this block nothing replaces a certificate for being
-expiring, expired or revoked; ` + "`is_expired`, `is_revoked` and `expiry_warn_days`" + ` only report or warn. The block does not
-consider revocation.
-
-**Important:** This does not deploy the updated certificate to associated certificate store locations. To deploy the updated
-certificate you must define a "keyfactor_certificate_deployment" Terraform resource that references this
-certificate or deploy via the Command UI.
-`,
+				MarkdownDescription: "Configuration for certificate renewal. " +
+					"This block is what makes Terraform replace (re-enroll) a certificate that is about to expire or has expired. " +
+					"With a positive `renew_days`, the next plan replaces the certificate when the time left until `not_after` is no more than `renew_days` days, or when it has already expired. " +
+					"Without this block nothing replaces a certificate for being expiring, expired or revoked; `is_expired`, `is_revoked` and `expiry_warn_days` only report or warn. The block does not consider revocation. " +
+					"**Important:** This does not deploy the updated certificate to associated certificate store locations. To deploy the updated certificate you must define a `keyfactor_certificate_deployment` resource that references this certificate or deploy via the Command UI.",
 			},
 			"key_type": {
 				Type:     types.StringType,

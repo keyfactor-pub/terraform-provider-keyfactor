@@ -3490,6 +3490,31 @@ func keystorePasswordWillChange(planFormat, stateFormat string, planKeyPassword,
 	return password != stateEnrollmentPassword.Value
 }
 
+// keystoreWillBeReprotected reports whether the certificate resource's Update recovers the keystore again
+// because key_password changed while certificate_format stays the same. It is keystorePasswordWillChange,
+// except that a key_password the state already holds is not a change: Update was already given that
+// key_password (or the state was imported or refreshed with it) and either recovered the keystore with it, or
+// could not, because Command cannot recover the private key (key retention off, no Recover permission, a
+// CSR-enrolled certificate). Recovering again on every plan would never succeed, and the plan would show an
+// in-place update forever. The refresh keeps trying with key_password (Read recovers with it) and reports it
+// as enrollment_password once a keystore is recovered, so the pair still converges when the key becomes
+// recoverable.
+//
+// When certificate_format changes, the format change itself stores a new keystore, so this is exactly
+// keystorePasswordWillChange.
+//
+// The plan modifiers and Update both use it, so they cannot disagree ("Provider produced inconsistent result
+// after apply").
+func keystoreWillBeReprotected(planFormat, stateFormat string, planKeyPassword, stateKeyPassword, stateEnrollmentPassword types.String) bool {
+	if effectiveCertificateFormat(planFormat) == effectiveCertificateFormat(stateFormat) &&
+		!planKeyPassword.IsUnknown() && !stateKeyPassword.IsUnknown() &&
+		keystoreRecoveryPassword(planKeyPassword, types.String{Null: true}) != "" &&
+		planKeyPassword.Value == stateKeyPassword.Value {
+		return false
+	}
+	return keystorePasswordWillChange(planFormat, stateFormat, planKeyPassword, stateEnrollmentPassword)
+}
+
 // determineCertificateIdType determines if the given ID is a certificate Thumbprint or CN.
 func determineCertificateIdType(certID string) (thumbprint, commonName string) {
 	if len(certID) == CERTIFICATE_THUMBPRINT_LENGTH {

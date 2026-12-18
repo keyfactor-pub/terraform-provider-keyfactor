@@ -74,6 +74,11 @@ type fakeCertLookupCommand struct {
 	// emptyKeystore makes a recovery answer with no keystore data (nothing for Command to recover).
 	emptyKeystore bool
 
+	// noPrivateKey makes a recovery fail the way Command does when it holds no private key for the certificate
+	// (key retention off, a CSR-enrolled certificate): a 404 with Command's message, as recorded in the
+	// certificate_resource_csr_rootfirst cassette.
+	noPrivateKey bool
+
 	mu          sync.Mutex
 	recoveries  int
 	password    string
@@ -117,6 +122,11 @@ func (f *fakeCertLookupCommand) server(t *testing.T) *httptest.Server {
 			f.password = body.Password
 			f.formatAsked = r.Header.Get("x-certificateformat")
 			f.mu.Unlock()
+			if f.noPrivateKey {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"ErrorCode":"0xA0110002","Message":"No private key could be found for the given certificate."}`))
+				return
+			}
 			if f.emptyKeystore {
 				_ = json.NewEncoder(w).Encode(map[string]string{"PFX": "", "FileName": "cert"})
 				return

@@ -27,6 +27,13 @@ not measured.
 
 Result of `live` on the kind lab (Command 26.2.2): Command's connection test at create fails with 0xA0110013 ("There is a problem connecting to the CA"); the gateway's log shows a 401 because the token's issuer (the Command OIDC application) is not registered in the gateway ("The request has a valid Bearer Authorization header, but the issuer of the token is not registered"). The credential is valid and the token is issued; the gateway just does not accept that issuer, so the variant cannot show the connection test passing there.
 
+Result on the remote lab (Command 25.5.1, 2026-12-18): with `oauth` the CA's `ClientSecret` stays present and masked
+after an apply without `client_secret`, both on the managed CA (B) and after an import (A); with `cert`
+`AuthCertificate` keeps its metadata (`Thumbprint`, `IssuerDN`, `IssuedDN`, `ExpirationDate`) in B and A. So an update
+that omits these secrets does not clear what Command stores. `auth_certificate_password` is null in every GET, so it
+cannot be observed. `explicit` stops at create: the probe's CA is HTTPS, and Command answers 400 `0xA011000F` "A CA of
+type HTTPS cannot have explicit credentials", so `explicit_password` is untested (it needs a DCOM CA).
+
 The configuration declares `force_save` (write-only; an import cannot read it back), so the plan right after
 an import is expected to be an update for that attribute alone.
 

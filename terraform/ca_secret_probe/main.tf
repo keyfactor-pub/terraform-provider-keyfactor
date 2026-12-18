@@ -14,16 +14,22 @@ provider "keyfactor" {}
 #
 # Question: does an update PUT that carries none of explicit_password, auth_certificate,
 # auth_certificate_password, client_secret clear the credential Command stores? The schema descriptions
-# say it does ("removing it from config clears the stored credential on the next apply"); that came from
-# reading the PUT semantics, not from a lab. This probe measures it on a throwaway CA record (never a lab
-# CA): create it with a known secret, record what GET shows for the four fields (only their SHAPE, see
-# `make api-ca-secret-shape` in the provider root), apply once more with the secret left out of the
-# configuration, and record the shape again.
+# once said it does; that came from reading the PUT semantics, not from a lab. This probe measures it on
+# a throwaway CA record (never a lab CA): create it with a known secret, record what GET shows for the
+# four fields (only their SHAPE, see `make api-ca-secret-shape` in the provider root), apply once more
+# with the secret left out of the configuration, and record the shape again.
+#
+# Measured on the remote lab (Command 25.5.1, 2026-12-18): client_secret and auth_certificate stay stored
+# (the field is still present, masked or with its certificate metadata) after an apply without them, both
+# on a managed CA and on an imported one. auth_certificate_password is never returned by GET, so it cannot
+# be observed; explicit_password cannot be probed there (see the explicit variant).
 #
 #   variant = oauth     client_secret (and the OAuth settings it needs; Command rejects client_secret
 #                       without client_id/token_url)
 #   variant = cert      auth_certificate + auth_certificate_password (throwaway authcert.pfx)
-#   variant = explicit  explicit_user + explicit_password
+#   variant = explicit  explicit_user + explicit_password. Needs a CA type that takes explicit credentials
+#                       (DCOM); this probe's CA is HTTPS, and Command answers 400 "A CA of type HTTPS cannot
+#                       have explicit credentials", so on the labs the variant stops at create.
 #   variant = live      oauth against a gateway Command can reach, force_save = false, so Command's own
 #                       connection test uses whatever credential it holds
 #

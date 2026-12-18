@@ -3515,6 +3515,46 @@ func keystoreWillBeReprotected(planFormat, stateFormat string, planKeyPassword, 
 	return keystorePasswordWillChange(planFormat, stateFormat, planKeyPassword, stateEnrollmentPassword)
 }
 
+// isCertificateNotFoundError reports whether err, from GetCertificateContext, says the certificate no longer
+// exists in Command: an HTTP 404 that carries Command's JSON "not found" message ("Unable to find 'Certificate'
+// with Id '...'"). Both are required. A 404 without Command's message (a proxy's or IIS's HTML 404 for a wrong
+// API path, which the go client reports as "404 - Unknown error connecting to Keyfactor ...") says nothing
+// about the certificate, and removing every certificate from the state because of a misconfigured path would
+// re-enroll all of them. A "not found" message on any other status is not trusted either.
+func isCertificateNotFoundError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var coder httpStatusCoder
+	if !errors.As(err, &coder) || coder.HTTPStatusCode() != http.StatusNotFound {
+		return false
+	}
+	return isNotFoundError(err)
+}
+
+// certificateConfirmedGone is called after a certificate GET scoped by args answered isCertificateNotFoundError.
+// It reports whether the certificate is gone from Command, and not merely outside the collection the read was
+// scoped to: a read scoped to a collection is repeated without it, and only another not-found confirms it. Any
+// other answer to that read (the certificate, a 403 for a user who may only read that collection, a failure)
+// does not, so the caller keeps the failed read a hard error rather than dropping a certificate that exists
+// (which would enroll a duplicate on the next apply).
+func certificateConfirmedGone(ctx context.Context, client *api.Client, args *api.GetCertificateContextArgs) bool {
+	if args == nil || args.CollectionId == nil || *args.CollectionId <= 0 {
+		return true // the read was not scoped: its not-found is the answer
+	}
+	unscoped := *args
+	unscoped.CollectionId = nil
+	_, err := client.GetCertificateContext(&unscoped)
+	if isCertificateNotFoundError(err) {
+		return true
+	}
+	tflog.Warn(ctx, fmt.Sprintf(
+		"Certificate was not found in collection %d, but a read without the collection did not confirm it is gone (%v); keeping it in the state.",
+		*args.CollectionId, err,
+	))
+	return false
+}
+
 // determineCertificateIdType determines if the given ID is a certificate Thumbprint or CN.
 func determineCertificateIdType(certID string) (thumbprint, commonName string) {
 	if len(certID) == CERTIFICATE_THUMBPRINT_LENGTH {

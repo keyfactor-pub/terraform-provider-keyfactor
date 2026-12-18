@@ -1121,6 +1121,21 @@ func (r resourceCommandCertificate) Read(
 
 	// Fetch certificate context
 	certGetResp, apiErr := r.p.client.GetCertificateContext(apiArgs)
+	if isCertificateNotFoundError(apiErr) && certificateConfirmedGone(ctx, r.p.client, apiArgs) {
+		// The certificate was deleted from Command outside Terraform. Remove it from the state so the next plan
+		// re-creates it, as other resources do for a 404. Any other failed read stays a hard error below.
+		// (ImportState does not do this: importing an id that does not exist is an error.)
+		tflog.Warn(ctx, fmt.Sprintf("Certificate '%s' was not found in Keyfactor Command, removing it from the state: %s", state.ID.Value, apiErr))
+		response.Diagnostics.AddWarning(
+			"Certificate not found",
+			fmt.Sprintf(
+				"Certificate '%s' no longer exists in Keyfactor Command (%s). It has been removed from the Terraform "+
+					"state, and the next plan will create it again.", state.ID.Value, apiErr,
+			),
+		)
+		response.State.RemoveResource(ctx)
+		return
+	}
 	if certificateRecordUnavailable(ctx, certGetResp, apiErr, state.ID.Value, &response.Diagnostics) {
 		// The error is recorded. Stop here, leaving the state as it was: nothing was read, so there is no
 		// certificate to recover or download, and carrying on only added errors that hid the real one (and

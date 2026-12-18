@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Keyfactor/keyfactor-go-client/v3/api"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -85,7 +86,7 @@ func (r dataSourceAgentType) GetSchema(_ context.Context) (tfsdk.Schema, diag.Di
 			"auth_certificate_reenrollment": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "An integer indicating the value of the orchestrator certificate reenrollment request or require status. \n0 -\tNone—Unset the value so that the orchestrator will not request a new client authentication certificate (based on this value).\n1 -\tRequested—The orchestrator will request a new client authentication certificate when it next registers for a session. Orchestrator activity will be allowed to continue as usual.\n2 -\tRequired—The orchestrator will request a new client authentication certificate when it next registers for a session. A new session will not be granted and orchestrator activity will not be allowed to continue until the orchestrator acquires a new certificate.",
+				Description: "The orchestrator certificate reenrollment request or require status, as a string containing an integer. `0` (None): unset the value so that the orchestrator will not request a new client authentication certificate based on this value. `1` (Requested): the orchestrator will request a new client authentication certificate when it next registers for a session and may continue as usual. `2` (Required): the orchestrator will request a new client authentication certificate when it next registers for a session, and will not be granted a new session or allowed to continue until it acquires a new certificate.",
 			},
 			"last_thumbprint_used": {
 				Type:        types.StringType,
@@ -115,6 +116,45 @@ func (r dataSourceAgentType) NewDataSource(ctx context.Context, p tfsdk.Provider
 
 type dataSourceAgent struct {
 	p provider
+}
+
+// agentLastSeen reads an agent's LastSeen time. A LastSeen that is empty (the
+// agent has never contacted Command) or is not an RFC 3339 timestamp is the zero
+// time, so such an agent counts as the oldest.
+func agentLastSeen(ctx context.Context, a api.Agent) time.Time {
+	if a.LastSeen == "" {
+		return time.Time{}
+	}
+	seen, err := time.Parse(time.RFC3339, a.LastSeen)
+	if err != nil {
+		tflog.Warn(ctx, fmt.Sprintf("Error parsing LastSeen time %q for agent '%s', treating it as never seen", a.LastSeen, a.AgentId))
+		return time.Time{}
+	}
+	return seen
+}
+
+// selectNewestApprovedAgent returns the approved agent (Status 2) with the most
+// recent LastSeen, and false when none of the agents is approved. An agent whose
+// LastSeen is empty or unparseable counts as the oldest; of equally recent
+// agents the first listed wins, so the choice is stable.
+func selectNewestApprovedAgent(ctx context.Context, agents []api.Agent) (api.Agent, bool) {
+	var newest api.Agent
+	var newestSeen time.Time
+	found := false
+	for _, a := range agents {
+		// 1 = New
+		// 2 = Approved
+		// 3 = Disapproved
+		if a.Status != 2 {
+			tflog.Debug(ctx, fmt.Sprintf("Agent '%s' is not approved. Skipping.", a.AgentId))
+			continue
+		}
+		seen := agentLastSeen(ctx, a)
+		if !found || seen.After(newestSeen) {
+			newest, newestSeen, found = a, seen, true
+		}
+	}
+	return newest, found
 }
 
 func (r dataSourceAgent) Read(
@@ -161,38 +201,28 @@ func (r dataSourceAgent) Read(
 
 	agent := agents[0]
 	if len(agents) > 1 {
+		// Several agents match: choose among the approved ones only, so a
+		// store never gets handed an unapproved orchestrator.
+		selected, found := selectNewestApprovedAgent(ctx, agents)
+		if !found {
+			response.Diagnostics.AddError(
+				"Approved Agent Not Found",
+				fmt.Sprintf(
+					"Multiple agents were found with identifier '%s', but none of them is approved. Please review your agents on the Keyfactor Command Portal by going to Orchestrators > Management, and ensure the one you're looking for is approved.",
+					agentIdentifier,
+				),
+			)
+			return
+		}
+		agent = selected
 		response.Diagnostics.AddWarning(
 			"Multiple Agents Found",
 			fmt.Sprintf(
-				"Multiple agents found with identifier '%s'. Returning the most recently seen agent.",
+				"Multiple agents found with identifier '%s'. Using the approved agent that was seen most recently: '%s'.",
 				agentIdentifier,
+				agent.AgentId,
 			),
 		)
-		//iterate through agents and find the most recently seen
-		for _, a := range agents {
-			// 1 = New
-			// 2 = Approved
-			// 3 = Disapproved
-			if a.Status != 2 {
-				tflog.Debug(ctx, fmt.Sprintf("Agent '%s' is not approved. Skipping.", a.AgentId))
-				continue
-			}
-
-			aLastSeen, tErr := time.Parse(time.RFC3339, a.LastSeen)
-			if tErr != nil {
-				tflog.Warn(ctx, fmt.Sprintf("Error parsing LastSeen time for agent '%s'", a.AgentId))
-				continue
-			}
-
-			currentAgentLastSeen, tErr2 := time.Parse(time.RFC3339, agent.LastSeen)
-			if tErr2 != nil {
-				tflog.Warn(ctx, fmt.Sprintf("Error parsing LastSeen time for agent '%s'", agent.AgentId))
-				continue
-			}
-			if aLastSeen.After(currentAgentLastSeen) {
-				agent = a
-			}
-		}
 	}
 
 	var cababilityValues []attr.Value

@@ -1,0 +1,9 @@
+.env
+.terraform/
+.terraform.lock.hcl
+terraform.tfstate
+terraform.tfstate.backup
+.lab-ca.crt
+.wrong-ca.crt
+.wrong-ca.key
+.tls-check.log

@@ -22,7 +22,7 @@ func (r resourceSecurityIdentityType) GetSchema(_ context.Context) (tfsdk.Schema
 			"account_name": {
 				Type:        types.StringType,
 				Required:    true,
-				Description: "A string containing the account name for the security identity. For Active Directory user and groups, this will be in the form DOMAIN\\\\user or group name",
+				Description: "A string containing the account name for the security identity. For Active Directory user and groups, this will be in the form DOMAIN\\\\user or group name. Changing this forces the identity to be replaced.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{
 					tfsdk.RequiresReplace(),
 				},
@@ -39,8 +39,8 @@ func (r resourceSecurityIdentityType) GetSchema(_ context.Context) (tfsdk.Schema
 					"A declared entry that parses as an integer is looked up by role ID first, falling back " +
 					"to a name-based lookup only if no role has that ID (this preserves resolving a role " +
 					"whose Name is itself a numeric string, e.g. a role literally named \"123\"). Resolving " +
-					"via the numeric-ID path always surfaces a warning in the plan/apply output, so a match " +
-					"found only by ID -- rather than by name -- is never silent. Omit to leave role " +
+					"via the numeric-ID path always surfaces a warning in the apply output (it is raised when the role is resolved during create or update, not at plan time), so a match " +
+					"found only by ID, rather than by name, is never silent. Omit to leave role " +
 					"membership unmanaged (preserved on update); set [] explicitly to remove all roles.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{
 					tfsdk.UseStateForUnknown(),
@@ -54,7 +54,7 @@ func (r resourceSecurityIdentityType) GetSchema(_ context.Context) (tfsdk.Schema
 			"identity_type": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "A string indicating the type of identity—User or Group.",
+				Description: "A string indicating the type of identity:User or Group.",
 			},
 			"valid": {
 				Type:        types.BoolType,
@@ -102,18 +102,28 @@ func (r resourceSecurityIdentity) Read(
 	identities, err := r.p.client.GetSecurityIdentities()
 
 	if err != nil {
+		// A failure to list identities says nothing about whether this one
+		// still exists: report it and keep the state. Falling through would
+		// reach the not-found removal below and drop the identity from state
+		// on a transient error.
 		response.Diagnostics.AddError(
 			"Error listing identities from Keyfactor.",
 			"Error reading identities: "+err.Error(),
 		)
+		return
 	}
 
+	identityFound := false
 	for _, identity := range identities {
 		//if int64(identity.Id) == identityId {
 		//	tflog.Info(ctx, fmt.Sprintf("Found identity with id: %s", identityId))
 		//	break
 		//}
-		if accountName == identity.AccountName {
+		// Account names are case-insensitive (Active Directory), as the role
+		// helpers below treat them, so DOMAIN\User and domain\user are the
+		// same identity.
+		if strings.EqualFold(accountName, identity.AccountName) {
+			identityFound = true
 			// accountName is logged %q-quoted (escaping embedded control
 			// characters like \r\n) rather than with %s, so an account name
 			// crafted to contain a CRLF sequence can't forge fake log lines
@@ -131,9 +141,15 @@ func (r resourceSecurityIdentity) Read(
 			// ID), so Read doesn't itself manufacture a spurious diff by
 			// rewriting a user's declared casing/ID-form to Command's
 			// canonical name.
+			//
+			// account_name keeps the value already in state, which is what
+			// the configuration spells. Command may list the same identity
+			// under different casing; rewriting account_name to that would
+			// plan a replacement (account_name is RequiresReplace) against a
+			// configuration that did not change.
 			state = SecurityIdentity{
 				ID:           types.Int64{Value: int64(identity.Id)},
-				AccountName:  types.String{Value: identity.AccountName},
+				AccountName:  state.AccountName,
 				IdentityType: types.String{Value: identity.IdentityType},
 				Roles:        identityRolesResultForRead(state.Roles, identity.Roles),
 				Valid:        types.Bool{Value: identity.Valid},
@@ -141,6 +157,15 @@ func (r resourceSecurityIdentity) Read(
 			break
 		}
 
+	}
+
+	if !identityFound {
+		// No identity matches the account name any more (deleted in Command,
+		// or renamed): remove it from state so the next plan recreates it,
+		// instead of writing the prior state back and never noticing.
+		tflog.Info(ctx, fmt.Sprintf("Security identity %q not found on Keyfactor Command, removing from state", accountName))
+		response.State.RemoveResource(ctx)
+		return
 	}
 
 	diags = response.State.Set(ctx, &state)
@@ -152,8 +177,8 @@ func (r resourceSecurityIdentity) Read(
 
 // identityRolesDeclared reports whether the config explicitly declares the
 // roles attribute. A Null value means the user omitted it from config
-// (preserve existing assignments), while a non-null value — including an
-// explicit empty list — is a full-replace instruction (an empty list clears
+// (preserve existing assignments), while a non-null value : including an
+// explicit empty list : is a full-replace instruction (an empty list clears
 // all roles).
 //
 // This must be evaluated against the CONFIG, not the plan. roles is
@@ -315,22 +340,23 @@ func resolveDeclaredSecurityRole(client *api.Client, roleStr string, diags *diag
 				diags.AddWarning(
 					"Role resolved by numeric ID.",
 					fmt.Sprintf(
-						"Declared role '%s' was not found by name; it resolved as Keyfactor role ID %s instead. "+
-							"If this is unexpected, verify this is the role you intended -- a numeric 'roles' entry "+
-							"that previously failed to resolve will now be treated as a role ID.",
-						roleStr, roleStr,
+						"Declared role '%[1]s' is a number, so it was looked up as a Keyfactor role ID first and "+
+							"resolved to the role named '%[2]s' (ID %[1]s). If this is unexpected, verify this is the "+
+							"role you intended: while a role with ID %[1]s exists, a role that is literally named '%[1]s' "+
+							"is not used, and a numeric 'roles' entry that previously failed to resolve by name is now "+
+							"treated as a role ID.",
+						roleStr, idRole.Name,
 					),
 				)
 			}
 			return idRole, nil
 		}
 		// ID lookup failed/not-found -- fall back to name lookup. This
-		// preserves the one pre-existing edge case that already worked
-		// before any of this round's changes: a role whose Name is itself a
+		// preserves a pre-existing edge case: a role whose Name is itself a
 		// numeric string (e.g. a role literally named "123") always resolved
 		// via name lookup, and still should -- no warning needed here since
-		// name-based resolution of a numeric string was already possible
-		// before this PR, unlike the ID path.
+		// name-based resolution of a numeric string was already possible,
+		// unlike the ID path.
 		return resolveDeclaredSecurityRoleByName(client, roleStr)
 	}
 	return resolveDeclaredSecurityRoleByName(client, roleStr)
@@ -385,7 +411,7 @@ func (r resourceSecurityIdentity) Update(
 
 	// Get config values. roles is Optional+Computed, so request.Plan.Roles is
 	// no longer a reliable signal of whether the user declared the attribute
-	// (see identityRolesDeclared's doc comment) — request.Config.Roles is.
+	// (see identityRolesDeclared's doc comment) : request.Config.Roles is.
 	var config SecurityIdentity
 	diags = request.Config.Get(ctx, &config)
 	response.Diagnostics.Append(diags...)
@@ -406,8 +432,8 @@ func (r resourceSecurityIdentity) Update(
 
 	// setIdentityRole is a full-replace sync of the identity's role assignments.
 	// Only run it when the plan explicitly declares the roles attribute. When
-	// roles is genuinely undeclared (Null) — the user simply omitted it from
-	// config — Null must not be conflated with an explicit empty list; the former
+	// roles is genuinely undeclared (Null) : the user simply omitted it from
+	// config : Null must not be conflated with an explicit empty list; the former
 	// preserves the identity's existing roles, the latter clears them. Running
 	// the full-replace sync on an undeclared Null plan stripped every real role
 	// assignment on any unrelated Update.
@@ -425,7 +451,7 @@ func (r resourceSecurityIdentity) Update(
 		// called: setIdentityRole performs a full-replace sync of the
 		// identity's role membership, so silently dropping a role here (e.g.
 		// on a lookup error or "not found") would cause setIdentityRole to
-		// actively REVOKE the identity's existing membership in that role —
+		// actively REVOKE the identity's existing membership in that role :
 		// a silent access change on what looks like a successful apply. A
 		// lookup failure for a declared role must fail the apply with
 		// nothing mutated, matching this project's standing rule that
@@ -544,7 +570,10 @@ func (r resourceSecurityIdentity) Delete(
 	identityId := state.ID.Value
 
 	// Delete order by calling API
-	err := kfClient.DeleteSecurityIdentity(int(identityId))
+	// A 5xx or SQL deadlock from Command is retried a bounded number of times; see retryOnTransientServerError.
+	err := retryOnTransientServerError(ctx, fmt.Sprintf("security identity %d", identityId), func() error {
+		return kfClient.DeleteSecurityIdentity(int(identityId))
+	})
 	if err != nil {
 		response.Diagnostics.AddError(
 			ERR_SUMMARY_IDENTITY_DELETE,
@@ -630,7 +659,7 @@ func (r resourceSecurityIdentity) Create(
 
 	if len(plan.Roles.Elems) > 0 {
 		// Every declared role MUST resolve to a real Keyfactor role before
-		// setIdentityRole is ever called -- mirrors Update()'s round-1 fix (see
+		// setIdentityRole is ever called -- mirrors Update()'s fix (see
 		// its comment above for the full rationale: silently dropping an
 		// unresolvable role here previously let it disappear from
 		// validRolesInterface while state still recorded the full declared
@@ -730,15 +759,20 @@ func (r resourceSecurityIdentity) ImportState(
 	identities, err := r.p.client.GetSecurityIdentities()
 
 	if err != nil {
+		// Report the list failure alone: carrying on would add an "Unable to
+		// find identity" error on top of it, blaming a missing identity for
+		// what was a failed lookup.
 		response.Diagnostics.AddError(
 			"Error listing identities from Keyfactor.",
 			"Error reading identities: "+err.Error(),
 		)
+		return
 	}
 
 	identityExists := false
 	for _, identity := range identities {
-		if accountName == identity.AccountName {
+		// Account names are case-insensitive (Active Directory); see Read.
+		if strings.EqualFold(accountName, identity.AccountName) {
 			// accountName is logged %q-quoted (escaping embedded control
 			// characters like \r\n) rather than with %s, so an account name
 			// crafted to contain a CRLF sequence can't forge fake log lines
@@ -750,9 +784,15 @@ func (r resourceSecurityIdentity) ImportState(
 			// name, ElemType String) types.List this loop used to build
 			// inline -- reuse it instead of maintaining a second copy of the
 			// same logic.
+			//
+			// account_name is the ID as given, not Command's spelling of it,
+			// for the reason Read keeps the account_name in state: the
+			// import command is written from the configuration, and the
+			// first plan must not replace the resource over a difference in
+			// case.
 			state = SecurityIdentity{
 				ID:           types.Int64{Value: int64(identity.Id)},
-				AccountName:  types.String{Value: identity.AccountName},
+				AccountName:  types.String{Value: accountName},
 				IdentityType: types.String{Value: identity.IdentityType},
 				Roles:        identityRolesCanonical(identity.Roles),
 				Valid:        types.Bool{Value: identity.Valid},

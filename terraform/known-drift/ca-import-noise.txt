@@ -1,0 +1,67 @@
+# keyfactor_certificate_authority attributes that an imported CA leaves null in state, so every plan after
+# import shows them as (known after apply). See ../drift-check.sh for the format.
+#
+# Why an imported keyfactor_certificate_authority plans these as (known after apply)
+#
+#   Verified on kfclab (raw API GET /CertificateAuthority/<id>, no client library): the attributes that drift
+#   are the ones Command returns as null. CA 2 returns KeyRetentionDays=0 and LastScan=<timestamp>, and
+#   those two do not drift on CA 2; CA 16 returned null for both, and they drifted there. On CA 2 these are
+#   all null: Agent, AgentName, AgentUsername, ConnectorPool, ExplicitUser, FailureMax, IssuanceMax,
+#   IssuanceMin, Audience, CertificateCleanupEnabled, DeleteWithArchivedKey, TimeAfterExpiration (+Units),
+#   AuthCertificate, ThresholdCheck.
+#
+#   Inferred from the code, NOT proven on the lab: these attributes are Computed + UseStateForUnknown
+#   (resource_keyfactor_certificate_authority.go:89-91, :263-265, :457-459), and UseStateForUnknown does not
+#   carry a null state value, so they go unknown whenever an update is planned. An imported CA plans an
+#   update when its configuration declares a write-only attribute (client_secret, force_save,
+#   auth_certificate*, explicit_password): they cannot be read back, so they are never in the imported state.
+#   That ca_ejbca_demo's final check is clean after its reconcile apply is consistent with this.
+#   Until the import-secrets fix (ImportState now imports the four secrets as null) it was every imported CA,
+#   whatever its configuration: they were imported as "" and a config that declares none planned
+#   `"" -> null` on each. Unit-derived plans through drift-check.sh (the real framework plan of an imported
+#   CA, for each demo's configuration) show the effect: for certificate_authority_demo's configuration, 19
+#   of the 20 entries below were hit before the fix (strict without this list: 19 drift) and none after (the
+#   plan is empty); for ca_schedule_demo's configuration 19 of 20 are hit before and after, so every entry
+#   stays for it. certificate_authority_demo no longer uses this list for that reason. Still to be confirmed
+#   on a lab (ca_dcom_demo skips on every lab and keeps its use of the list untouched).
+#
+#   Open, untraced: CA 2's raw AllowedRequesters is [] (not null), yet allowed_requesters also goes
+#   unknown; the provider probably maps [] to null.
+#
+# Decision: this drift is tolerated (non-blocking), so it is listed here. Remove the entries when the
+# provider stops planning these as unknown after import.
+#
+# `final` scope: only for demos with NO reconcile step whose configuration declares a write-only
+# attribute, whose final drift-check therefore still sees them (ca_schedule_demo imports and checks
+# straight away; ca_dcom_demo does the same but declares none, so it should not need the list any more --
+# it SKIPs on kfclab, so that is unverified and it keeps the list). Observed on kfclab for
+# certificate_authority_demo (before the import-secrets fix, which took it off this list) and
+# ca_schedule_demo.
+# key_retention_days and last_scan were added from ca_schedule_demo's strict final check on kfclab: both
+# showed `+ (known after apply)` after import, and the API GET returned "KeyRetentionDays":null and
+# "LastScan":null for that CA.
+#
+# A demo WITH a reconcile step (ca_ejbca_demo) sees the same gap at its post-import check, not at its
+# final one (reconcile settles it), so it must NOT use this file: its final strict check would then
+# tolerate the gap. It uses ca-import-noise-post-import.txt instead. The two lists are the same gap seen
+# at two different checks; when an entry is added or removed here, check the other file.
+final  keyfactor_certificate_authority.agent                              UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.agent_name                         UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.agent_username                     UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.allowed_requesters                 UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.audience                           UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.auth_certificate_issued_dn         UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.auth_certificate_issuer_dn         UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.auth_certificate_thumbprint        UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.certificate_cleanup_enabled        UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.connector_pool                     UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.delete_with_archived_key           UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.explicit_user                      UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.failure_max                        UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.issuance_max                       UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.issuance_min                       UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.key_retention_days                 UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.last_scan                          UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.threshold_check_interval_minutes   UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.time_after_expiration              UNFILED:ca-import-writeonly-forces-update
+final  keyfactor_certificate_authority.time_after_expiration_units        UNFILED:ca-import-writeonly-forces-update

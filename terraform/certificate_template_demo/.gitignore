@@ -1,0 +1,3 @@
+# lab-update's capture of the template's original friendly_name (see GNUmakefile)
+.orig_friendly_name.tfvars.json
+.orig_friendly_name.tfvars.json.tmp

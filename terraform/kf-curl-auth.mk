@@ -30,3 +30,15 @@
 ## request that follows -- this only replaces the preamble, nothing
 ## downstream of it.
 KF_CURL_AUTH = CURL_TLS=""; if [ "$$KEYFACTOR_SKIP_VERIFY" = "true" ]; then CURL_TLS="-k"; fi; if [ -n "$$KEYFACTOR_CA_CERT" ]; then CURL_TLS="$$CURL_TLS --cacert $$KEYFACTOR_CA_CERT"; fi; KFCFG=$$(mktemp); chmod 600 "$$KFCFG"; trap 'rm -f "$$KFCFG"' EXIT; printf 'data = "grant_type=client_credentials&client_id=%s&client_secret=%s"\n' "$$KEYFACTOR_AUTH_CLIENT_ID" "$$KEYFACTOR_AUTH_CLIENT_SECRET" > "$$KFCFG"; TOKEN=$$(curl -s $$CURL_TLS -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" -K "$$KFCFG" | jq -r '.access_token'); printf 'header = "Authorization: Bearer %s"\n' "$$TOKEN" > "$$KFCFG";
+
+## KF_API_TOKEN: the token preamble of the root GNUmakefile's api-* targets that call Command with `curl -sk`
+## (TLS verification off, as they always did; KF_CURL_AUTH above is the variant that honours KEYFACTOR_SKIP_VERIFY
+## and KEYFACTOR_CA_CERT). Splice it into a recipe in place of a token request; it leaves $$TOKEN set and $$KFAUTH
+## naming a mode-600 curl config file, removed when the recipe's shell exits, that holds the bearer header. A target
+## then passes `-K "$$KFAUTH"` where it used to pass the same header with -H and an inline $$TOKEN.
+##
+## Why: an argument of a curl command line is visible to every local user in `ps`. The client secret reaches curl as
+## a curl config on its stdin (`-K -`, written by the printf builtin, so no process ever has it in argv) and the bearer
+## token reaches it only through the config file. The make target `curl-secrets-selftest` checks that no target
+## writes a credential on a curl command line and runs real targets against a stub curl to prove it.
+KF_API_TOKEN = KFAUTH=$$(mktemp "$${TMPDIR:-/tmp}/kf-auth.XXXXXX") && chmod 600 "$$KFAUTH" && trap 'rm -f "$$KFAUTH"' EXIT && TOKEN=$$(printf 'data = "grant_type=client_credentials&client_id=%s&client_secret=%s"\n' "$$KEYFACTOR_AUTH_CLIENT_ID" "$$KEYFACTOR_AUTH_CLIENT_SECRET" | curl -sk -X POST "$$KEYFACTOR_AUTH_TOKEN_URL" -K - | jq -r '.access_token') && printf 'header = "Authorization: Bearer %s"\n' "$$TOKEN" > "$$KFAUTH"

@@ -1,0 +1,14 @@
+# keyfactor_certificate attributes that import cannot recover. See ../drift-check.sh for the format.
+# reconcile (an apply with the configured values) settles them.
+#
+# certificate_enrollment_pattern and use_cn_as_friendly_name are write-only enrollment parameters that
+# cannot be recovered from the certificate record (keyfactor/resource_keyfactor_certificate.go:2466-2470, :1003-1016,
+# :2534), so after import they are null in state while the config sets them.
+post-import  keyfactor_certificate.certificate_enrollment_pattern  UNFILED:cert-import-enrollment-params
+post-import  keyfactor_certificate.use_cn_as_friendly_name         UNFILED:cert-import-enrollment-params
+#
+# After import the SAN lists are null in state, so the first plan shows them as (known after apply).
+# GH-197 (fixed, CHANGELOG) stopped them forcing a replace; this unknown is what is left of it.
+post-import  keyfactor_certificate.dns_sans  UNFILED:cert-import-sans-unknown
+post-import  keyfactor_certificate.ip_sans   UNFILED:cert-import-sans-unknown
+post-import  keyfactor_certificate.uri_sans  UNFILED:cert-import-sans-unknown

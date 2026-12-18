@@ -39,29 +39,20 @@ plan:
 apply:
 	$(UNSET_BASIC) $(TF) apply -auto-approve
 
-## import-all: Remove all managed resources from state then re-import by short_name
+## import-all: Remove all managed resources from state then re-import by short_name.
+##   Fails (nonzero) if the state export fails, nothing is found to import, a state rm fails or any
+##   import fails; every resource is still attempted. See ../import-pairs.sh. The pairs file has
+##   `<name> <id> <short_name>` lines; the import ID is the third column.
 import-all:
 	@echo "==> Exporting name/ID pairs from state..."
 	$(UNSET_BASIC) $(TF) show -json > tf_state.json
 	python3 _export_ids.py
-	@echo "==> Removing from state..."
-	@while IFS=' ' read -r name id sn; do \
-	  $(UNSET_BASIC) $(TF) state rm "keyfactor_certificate_store_type.$$name" 2>&1 | grep Removed; \
-	done < _import_pairs.txt
-	@echo "==> Re-importing by short_name..."
-	@while IFS=' ' read -r name id sn; do \
-	  result=$$($(UNSET_BASIC) $(TF) import "keyfactor_certificate_store_type.$$name" "$$sn" 2>&1); \
-	  if echo "$$result" | grep -q "Import successful"; then \
-	    echo "OK: $$name ($$sn)"; \
-	  else \
-	    echo "FAIL: $$name ($$sn)"; \
-	    echo "$$result" | tail -3; \
-	  fi; \
-	done < _import_pairs.txt
+	@$(UNSET_BASIC) ../import-pairs.sh --type keyfactor_certificate_store_type --id-col 3 -- $(TF)
 
-## drift-check: Plan after import — should show "No changes"
+## drift-check: Final check, STRICT, right after import (there is no reconcile step): plan -out +
+##   drift-check.sh; fails on anything that is not a write-only attribute or documented known drift
 drift-check:
-	$(UNSET_BASIC) $(TF) plan
+	$(drift_check_strict)
 
 ## destroy: Destroy all managed store type resources
 destroy:
@@ -75,7 +66,7 @@ clean:
 # Combined workflows
 # ---------------------------------------------------------------------------
 
-## all: Full workflow — build, init, validate, apply-data, generate, plan, apply, import-all, drift-check, destroy
+## all: Full workflow: build, init, validate, apply-data, generate, plan, apply, import-all, drift-check, destroy
 all: build init validate generate plan apply import-all drift-check destroy
 
 ## demo-no-destroy: Run workflow without final destroy (leaves resources on server)
@@ -97,7 +88,7 @@ lab-plan:
 lab-apply:
 	$(LAB_ENV) $(MAKE) apply
 
-## lab-update: Re-apply to verify idempotency (store type fields are fully managed — re-apply = no-op)
+## lab-update: Re-apply to verify idempotency (store type fields are fully managed; re-apply = no-op)
 ## Also verifies zero drift immediately after apply.
 lab-update:
 	@echo "==> Verifying idempotent re-apply (in-place update with no config change)..."
@@ -115,6 +106,7 @@ lab-drift-check:
 ## lab-destroy: Destroy all managed store types using lab credentials
 lab-destroy:
 	$(LAB_ENV) $(MAKE) destroy
+	@$(LAB_STATE_RELEASE)
 
 ## lifecycle: Full lifecycle: generate → apply → update → import-all → drift-check → destroy
 ##
@@ -131,7 +123,7 @@ lab-destroy:
 ##   drift-check are skipped when it fails (state is inconsistent to work
 ##   with), but lab-destroy ALWAYS runs so no _TF store type is ever left
 ##   orphaned on the lab, and the known bug is never silently swallowed.
-lifecycle:
+lifecycle: terraformrc
 	@APPLY_EXIT=0; \
 	 $(MAKE) lab-generate SUFFIX=$(SUFFIX) || exit 1; \
 	 if ! $(MAKE) lab-apply; then APPLY_EXIT=1; fi; \

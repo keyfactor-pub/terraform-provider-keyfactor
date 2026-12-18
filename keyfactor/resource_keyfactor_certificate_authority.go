@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v24/api/keyfactor/v1"
+	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -21,7 +21,7 @@ type resourceCertificateAuthorityType struct{}
 func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Schema, diag.Diagnostics) {
 	return tfsdk.Schema{
 		Version:     1,
-		Description: "Manages a Keyfactor Command Certificate Authority (CA). Secret fields (explicit_password, auth_certificate, auth_certificate_password, client_secret) are write-only — the server never returns plaintext values, so provider reads preserve configured values from state. The force_save flag bypasses the server-side connectivity test on create/update and is also write-only.",
+		Description: "Manages a Keyfactor Command Certificate Authority (CA). Secret fields (explicit_password, auth_certificate, auth_certificate_password, client_secret) are write-only: the server never returns plaintext values, so provider reads preserve configured values from state. The force_save flag bypasses the server-side connectivity test on create/update and is also write-only.",
 		Attributes: map[string]tfsdk.Attribute{
 			// --- Identity ---
 			"id": {
@@ -161,14 +161,14 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 				Type:          types.Int64Type,
 				Optional:      true,
 				Computed:      true,
-				Description:   "An integer that sets the type(s) of enrollment that are allowed through Keyfactor Command for the certificate authority: 0=none, 1=PFX, 2=CSR, 3=both. Requires standalone=true.",
+				Description:   "An integer that sets the type(s) of enrollment that are allowed through Keyfactor Command for the certificate authority: 0=none, 1=PFX enrollment, 2=CSR enrollment, 3=PFX and CSR enrollment. Command documents this setting as supported only for standalone CAs; the provider does not require `standalone = true` (Command reports `3` for a non-standalone HTTPS CA).",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"key_retention": {
 				Type:          types.StringType,
 				Optional:      true,
 				Computed:      true,
-				Description:   "Key retention policy for the CA. Accepts the named form (Disabled, Indefinite, AfterExpiration, FromIssuance) or the equivalent integer string (\"0\"–\"3\"). Always stored in state as the named form.",
+				Description:   "Key retention policy for the CA. Accepts the named form (Disabled, Indefinite, AfterExpiration, FromIssuance) or the equivalent integer string (\"0\"–\"3\"). State keeps the form you configured (named or integer string); when the attribute is not configured, the named form read from Command is stored.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 				Validators: []tfsdk.AttributeValidator{
 					keyRetentionValidator{},
@@ -261,7 +261,7 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 				Type:          types.ListType{ElemType: types.StringType},
 				Optional:      true,
 				Computed:      true,
-				Description:   "An array of strings indicating Keyfactor Command security roles that are allowed to enroll for certificates via Keyfactor Command for this CA. Applies to standalone CAs only. Write-only: not returned by the server GET; preserved from plan/state.",
+				Description:   "An array of strings indicating Keyfactor Command security roles that are allowed to enroll for certificates via Keyfactor Command for this CA. Applies to standalone CAs only. Command returns this value, but when the state already holds one the provider keeps that (the configured) value on refresh instead of the one Command reports, so a change made outside Terraform is not shown as drift. When the state holds none, the value Command returns is used.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 
@@ -284,7 +284,7 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 				Type:        types.StringType,
 				Optional:    true,
 				Sensitive:   true,
-				Description: "An object indicating the password information to use for authentication with explicit_user. Write-only; cannot be read back from the server. Unlike this resource's other Optional+Computed attributes, this field is Optional only (not Computed) and is NOT preserved on omission: removing it from config clears the stored credential server-side on the next apply, since the full-replace update omits it from the request entirely.",
+				Description: "The password for `explicit_user`, used for explicit-credential authentication to the CA. Pass it as a plain string: the provider wraps it in the secret object Command expects. Write-only; cannot be read back from the server. When it is omitted from the configuration the provider sends no value. Set a new value to change it.",
 			},
 
 			// --- Auth Certificate (write-only) ---
@@ -292,13 +292,13 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 				Type:        types.StringType,
 				Optional:    true,
 				Sensitive:   true,
-				Description: "An object containing information about the client certificate used to provide authentication to the HTTPS CA. Write-only. Unlike this resource's other Optional+Computed attributes, this field is Optional only (not Computed) and is NOT preserved on omission: removing it from config clears the stored credential server-side on the next apply, since the full-replace update omits it from the request entirely.",
+				Description: "The client certificate used to provide authentication to the HTTPS CA. Pass it as a plain string in the format Command expects for the client certificate: the provider wraps it in the secret object Command expects. Write-only; cannot be read back from the server. When it is omitted from the configuration the provider sends no value and Command keeps the certificate it already stores; set a new value to change it.",
 			},
 			"auth_certificate_password": {
 				Type:        types.StringType,
 				Optional:    true,
 				Sensitive:   true,
-				Description: "An object indicating the password for the certificate to use to authenticate to the HTTPS CA. Write-only. Unlike this resource's other Optional+Computed attributes, this field is Optional only (not Computed) and is NOT preserved on omission: removing it from config clears the stored credential server-side on the next apply, since the full-replace update omits it from the request entirely.",
+				Description: "The password for the client certificate in `auth_certificate`. Pass it as a plain string: the provider wraps it in the secret object Command expects. Write-only; cannot be read back from the server. When it is omitted from the configuration the provider sends no value. Set it together with `auth_certificate` when you set a new certificate.",
 			},
 
 			// --- Auth Certificate metadata (read-only from server) ---
@@ -306,14 +306,14 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 			// UseStateForUnknown) so switching an existing CA from
 			// client-certificate auth to OAuth in one apply nulls this stale
 			// metadata on the plan instead of resurrecting it from state --
-			// see authVariantSiblingModifier's doc comment. Full-review round 3.
+			// see authVariantSiblingModifier's doc comment.
 			//
 			// unknownTriggerPaths also watches auth_certificate itself: when
 			// the client-certificate variant is incoming (OAuth->cert switch)
 			// or rotating (a new auth_certificate value on an already
 			// cert-auth CA), the server computes fresh metadata that cannot
 			// be predicted at plan time, so the plan must stay Unknown rather
-			// than copy stale/null state. Full-review round 4 finding #1.
+			// than copy stale/null state.
 			"auth_certificate_issued_dn": {
 				Type:        types.StringType,
 				Computed:    true,
@@ -356,7 +356,7 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 			// UseStateForUnknown) so switching an existing CA from OAuth to
 			// client-certificate auth in one apply nulls these stale OAuth
 			// attributes on the plan instead of resurrecting them from state --
-			// see authVariantSiblingModifier's doc comment. Full-review round 3.
+			// see authVariantSiblingModifier's doc comment.
 			"token_url": {
 				Type:        types.StringType,
 				Optional:    true,
@@ -379,7 +379,7 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 				Type:        types.StringType,
 				Optional:    true,
 				Sensitive:   true,
-				Description: "For HTTPS CAs, an object indicating the secret for the client used to authenticate. Write-only; cannot be read back from the server. Unlike this resource's other Optional+Computed attributes, this field is Optional only (not Computed) and is NOT preserved on omission: removing it from config clears the stored credential server-side on the next apply, since the full-replace update omits it from the request entirely.",
+				Description: "For HTTPS CAs, the secret for the OAuth client (`client_id`) used to authenticate. Pass it as a plain string: the provider wraps it in the secret object Command expects. Write-only; cannot be read back from the server. When it is omitted from the configuration the provider sends no value and Command keeps the credential it already stores; set a new value to change it.",
 			},
 			"scope": {
 				Type:        types.StringType,
@@ -403,26 +403,28 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 			// --- Schedules (interval minutes) ---
 			// Command represents each of these three schedules as one of several mutually
 			// exclusive variants (Interval, Daily, Weekly, Monthly, ExactlyOnce, Immediate);
-			// this provider currently models the Interval variant only.
+			// this provider models the Interval variant only. A schedule of another variant
+			// reads as null here and is preserved, unchanged, by Update (see
+			// preserveUnmanagedSchedules); Read warns about it (see unmanagedScheduleWarning).
 			"full_scan_interval_minutes": {
 				Type:          types.Int64Type,
 				Optional:      true,
 				Computed:      true,
-				Description:   "Interval in minutes for the full synchronization schedule of this certificate authority. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720. Warning: creates a Windows Task Scheduler entry for DCOM CAs that blocks CA deletion.",
+				Description:   "Interval in minutes for the full synchronization schedule of this certificate authority. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720." + caScheduleVariantsNote + " Warning: for DCOM CAs this creates a Windows Task Scheduler entry on the CA host that Command can refuse to delete the CA over; when that happens on destroy, the provider clears the scan schedules and retries the delete.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"incremental_scan_interval_minutes": {
 				Type:          types.Int64Type,
 				Optional:      true,
 				Computed:      true,
-				Description:   "Interval in minutes for the incremental synchronization schedule of this certificate authority. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720. Warning: creates a Windows Task Scheduler entry for DCOM CAs that blocks CA deletion.",
+				Description:   "Interval in minutes for the incremental synchronization schedule of this certificate authority. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720." + caScheduleVariantsNote + " Warning: for DCOM CAs this creates a Windows Task Scheduler entry on the CA host that Command can refuse to delete the CA over; when that happens on destroy, the provider clears the scan schedules and retries the delete.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"threshold_check_interval_minutes": {
 				Type:          types.Int64Type,
 				Optional:      true,
 				Computed:      true,
-				Description:   "Interval in minutes for the threshold monitoring check schedule on this CA. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720.",
+				Description:   "Interval in minutes for the threshold monitoring check schedule on this CA. Must be one of: 1,2,3,4,5,6,10,12,15,20,30,60,120,180,240,360,480,720." + caScheduleVariantsNote,
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 
@@ -430,7 +432,7 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 			"force_save": {
 				Type:        types.BoolType,
 				Optional:    true,
-				Description: "A Boolean indicating whether to save the CA record even if the CA connectivity test fails. Useful when provisioning a CA record before the CA server is reachable. Write-only — not returned by the server; preserved from config/state after reads.",
+				Description: "A Boolean indicating whether to save the CA record even if the CA connectivity test fails. Useful when provisioning a CA record before the CA server is reachable. Write-only: not returned by the server; preserved from config/state after reads.",
 			},
 
 			// --- Read-only ---
@@ -452,11 +454,17 @@ func (r resourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.Sc
 				Description:   "Maximum denial count (read-only).",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
+			// No plan modifier on purpose: Command changes last_scan on every synchronization,
+			// without Terraform being involved. Carrying the prior value into a plan
+			// (UseStateForUnknown, or a state-or-null modifier) promises a value that a
+			// synchronization between plan and apply invalidates, which Terraform reports as
+			// "Provider produced inconsistent result after apply: .last_scan". Left alone, the
+			// framework plans it as unknown whenever the resource changes and keeps it as it is
+			// for a plan with no change.
 			"last_scan": {
-				Type:          types.StringType,
-				Computed:      true,
-				Description:   "A string indicating the date in UTC on which a synchronization was last performed (read-only).",
-				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
+				Type:        types.StringType,
+				Computed:    true,
+				Description: "A string indicating the date in UTC on which a synchronization was last performed (read-only).",
 			},
 		},
 	}, nil
@@ -544,8 +552,9 @@ type KeyfactorCertificateAuthority struct {
 
 	// Schedules. Command can represent each of these three schedules
 	// server-side as one of several variants (Interval, Daily, Weekly,
-	// Monthly, ExactlyOnce, Immediate); this provider currently models the
-	// Interval variant only.
+	// Monthly, ExactlyOnce, Immediate); this provider models the Interval
+	// variant only. A schedule of any other variant reads as null here, and
+	// Update sends it back unchanged unless the attribute is set.
 	FullScanIntervalMinutes        types.Int64 `tfsdk:"full_scan_interval_minutes"`
 	IncrementalScanIntervalMinutes types.Int64 `tfsdk:"incremental_scan_interval_minutes"`
 	ThresholdCheckIntervalMinutes  types.Int64 `tfsdk:"threshold_check_interval_minutes"`
@@ -562,7 +571,9 @@ type KeyfactorCertificateAuthority struct {
 
 // caResponseToState converts a server response into the Terraform state model.
 // Secret fields (explicit_password, auth_certificate, auth_certificate_password, client_secret)
-// must be set separately from plan/state because the server never returns plaintext.
+// must be set separately from plan/state because the server never returns plaintext: they are left
+// unset here, which is the known empty string, not null. Create, Read and Update copy them with
+// preserveSecrets; ImportState, which has no plan or state, sets them to null itself.
 func caResponseToState(resp *v1.CertificateAuthoritiesCertificateAuthorityResponse) KeyfactorCertificateAuthority {
 	state := KeyfactorCertificateAuthority{
 		ID:          types.String{Value: strconv.Itoa(int(resp.GetId()))},
@@ -573,7 +584,7 @@ func caResponseToState(resp *v1.CertificateAuthoritiesCertificateAuthorityRespon
 		// Use nil-safe helpers for all pointer fields. GetXxx() returns the Go zero
 		// value (false/0/"") when the server omits a field; that zero value would then
 		// be sent on subsequent PUTs, silently overwriting server settings. Using
-		// boolPtrToTfBool / enrollmentTypePtrToTfInt64 / nullableStringToTfString
+		// boolPtrToTfBool / enumPtrToTfInt64 / nullableStringToTfString
 		// returns Null instead, so setBoolIfKnown/setStringIfKnown skips those fields.
 		Delegate:            boolPtrToTfBool(resp.Delegate),
 		DelegateEnrollment:  boolPtrToTfBool(resp.DelegateEnrollment),
@@ -591,7 +602,7 @@ func caResponseToState(resp *v1.CertificateAuthoritiesCertificateAuthorityRespon
 
 		RFCEnforcement:                boolPtrToTfBool(resp.RFCEnforcement),
 		Properties:                    nullableStringToTfString(resp.Properties),
-		AllowedEnrollmentTypes:        enrollmentTypePtrToTfInt64(resp.AllowedEnrollmentTypes),
+		AllowedEnrollmentTypes:        enumPtrToTfInt64(resp.AllowedEnrollmentTypes),
 		KeyRetention:                  keyRetentionIntToTfString(resp.KeyRetention),
 		KeyRetentionDays:              nullableInt32ToTfInt64(resp.KeyRetentionDays),
 		EnforceUniqueDN:               boolPtrToTfBool(resp.EnforceUniqueDN),
@@ -603,7 +614,7 @@ func caResponseToState(resp *v1.CertificateAuthoritiesCertificateAuthorityRespon
 		CertificateCleanupEnabled: nullableBoolToTfBool(resp.CertificateCleanupEnabled),
 		DeleteWithArchivedKey:     nullableBoolToTfBool(resp.DeleteWithArchivedKey),
 		TimeAfterExpiration:       nullableInt32ToTfInt64(resp.TimeAfterExpiration),
-		TimeAfterExpirationUnits:  cleanupTimeUnitsPtrToTfInt64(resp.TimeAfterExpirationUnits),
+		TimeAfterExpirationUnits:  enumPtrToTfInt64(resp.TimeAfterExpirationUnits),
 
 		UseAllowedRequesters: boolPtrToTfBool(resp.UseAllowedRequesters),
 
@@ -643,13 +654,14 @@ func caResponseToState(resp *v1.CertificateAuthoritiesCertificateAuthorityRespon
 	}
 
 	// Schedules. Command represents FullScan/IncrementalScan/ThresholdCheck as a
-	// KeyfactorSchedule that can be Interval-shaped (among other variants not
-	// yet modeled here: Daily/Weekly/Monthly/ExactlyOnce/Immediate -- see GH
-	// issue #185 for the Weekly case specifically). An unmodeled variant
-	// collapses to Null here, which is indistinguishable from "no schedule
-	// configured at all" -- buildCARequest would then omit the field entirely
-	// on the next PUT, which Command's full-replace semantics interpret as
-	// "clear this schedule."
+	// KeyfactorSchedule that can be Interval-shaped or one of the variants not
+	// modeled here (Daily/Weekly/Monthly/ExactlyOnce/Immediate). An unmodeled
+	// variant collapses to Null here, which is indistinguishable from "no
+	// schedule configured at all"; buildCARequest would then omit the field
+	// from the PUT, and Command's full-replace semantics would clear the
+	// schedule. Update therefore reads the CA again and sends such a schedule
+	// back unchanged (preserveUnmanagedSchedules), and Read/ImportState warn
+	// that Command holds one (unmanagedScheduleWarning).
 	state.FullScanIntervalMinutes = scheduleToState(resp.FullScan)
 	state.IncrementalScanIntervalMinutes = scheduleToState(resp.IncrementalScan)
 	state.ThresholdCheckIntervalMinutes = scheduleToState(resp.ThresholdCheck)
@@ -665,18 +677,180 @@ func caResponseToState(resp *v1.CertificateAuthoritiesCertificateAuthorityRespon
 // represent its Interval-shaped variant, *_interval_minutes.
 //
 // The returned value comes back Null when the schedule is nil (no schedule
-// configured) or when it holds a variant this provider does not yet model
-// (Daily, Weekly, Monthly, ExactlyOnce, Immediate). An unmodeled variant still
-// reads as "no schedule," so an Update() that doesn't touch this attribute
-// would omit it from the PUT and clear it -- see GH issue #185 for Weekly
-// specifically, which the vendored SDK cannot even deserialize (SystemDayOfWeek
-// expects an int; Command returns day-name strings), so a targeted fix would
-// need to land in the SDK, not here.
+// configured) or when it holds a variant this provider does not model (Daily,
+// Weekly, Monthly, ExactlyOnce, Immediate). An unmodeled variant therefore
+// reads as "no schedule": do not build a request from this value alone, or the
+// PUT omits the schedule and Command clears it. Update guards against that by
+// reading the CA again and sending such a schedule back unchanged
+// (preserveUnmanagedSchedules); scheduleUnmodeledVariant tells the two cases
+// apart.
 func scheduleToState(sched *v1.KeyfactorCommonSchedulingKeyfactorSchedule) types.Int64 {
 	if sched == nil || sched.Interval == nil {
 		return types.Int64{Null: true}
 	}
 	return types.Int64{Value: int64(sched.Interval.GetMinutes())}
+}
+
+// caScheduleVariantsNote is the part of the *_interval_minutes descriptions that explains what happens to a
+// schedule that is not an interval schedule.
+const caScheduleVariantsNote = " This provider manages interval schedules only. When Command holds a schedule of another kind for this (Daily, Weekly, Monthly, Exactly once or Immediate), this attribute is null, a refresh warns about it, and an update leaves that schedule unchanged. Setting this attribute replaces it with an interval schedule. Removing this attribute from the configuration keeps the schedule Command holds; it does not clear it."
+
+// scheduleUnmodeledVariant returns the name of the variant sched holds when it is one this provider does not
+// model (Daily, Weekly, Monthly, ExactlyOnce, Immediate), and "" for a nil or empty schedule and for an
+// Interval schedule. Command does not always omit the variants a schedule does not use: they can be present as
+// explicit nulls, and Immediate as false, which all mean "not this variant".
+func scheduleUnmodeledVariant(sched *v1.KeyfactorCommonSchedulingKeyfactorSchedule) string {
+	switch {
+	case sched == nil, sched.Interval != nil:
+		return ""
+	case sched.Daily != nil:
+		return "Daily"
+	case sched.Weekly != nil:
+		return "Weekly"
+	case sched.Monthly != nil:
+		return "Monthly"
+	case sched.ExactlyOnce != nil:
+		return "ExactlyOnce"
+	case sched.Immediate.Get() != nil && *sched.Immediate.Get():
+		return "Immediate"
+	}
+	return ""
+}
+
+// scheduleCopy returns a copy of sched that carries exactly the variant sched holds, or nil when it holds
+// none. Explicit nulls for the unused variants (which Command can return) are not carried over.
+func scheduleCopy(sched *v1.KeyfactorCommonSchedulingKeyfactorSchedule) *v1.KeyfactorCommonSchedulingKeyfactorSchedule {
+	if sched == nil {
+		return nil
+	}
+	out := &v1.KeyfactorCommonSchedulingKeyfactorSchedule{
+		Interval:    sched.Interval,
+		Daily:       sched.Daily,
+		Weekly:      sched.Weekly,
+		Monthly:     sched.Monthly,
+		ExactlyOnce: sched.ExactlyOnce,
+	}
+	if sched.Immediate.Get() != nil && *sched.Immediate.Get() {
+		out.SetImmediate(true)
+	}
+	if out.Interval == nil && out.Daily == nil && out.Weekly == nil && out.Monthly == nil && out.ExactlyOnce == nil && !out.Immediate.IsSet() {
+		return nil
+	}
+	return out
+}
+
+// caScheduleSlot describes one of a CA's three schedules.
+type caScheduleSlot struct {
+	label string // what the schedule is for, in prose
+	attr  string // the attribute that manages its Interval variant
+}
+
+var (
+	caFullScanSlot        = caScheduleSlot{"full scan", "full_scan_interval_minutes"}
+	caIncrementalScanSlot = caScheduleSlot{"incremental scan", "incremental_scan_interval_minutes"}
+	caThresholdCheckSlot  = caScheduleSlot{"threshold check", "threshold_check_interval_minutes"}
+)
+
+// caScheduleConfig is what the configuration says about the three interval attributes.
+type caScheduleConfig struct {
+	fullScan, incrementalScan, thresholdCheck types.Int64
+}
+
+// managesInterval reports whether the configuration sets the attribute (to a value). A null or unknown value
+// is "not managed": the attribute is Optional+Computed, so it then follows Command.
+func managesInterval(v types.Int64) bool { return !v.Null && !v.Unknown }
+
+// unmanagedScheduleWarning returns a warning when Command holds, for any of the CA's three schedules, a
+// schedule that is not an Interval schedule. Such a schedule reads as null in state, so without the warning a
+// user could not tell it from "no schedule".
+func unmanagedScheduleWarning(resp *v1.CertificateAuthoritiesCertificateAuthorityResponse) diag.Diagnostics {
+	var diags diag.Diagnostics
+	var lines []string
+	for _, s := range []struct {
+		slot  caScheduleSlot
+		sched *v1.KeyfactorCommonSchedulingKeyfactorSchedule
+	}{
+		{caFullScanSlot, resp.FullScan},
+		{caIncrementalScanSlot, resp.IncrementalScan},
+		{caThresholdCheckSlot, resp.ThresholdCheck},
+	} {
+		if variant := scheduleUnmodeledVariant(s.sched); variant != "" {
+			lines = append(lines, fmt.Sprintf("  - %s: %s schedule (%s)", s.slot.label, variant, s.slot.attr))
+		}
+	}
+	if len(lines) == 0 {
+		return diags
+	}
+	diags.AddWarning(
+		"Certificate authority schedules that Terraform does not manage",
+		fmt.Sprintf(
+			"Command holds schedules for certificate authority %q (ID %d) that this resource does not manage, because it manages interval schedules only:\n%s\n"+
+				"The matching *_interval_minutes attributes read as null. Terraform leaves these schedules unchanged when it updates the certificate authority; "+
+				"setting the matching attribute replaces the schedule with an interval schedule.",
+			resp.GetLogicalName(), resp.GetId(), strings.Join(lines, "\n"),
+		),
+	)
+	return diags
+}
+
+// preserveUnmanagedSchedules is the read-modify-write guard for Update. Command's PUT replaces the whole CA, so
+// a schedule left out of the request is cleared. buildCARequest sends a schedule only when the plan holds an
+// interval for it, and the plan cannot: a schedule that is not an Interval schedule reads as null, and a null
+// prior value leaves the attribute unknown in the plan (tfsdk.UseStateForUnknown does nothing without a state
+// value). req is the request built from the plan, live the CA as Command holds it right now (read just before
+// the PUT, not taken from state, which can be older).
+//
+// For each schedule the configuration does not manage (the attribute is null, or unknown):
+//   - when Command holds a schedule of another variant, that schedule is sent back unchanged;
+//   - when the request carries nothing but Command holds an Interval schedule (set after the last refresh), that
+//     one is sent back unchanged;
+//   - otherwise the request is left as built (an interval carried from state, or nothing).
+//
+// A schedule whose attribute the configuration sets is sent as that interval, replacing whatever Command
+// holds; a warning says so when that is a schedule of another variant.
+//
+// The one window this does not close is an apply that reuses a plan made before the schedule changed (for
+// example -refresh=false): the plan promised the interval it had in state, and Terraform reports an
+// inconsistent result for that apply once the preserved schedule comes back. The schedule itself is intact and
+// the next refresh settles the state.
+func preserveUnmanagedSchedules(
+	req *v1.CertificateAuthoritiesCertificateAuthorityRequest,
+	cfg caScheduleConfig,
+	live *v1.CertificateAuthoritiesCertificateAuthorityResponse,
+) diag.Diagnostics {
+	var diags diag.Diagnostics
+	if live == nil {
+		return diags
+	}
+	for _, s := range []struct {
+		slot    caScheduleSlot
+		managed types.Int64
+		dst     **v1.KeyfactorCommonSchedulingKeyfactorSchedule
+		live    *v1.KeyfactorCommonSchedulingKeyfactorSchedule
+	}{
+		{caFullScanSlot, cfg.fullScan, &req.FullScan, live.FullScan},
+		{caIncrementalScanSlot, cfg.incrementalScan, &req.IncrementalScan, live.IncrementalScan},
+		{caThresholdCheckSlot, cfg.thresholdCheck, &req.ThresholdCheck, live.ThresholdCheck},
+	} {
+		variant := scheduleUnmodeledVariant(s.live)
+		switch {
+		case managesInterval(s.managed):
+			if variant != "" {
+				diags.AddWarning(
+					"Certificate authority schedule replaced",
+					fmt.Sprintf(
+						"The %s of certificate authority %q (ID %d) was a %s schedule in Command; %s is set, so it is replaced with an interval schedule.",
+						s.slot.label, live.GetLogicalName(), live.GetId(), variant, s.slot.attr,
+					),
+				)
+			}
+		case variant != "":
+			*s.dst = scheduleCopy(s.live)
+		case *s.dst == nil && s.live != nil && s.live.Interval != nil:
+			*s.dst = scheduleCopy(s.live)
+		}
+	}
+	return diags
 }
 
 // buildSchedule constructs a Command KeyfactorSchedule from a plan/state
@@ -717,24 +891,6 @@ func boolPtrToTfBool(v *bool) types.Bool {
 	return types.Bool{Value: *v}
 }
 
-// enrollmentTypePtrToTfInt64 converts a *CSSCMSCoreEnumsEnrollmentType pointer to types.Int64.
-// Nil (server field absent) becomes Null so the value is not sent on PUT.
-func enrollmentTypePtrToTfInt64(v *v1.CSSCMSCoreEnumsEnrollmentType) types.Int64 {
-	if v == nil {
-		return types.Int64{Null: true}
-	}
-	return types.Int64{Value: int64(*v)}
-}
-
-// keyRetentionPtrToTfInt64 converts a *CSSCMSCoreEnumsKeyRetentionPolicy pointer to types.Int64.
-// Nil (server field absent) becomes Null so the value is not sent on PUT.
-func keyRetentionPtrToTfInt64(v *v1.CSSCMSCoreEnumsKeyRetentionPolicy) types.Int64 {
-	if v == nil {
-		return types.Int64{Null: true}
-	}
-	return types.Int64{Value: int64(*v)}
-}
-
 // nullableBoolToTfBool converts a NullableBool from the SDK response to a types.Bool.
 // When the server omits the field (not set / nil), returns Null.
 func nullableBoolToTfBool(v v1.NullableBool) types.Bool {
@@ -742,22 +898,6 @@ func nullableBoolToTfBool(v v1.NullableBool) types.Bool {
 		return types.Bool{Null: true}
 	}
 	return types.Bool{Value: *v.Get()}
-}
-
-// cleanupTimeUnitsPtrToTfInt64 converts a *CSSCMSDataModelEnumsCertificateCleanupTimeUnits pointer to types.Int64.
-// Nil (server field absent) becomes Null so the value is not sent on PUT.
-func cleanupTimeUnitsPtrToTfInt64(v *v1.CSSCMSDataModelEnumsCertificateCleanupTimeUnits) types.Int64 {
-	if v == nil {
-		return types.Int64{Null: true}
-	}
-	return types.Int64{Value: int64(*v)}
-}
-
-func stringSliceToTfList(vals []string) types.List {
-	return types.List{
-		ElemType: types.StringType,
-		Elems:    convertStringArrayToTerraform(vals),
-	}
 }
 
 func buildCARequest(ctx context.Context, plan KeyfactorCertificateAuthority) (v1.CertificateAuthoritiesCertificateAuthorityRequest, diag.Diagnostics) {
@@ -835,15 +975,18 @@ func buildCARequest(ctx context.Context, plan KeyfactorCertificateAuthority) (v1
 	}
 
 	// Auth Certificate
+	//
+	// AuthCertificate/AuthCertificatePassword are typed map[string]interface{}
+	// on this v25+ request model (unlike ExplicitPassword/ClientSecret, which
+	// remain *CSSCMSDataModelModelsKeyfactorAPISecret) -- an OpenAPI generator
+	// artifact, not a different wire shape. Build the same
+	// {"SecretValue": "..."} object by hand so the request body Command
+	// receives is unchanged.
 	if !plan.AuthCertificate.Null && !plan.AuthCertificate.Unknown {
-		secret := v1.CSSCMSDataModelModelsKeyfactorAPISecret{}
-		secret.SetSecretValue(plan.AuthCertificate.Value)
-		req.AuthCertificate = &secret
+		req.AuthCertificate = map[string]interface{}{"SecretValue": plan.AuthCertificate.Value}
 	}
 	if !plan.AuthCertificatePassword.Null && !plan.AuthCertificatePassword.Unknown {
-		secret := v1.CSSCMSDataModelModelsKeyfactorAPISecret{}
-		secret.SetSecretValue(plan.AuthCertificatePassword.Value)
-		req.AuthCertificatePassword = &secret
+		req.AuthCertificatePassword = map[string]interface{}{"SecretValue": plan.AuthCertificatePassword.Value}
 	}
 
 	// OAuth
@@ -857,13 +1000,18 @@ func buildCARequest(ctx context.Context, plan KeyfactorCertificateAuthority) (v1
 	setStringIfKnown(&req, plan.Scope, func(v string) { req.SetScope(v) })
 	setStringIfKnown(&req, plan.Audience, func(v string) { req.SetAudience(v) })
 
-	// Schedules. Each of FullScan/IncrementalScan/ThresholdCheck is represented
-	// as an Interval schedule. buildSchedule returns nil when the attribute is
-	// null/unknown, which -- per Command's full-replace PUT semantics -- omits
-	// the field from the request and clears it server-side; an update that
-	// simply didn't declare the attribute relies on Optional+Computed with
-	// UseStateForUnknown to carry the prior state value forward so this does
-	// not happen.
+	// Schedules. Each of FullScan/IncrementalScan/ThresholdCheck is built as an
+	// Interval schedule from its attribute. buildSchedule returns nil when the
+	// attribute is null/unknown, which -- per Command's full-replace PUT
+	// semantics -- omits the field from the request and clears it server-side.
+	// What each caller does about that:
+	//   - Create: nothing to clear, nothing to keep.
+	//   - Update: an Interval schedule is carried from state by Optional+Computed
+	//     with UseStateForUnknown, but a schedule of another variant reads as
+	//     null, so Update reads the CA again and sends such a schedule back
+	//     unchanged (preserveUnmanagedSchedules).
+	//   - Delete's clear-schedules fallback: clearing is the point, and it
+	//     records what Command held in order to restore it.
 	req.FullScan = buildSchedule(plan.FullScanIntervalMinutes)
 	req.IncrementalScan = buildSchedule(plan.IncrementalScanIntervalMinutes)
 	req.ThresholdCheck = buildSchedule(plan.ThresholdCheckIntervalMinutes)
@@ -911,7 +1059,6 @@ func isKnownNonEmptyString(v types.String) bool {
 // by Create, Update, and Delete's clear-schedules-before-delete fallback --
 // so all three derive the active auth variant identically; there is no
 // separate per-caller copy of this logic that could drift out of sync.
-// Fixes #194.
 func clearAuthVariant(req *v1.CertificateAuthoritiesCertificateAuthorityRequest, plan KeyfactorCertificateAuthority) {
 	hasCertAuth := isKnownNonEmptyString(plan.AuthCertificate)
 	hasOAuth := isKnownNonEmptyString(plan.ClientID) || isKnownNonEmptyString(plan.TokenURL)
@@ -984,7 +1131,8 @@ func preserveSecrets(target *KeyfactorCertificateAuthority, source KeyfactorCert
 	target.AuthCertificatePassword = source.AuthCertificatePassword
 	target.ClientSecret = source.ClientSecret
 	target.ForceSave = source.ForceSave
-	// AllowedRequesters is not returned by the server GET; preserve from plan/state.
+	// AllowedRequesters is returned by the server GET (see resp.AllowedRequesters in the response-to-state
+	// conversion), but the configured value is kept when there is one, so an out-of-band change is not drift.
 	// Only copy when the value is known (not null AND not unknown) to avoid
 	// propagating Unknown into state during Create where there is no prior state.
 	if !source.AllowedRequesters.Null && !source.AllowedRequesters.Unknown {
@@ -1001,7 +1149,6 @@ func preserveSecrets(target *KeyfactorCertificateAuthority, source KeyfactorCert
 // if a fifth OAuth attribute is ever added to some call sites but not
 // others. caCertAuthTriggerPaths additionally serves as auth_certificate_*'s
 // unknownTriggerPaths (see authVariantSiblingModifier's doc comment).
-// Full-review round 4 advisory.
 var (
 	caOAuthTriggerPaths    = []path.Path{path.Root("client_id"), path.Root("token_url"), path.Root("scope"), path.Root("audience")}
 	caCertAuthTriggerPaths = []path.Path{path.Root("auth_certificate")}
@@ -1027,7 +1174,6 @@ var (
 // per clearAuthVariant's own doc comment; null for cert metadata, per
 // caResponseToState's else-branch) -- "Provider produced inconsistent result
 // after apply" on every single auth-variant switch, in both directions.
-// Full-review round 3 finding.
 //
 // This is a group relationship, not a single 1:1 sibling: an OAuth
 // attribute's switch-away signal is auth_certificate alone becoming
@@ -1045,7 +1191,7 @@ var (
 // -- the "multiple triggers fire for the same attribute" case is therefore
 // unreachable in practice.
 //
-// unknownTriggerPaths (full-review round 4 finding #1) fixes a second gap:
+// unknownTriggerPaths fixes a second gap:
 // the three cert-metadata attributes' triggerPaths only cover the OUTGOING
 // direction (an OAuth attribute becoming declared means client-certificate
 // auth is going away, so nulling is correct). They have no trigger at all
@@ -1056,7 +1202,7 @@ var (
 // prior-state metadata onto the plan, while the PUT response carries the
 // server's freshly computed DN/thumbprint for the new certificate --
 // "Provider produced inconsistent result after apply" on the very switch
-// round 3 fixed for the OAuth attributes, and on every cert rotation.
+// case fixed for the OAuth attributes above, and on every cert rotation.
 //
 // A trigger path in unknownTriggerPaths behaves differently from one in
 // triggerPaths: instead of nulling the plan, it leaves the plan Unknown
@@ -1170,8 +1316,7 @@ func (m authVariantSiblingModifier) Modify(ctx context.Context, req tfsdk.Modify
 
 	// No trigger declared (or an unknownTriggerPaths trigger declared but
 	// unchanged from state): ordinary UseStateForUnknown semantics. Mirrors
-	// tfsdk.UseStateForUnknownModifier's own IsNull guard -- full-review
-	// round 4 finding #1.
+	// tfsdk.UseStateForUnknownModifier's own IsNull guard.
 	if req.AttributeState.IsNull() || req.AttributeState.IsUnknown() {
 		return
 	}
@@ -1202,8 +1347,8 @@ func (r resourceCertificateAuthority) ValidateConfig(ctx context.Context, reques
 const caHTTPSType = 1
 
 // validateCAConfigConstraints enforces config-time constraints documented on
-// this resource's attributes (F3/F4 from the Optional+Computed audit) that
-// were previously only descriptive text, never actually checked:
+// this resource's attributes that were previously only descriptive text,
+// never actually checked:
 //
 //  1. enforce_unique_dn and new_end_entity_on_renew_and_reissue are mutually
 //     exclusive -- rejecting both explicitly set true.
@@ -1211,14 +1356,12 @@ const caHTTPSType = 1
 //     CAs (ca_type=1) -- rejecting an explicit false paired with ca_type=1.
 //  3. auth_certificate and client_id/token_url (client-certificate vs OAuth
 //     authentication) are mutually exclusive -- rejecting both declared
-//     with a genuinely non-empty value at once (full-review round 1
-//     finding #4).
+//     with a genuinely non-empty value at once.
 //
 // A fourth check -- rejecting allowed_enrollment_types/use_allowed_requesters/
 // allowed_requesters declared alongside standalone=false, on the theory that
-// those three attributes are standalone-only -- existed between full-review
-// round 1 and round 2 and has been REMOVED (round 2 finding #4). See that
-// check's own removed doc comment, preserved in git history, for the full
+// those three attributes are standalone-only -- was tried and then REMOVED.
+// See that check's own removed doc comment, preserved in git history, for the full
 // backward-compatibility failure it caused; the short version: Command's own
 // resting/echoed value for allowed_enrollment_types on a real non-standalone
 // HTTPS CA is 3, not 0 (confirmed against a live lab CA and this repo's own
@@ -1227,7 +1370,7 @@ const caHTTPSType = 1
 // every config produced by this project's own documented import-then-codify
 // workflow. use_allowed_requesters/allowed_requesters are removed alongside
 // it for consistency: Command's API docs describe all three attributes with
-// identical wording ("supported only for standalone CAs"), which round 2's
+// identical wording ("supported only for standalone CAs"), which further
 // investigation showed does NOT mean "rejected/forced to zero for
 // non-standalone" for allowed_enrollment_types -- and this provider has no
 // live evidence (no standalone CA exists in the available lab to compare
@@ -1278,7 +1421,7 @@ func validateCAConfigConstraints(cfg KeyfactorCertificateAuthority) diag.Diagnos
 		)
 	}
 
-	// Auth variant mutual exclusion (full-review round 1 finding #4): Command
+	// Auth variant mutual exclusion: Command
 	// rejects a CA request that configures both OAuth (client_id/token_url)
 	// and client-certificate (auth_certificate) authentication at once
 	// ("Fields for OAuth and Client Certificate Authentication cannot both
@@ -1305,7 +1448,7 @@ func validateCAConfigConstraints(cfg KeyfactorCertificateAuthority) diag.Diagnos
 
 	// No standalone-only constraint on allowed_enrollment_types/
 	// use_allowed_requesters/allowed_requesters is enforced here -- see this
-	// function's doc comment (round 2 finding #4) for why the check that
+	// function's doc comment for why the check that
 	// used to live here was removed rather than merely relaxed further.
 
 	return diags
@@ -1395,6 +1538,9 @@ func (r resourceCertificateAuthority) Read(ctx context.Context, request tfsdk.Re
 	preserveSecrets(&newState, state)
 	preserveKeyRetentionRepresentation(&newState, state)
 
+	// A schedule that is not an Interval schedule reads as null above; say so.
+	response.Diagnostics.Append(unmanagedScheduleWarning(resp)...)
+
 	diags = response.State.Set(ctx, &newState)
 	response.Diagnostics.Append(diags...)
 	LogFunctionExit(ctx, "resourceCertificateAuthority.Read")
@@ -1428,6 +1574,37 @@ func (r resourceCertificateAuthority) Update(ctx context.Context, request tfsdk.
 
 	tflog.Info(ctx, fmt.Sprintf("Updating certificate authority ID %d", id))
 
+	// Command's PUT replaces the whole CA, so a schedule left out of the request is cleared. Read the
+	// CA again right before building it: for every schedule the configuration does not manage as an
+	// interval, send the schedule Command holds now (see preserveUnmanagedSchedules). A failed read
+	// stops the update instead of falling back to a blind PUT, which is the very thing that clears a
+	// schedule this provider cannot represent.
+	var cfgSchedules caScheduleConfig
+	for _, a := range []struct {
+		name   string
+		target *types.Int64
+	}{
+		{caFullScanSlot.attr, &cfgSchedules.fullScan},
+		{caIncrementalScanSlot.attr, &cfgSchedules.incrementalScan},
+		{caThresholdCheckSlot.attr, &cfgSchedules.thresholdCheck},
+	} {
+		response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root(a.name), a.target)...)
+	}
+	if response.Diagnostics.HasError() {
+		return
+	}
+
+	caAPI := r.p.sdkClient.V1.CertificateAuthorityApi
+	liveResp, liveHTTPResp, err := caAPI.NewGetCertificateAuthorityByIdRequest(ctx, int32(id)).Execute()
+	if err != nil {
+		body := readHTTPResponseBody(liveHTTPResp)
+		response.Diagnostics.AddError(
+			"Error updating certificate authority.",
+			fmt.Sprintf("Could not read the current schedules of certificate authority %d before update: %s. Details: %s", id, err.Error(), body),
+		)
+		return
+	}
+
 	updateReq, buildDiags := buildCARequest(ctx, plan)
 	response.Diagnostics.Append(buildDiags...)
 	if response.Diagnostics.HasError() {
@@ -1435,8 +1612,8 @@ func (r resourceCertificateAuthority) Update(ctx context.Context, request tfsdk.
 	}
 	idInt32 := int32(id)
 	updateReq.Id = &idInt32
+	response.Diagnostics.Append(preserveUnmanagedSchedules(&updateReq, cfgSchedules, liveResp)...)
 
-	caAPI := r.p.sdkClient.V1.CertificateAuthorityApi
 	updateAPIReq := caAPI.NewUpdateCertificateAuthorityRequest(ctx).CertificateAuthoritiesCertificateAuthorityRequest(updateReq)
 	if !plan.ForceSave.Null && !plan.ForceSave.Unknown && plan.ForceSave.Value {
 		updateAPIReq = updateAPIReq.ForceSave(true)
@@ -1491,12 +1668,27 @@ func (r resourceCertificateAuthority) Delete(ctx context.Context, request tfsdk.
 		// the delete.  We check for "periodic task" / "task scheduler" in the
 		// body rather than the raw error code 0xA0110029, because that same code
 		// is also returned on EJBCA (HTTPS) labs when the CA has associated
-		// certificates — a completely different condition that must NOT trigger
+		// certificates : a completely different condition that must NOT trigger
 		// the clear-schedule path (which would corrupt the CA record).
 		isTaskSchedulerError := strings.Contains(strings.ToLower(body), "periodic task") ||
 			strings.Contains(strings.ToLower(body), "task scheduler")
 		if isTaskSchedulerError {
 			tflog.Info(ctx, fmt.Sprintf("CA %d has periodic tasks; clearing scan schedules before delete", id))
+
+			// Record the schedules Command holds before clearing them, so that a delete that is
+			// still refused can put them back as they were: state knows the Interval schedules
+			// only, and a Daily/Weekly/... schedule would otherwise be lost by a delete that did
+			// not happen. Without that record the clear is not safe, so stop here.
+			heldResp, heldHTTPResp, heldErr := caAPI.NewGetCertificateAuthorityByIdRequest(ctx, int32(id)).Execute()
+			if heldErr != nil {
+				heldBody := readHTTPResponseBody(heldHTTPResp)
+				response.Diagnostics.AddError(
+					"Error reading CA scan schedules before clearing them for delete.",
+					fmt.Sprintf("Could not read the current schedules of certificate authority %d before clearing them: %s. Details: %s", id, heldErr.Error(), heldBody),
+				)
+				return
+			}
+
 			clearState := state
 			clearState.FullScanIntervalMinutes = types.Int64{Null: true}
 			clearState.IncrementalScanIntervalMinutes = types.Int64{Null: true}
@@ -1531,6 +1723,10 @@ func (r resourceCertificateAuthority) Delete(ctx context.Context, request tfsdk.
 				if restoreBuildDiags.HasError() {
 					tflog.Error(ctx, fmt.Sprintf("CA %d schedule restore request could not be built: %v", id, restoreBuildDiags))
 				} else {
+					// Restore what Command held (of any variant), not what state can express.
+					restoreReq.FullScan = scheduleCopy(heldResp.FullScan)
+					restoreReq.IncrementalScan = scheduleCopy(heldResp.IncrementalScan)
+					restoreReq.ThresholdCheck = scheduleCopy(heldResp.ThresholdCheck)
 					restoreReq.Id = &idInt32
 					restoreAPIReq := caAPI.NewUpdateCertificateAuthorityRequest(ctx).
 						CertificateAuthoritiesCertificateAuthorityRequest(restoreReq).
@@ -1586,6 +1782,21 @@ func (r resourceCertificateAuthority) ImportState(
 	}
 
 	state := caResponseToState(resp)
+
+	// The write-only secrets cannot be read back. caResponseToState leaves them unset, and an unset
+	// types.String is the KNOWN empty string, not null, so an imported CA would hold "" for all four: a
+	// configuration that does not declare them (null) would then plan `"" -> null` and the first plan
+	// after every import would be an in-place update. Hold null, as a CA created without them does.
+	// (Create, Read and Update copy them from the plan or the prior state with preserveSecrets; import
+	// has neither.)
+	state.ExplicitPassword = types.String{Null: true}
+	state.AuthCertificate = types.String{Null: true}
+	state.AuthCertificatePassword = types.String{Null: true}
+	state.ClientSecret = types.String{Null: true}
+
+	// A schedule that is not an Interval schedule reads as null; say so.
+	response.Diagnostics.Append(unmanagedScheduleWarning(resp)...)
+
 	diags := response.State.Set(ctx, &state)
 	response.Diagnostics.Append(diags...)
 }

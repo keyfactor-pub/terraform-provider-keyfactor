@@ -3,14 +3,12 @@ package keyfactor
 import (
 	"testing"
 
-	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v24/api/keyfactor/v1"
+	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 // ---------------------------------------------------------------------------
-// Regression tests for GitHub issue #191:
-//
-// keyfactor_certificate_authority with key_retention = "2" produced
+// Regression tests: keyfactor_certificate_authority with key_retention = "2" produced
 // "Provider produced inconsistent result after apply" because Command
 // accepts either a numeric string ("2") or a symbolic name
 // ("AfterExpiration") on write, but always returns the symbolic name on

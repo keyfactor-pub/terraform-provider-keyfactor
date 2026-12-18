@@ -1,0 +1,63 @@
+{
+  "format_version": "1.2",
+  "planned_values": {},
+  "resource_changes": [
+    {
+      "address": "keyfactor_certificate.pfx[\"full\"]",
+      "mode": "managed",
+      "type": "keyfactor_certificate",
+      "name": "pfx",
+      "index": "full",
+      "change": {
+        "actions": ["update"],
+        "before": {"id": "1", "common_name": "a.example.com", "key_password": null, "csr": null, "pfx": null, "jks": null, "enrollment_password": null},
+        "after": {"id": "1", "common_name": "a.example.com", "key_password": "SUPERSECRET-KEYPASS-1", "csr": "SUPERSECRET-CSR-1"},
+        "after_unknown": {"pfx": true, "jks": true, "enrollment_password": true, "private_key": true, "zip": true},
+        "before_sensitive": {"key_password": true, "pfx": true},
+        "after_sensitive": {"key_password": true, "pfx": true}
+      }
+    },
+    {
+      "address": "keyfactor_certificate_authority.demo",
+      "mode": "managed",
+      "type": "keyfactor_certificate_authority",
+      "name": "demo",
+      "change": {
+        "actions": ["update"],
+        "before": {"id": "2", "client_secret": null, "force_save": null, "auth_certificate": null, "auth_certificate_password": null, "explicit_password": null},
+        "after": {"id": "2", "client_secret": "SUPERSECRET-CLIENT-1", "force_save": true, "auth_certificate": "SUPERSECRET-AUTHCERT", "auth_certificate_password": "SUPERSECRET-AUTHPW", "explicit_password": "SUPERSECRET-EXPLICIT"},
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {"client_secret": true}
+      }
+    },
+    {
+      "address": "keyfactor_certificate_store.s",
+      "mode": "managed",
+      "type": "keyfactor_certificate_store",
+      "name": "s",
+      "change": {
+        "actions": ["update"],
+        "before": {"id": "s1", "store_password": null, "server_password": null},
+        "after": {"id": "s1", "store_password": "SUPERSECRET-STOREPW", "server_password": "SUPERSECRET-SRVPW"},
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {"store_password": true, "server_password": true}
+      }
+    },
+    {
+      "address": "keyfactor_pam_provider.demo",
+      "mode": "managed",
+      "type": "keyfactor_pam_provider",
+      "name": "demo",
+      "change": {
+        "actions": ["update"],
+        "before": {"id": 3, "param_values": [{"param_id": 1, "value": null}]},
+        "after": {"id": 3, "param_values": [{"param_id": 1, "value": "SUPERSECRET-PAMVALUE"}]},
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    }
+  ]
+}

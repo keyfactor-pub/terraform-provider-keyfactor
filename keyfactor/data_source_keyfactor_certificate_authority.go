@@ -3,10 +3,11 @@ package keyfactor
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
-	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v24/api/keyfactor/v1"
+	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -122,7 +123,7 @@ func (d dataSourceCertificateAuthorityType) GetSchema(_ context.Context) (tfsdk.
 			"allowed_enrollment_types": {
 				Type:        types.Int64Type,
 				Computed:    true,
-				Description: "An integer that sets the type(s) of enrollment that are allowed through Keyfactor Command for the certificate authority: 0=none, 1=PFX, 2=CSR, 3=both.",
+				Description: "An integer that sets the type(s) of enrollment that are allowed through Keyfactor Command for the certificate authority: 0=none, 1=PFX enrollment, 2=CSR enrollment, 3=PFX and CSR enrollment.",
 			},
 			"key_retention": {
 				Type:        types.StringType,
@@ -382,32 +383,36 @@ func (d dataSourceCertificateAuthority) Read(ctx context.Context, request tfsdk.
 		return
 	}
 
-	// Search by logical name
-	req := caAPI.NewGetCertificateAuthorityRequest(ctx)
-	allCAs, httpResp, err := req.Execute()
+	// Search by logical name. The list is read page by page (it is 50 CAs a page by default) and matched
+	// here.
+	ca, found, listResp, err := findInPagedList(ctx, "certificate authorities",
+		func(page, pageSize int32) ([]v1.CertificateAuthoritiesCertificateAuthorityResponse, *http.Response, error) {
+			return caAPI.NewGetCertificateAuthorityRequest(ctx).PageReturned(page).ReturnLimit(pageSize).Execute()
+		},
+		func(ca v1.CertificateAuthoritiesCertificateAuthorityResponse) int32 { return ca.GetId() },
+		func(ca v1.CertificateAuthoritiesCertificateAuthorityResponse) bool {
+			return strings.EqualFold(ca.GetLogicalName(), identifier)
+		})
 	if err != nil {
-		body := readHTTPResponseBody(httpResp)
+		body := readHTTPResponseBody(listResp)
 		response.Diagnostics.AddError(
 			"Error listing certificate authorities.",
 			fmt.Sprintf("Could not list certificate authorities: %s. Details: %s", err.Error(), body),
 		)
 		return
 	}
-
-	for _, ca := range allCAs {
-		if strings.EqualFold(ca.GetLogicalName(), identifier) {
-			state := caResponseToDataSourceState(&ca, config.Identifier)
-			diags = response.State.Set(ctx, &state)
-			response.Diagnostics.Append(diags...)
-			LogFunctionExit(ctx, "dataSourceCertificateAuthority.Read")
-			return
-		}
+	if !found {
+		response.Diagnostics.AddError(
+			"Certificate authority not found.",
+			fmt.Sprintf("No certificate authority with name %q was found.", identifier),
+		)
+		return
 	}
 
-	response.Diagnostics.AddError(
-		"Certificate authority not found.",
-		fmt.Sprintf("No certificate authority with name %q was found.", identifier),
-	)
+	state := caResponseToDataSourceState(&ca, config.Identifier)
+	diags = response.State.Set(ctx, &state)
+	response.Diagnostics.Append(diags...)
+	LogFunctionExit(ctx, "dataSourceCertificateAuthority.Read")
 }
 
 func caResponseToDataSourceState(resp *v1.CertificateAuthoritiesCertificateAuthorityResponse, identifier types.String) KeyfactorCertificateAuthorityDataSource {

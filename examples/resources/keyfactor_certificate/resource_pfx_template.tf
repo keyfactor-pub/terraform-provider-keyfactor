@@ -1,4 +1,4 @@
-# Full PFX enrollment with all optional fields — Command pre-v25 style.
+# PFX enrollment with the commonly used optional fields — Command pre-v25 style.
 resource "keyfactor_certificate" "pfx_full" {
   # Subject fields
   common_name         = "my.example.com"

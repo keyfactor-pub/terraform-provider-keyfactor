@@ -15,6 +15,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	cryptoRand "crypto/rand"
 	rsa2 "crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
@@ -23,10 +24,11 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
-	mathRand "math/rand"
 
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"reflect"
@@ -37,9 +39,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Keyfactor/keyfactor-go-client-sdk/v24"
-	kfv1 "github.com/Keyfactor/keyfactor-go-client-sdk/v24/api/keyfactor/v1"
-	kfv2 "github.com/Keyfactor/keyfactor-go-client-sdk/v24/api/keyfactor/v2"
+	"github.com/Keyfactor/keyfactor-go-client-sdk/v25"
+	kfv1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
+	kfv2 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v2"
 	"github.com/Keyfactor/keyfactor-go-client/v3/api"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -48,6 +50,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	pkcs12 "github.com/spbsoluble/go-pkcs12"
 )
 
 var (
@@ -58,7 +61,41 @@ var (
 	allCharSet     = lowerCharSet + upperCharSet + numberSet
 )
 
+// passwordRandSource is the entropy source for generated passwords. It is
+// crypto/rand's Reader in production; it is a variable only so tests can
+// inject a failing reader to prove that a generation failure is returned to
+// the caller instead of producing a weak or empty password.
+var passwordRandSource io.Reader = cryptoRand.Reader
+
+// cryptoRandIntn returns a uniformly distributed random integer in [0, n)
+// drawn from passwordRandSource. crypto/rand.Int uses rejection sampling, so
+// the result is unbiased for any n (a plain `random % n` would not be).
+func cryptoRandIntn(n int) (int, error) {
+	if n <= 0 {
+		return 0, fmt.Errorf("cryptoRandIntn: n must be positive, got %d", n)
+	}
+	v, err := cryptoRand.Int(passwordRandSource, big.NewInt(int64(n)))
+	if err != nil {
+		return 0, fmt.Errorf("reading from the system random number generator: %w", err)
+	}
+	return int(v.Int64()), nil
+}
+
+// randomCharFrom returns one character chosen uniformly at random from set.
+func randomCharFrom(set string) (byte, error) {
+	idx, err := cryptoRandIntn(len(set))
+	if err != nil {
+		return 0, err
+	}
+	return set[idx], nil
+}
+
 // generatePassword creates a random password with specified requirements.
+//
+// Every random choice (each character and the final shuffle) is drawn from
+// crypto/rand, because these passwords protect PFX/JKS/ZIP private-key
+// material. math/rand must never be used here: it is a deterministic,
+// predictable generator.
 //
 // Parameters:
 //   - passwordLength: The total length of the password to generate
@@ -68,39 +105,54 @@ var (
 //
 // Returns:
 //   - A string containing the generated password meeting all specified requirements
-func generatePassword(passwordLength, minSpecialChar, minNum, minUpperCase int) string {
+//   - An error if the system random number generator fails; no partial or weaker password is
+//     ever returned in that case
+func generatePassword(passwordLength, minSpecialChar, minNum, minUpperCase int) (string, error) {
 	var password strings.Builder
 
+	// appendRandom appends count characters drawn uniformly from set.
+	appendRandom := func(set string, count int) error {
+		for i := 0; i < count; i++ {
+			c, err := randomCharFrom(set)
+			if err != nil {
+				return err
+			}
+			password.WriteByte(c)
+		}
+		return nil
+	}
+
 	//Set special character
-	for i := 0; i < minSpecialChar; i++ {
-		random := mathRand.Intn(len(specialCharSet))
-		password.WriteString(string(specialCharSet[random]))
+	if err := appendRandom(specialCharSet, minSpecialChar); err != nil {
+		return "", err
 	}
 
 	//Set numeric
-	for i := 0; i < minNum; i++ {
-		random := mathRand.Intn(len(numberSet))
-		password.WriteString(string(numberSet[random]))
+	if err := appendRandom(numberSet, minNum); err != nil {
+		return "", err
 	}
 
 	//Set uppercase
-	for i := 0; i < minUpperCase; i++ {
-		random := mathRand.Intn(len(upperCharSet))
-		password.WriteString(string(upperCharSet[random]))
+	if err := appendRandom(upperCharSet, minUpperCase); err != nil {
+		return "", err
 	}
 
 	remainingLength := passwordLength - minSpecialChar - minNum - minUpperCase
-	for i := 0; i < remainingLength; i++ {
-		random := mathRand.Intn(len(allCharSet))
-		password.WriteString(string(allCharSet[random]))
+	if err := appendRandom(allCharSet, remainingLength); err != nil {
+		return "", err
 	}
-	inRune := []rune(password.String())
-	mathRand.Shuffle(
-		len(inRune), func(i, j int) {
-			inRune[i], inRune[j] = inRune[j], inRune[i]
-		},
-	)
-	return string(inRune)
+
+	// Fisher-Yates shuffle with crypto-random indices, so the position of
+	// the guaranteed special/digit/uppercase characters is not predictable.
+	chars := []byte(password.String())
+	for i := len(chars) - 1; i > 0; i-- {
+		j, err := cryptoRandIntn(i + 1)
+		if err != nil {
+			return "", err
+		}
+		chars[i], chars[j] = chars[j], chars[i]
+	}
+	return string(chars), nil
 }
 
 // Gets the value of an environment variable or skips the test if the variable is not set.
@@ -257,8 +309,16 @@ func mapAuthenticationProviderType(id string, authScheme string, displayName str
 	}
 }
 
-// Maps an OAuth Security Role from a SecuritySecurityRolesSecurityRoleResponse response model
-func mapOAuthSecurityRole(ctx context.Context, data *kfv2.SecuritySecurityRolesSecurityRoleResponse) OAuthSecurityRole {
+// Maps an OAuth Security Role from a SecuritySecurityRolesSecurityRoleResponse response model.
+// The SDK models Id and Immutable as optional pointers. A role without an Id cannot be tracked in
+// state (a zero ID would silently alias a different role), so it is returned as an error, via the
+// same requireSecurityRoleID check the lookups use. A missing Immutable is kept null instead of
+// being flattened to false (a known value Command never sent).
+func mapOAuthSecurityRole(ctx context.Context, data *kfv2.SecuritySecurityRolesSecurityRoleResponse) (OAuthSecurityRole, error) {
+	roleId, err := requireSecurityRoleID(data.GetName(), data.Id)
+	if err != nil {
+		return OAuthSecurityRole{}, err
+	}
 	var permissionValues []attr.Value
 	sort.Strings(data.Permissions)
 	for _, perm := range data.Permissions {
@@ -266,16 +326,21 @@ func mapOAuthSecurityRole(ctx context.Context, data *kfv2.SecuritySecurityRolesS
 		permissionValues = append(permissionValues, types.String{Value: perm})
 	}
 
+	immutable := types.Bool{Null: true}
+	if data.Immutable != nil {
+		immutable = types.Bool{Value: *data.Immutable}
+	}
+
 	var result = OAuthSecurityRole{
-		ID:              types.Int64{Value: int64(*data.Id)},
+		ID:              types.Int64{Value: int64(roleId)},
 		Name:            getStringType(data.Name.Get()),
 		Description:     getStringType(data.Description.Get()),
 		EmailAddress:    getStringType(data.EmailAddress.Get()),
-		Immutable:       types.Bool{Value: *data.Immutable},
+		Immutable:       immutable,
 		Permissions:     types.Set{ElemType: types.StringType, Elems: permissionValues},
 		PermissionSetId: getStringType(data.PermissionSetId),
 	}
-	return result
+	return result, nil
 }
 
 func mapOAuthSecurityClaim(
@@ -300,7 +365,7 @@ func mapOAuthSecurityClaim(
 		if *providerAuthScheme == "Active Directory" {
 
 			localClaimValue := strings.ToLower(local.ClaimValue.Value)
-			remoteClaimValue := strings.ToLower(*claimValue)
+			remoteClaimValue := strings.ToLower(derefOrEmpty(claimValue))
 
 			// If value from remote == local (case insensitive), great.
 			// Otherwise, do some comparison on username value (without domain)
@@ -381,36 +446,142 @@ func mapOAuthSecurityClaimsFromRole(
 ) (*[]kfv2.SecurityRoleClaimDefinitionsRoleClaimDefinitionRequest, bool) {
 	claims := []kfv2.SecurityRoleClaimDefinitionsRoleClaimDefinitionRequest{}
 	for _, claim := range remoteState.Claims {
-		tflog.Debug(ctx, fmt.Sprintf("Claim ID: %d", *claim.Id))
+		// claim.Id is optional in the response: it is only needed to skip the claim being removed and to name
+		// a claim in messages, so a claim without one is kept and reported as -1.
+		claimId := int32(-1)
+		if claim.Id != nil {
+			claimId = *claim.Id
+		}
+		tflog.Debug(ctx, fmt.Sprintf("Claim ID: %d", claimId))
 
 		// Skip adding claim to claims array -- delete the claim from the security role
 		if claim.Id != nil && deletedClaimId != nil && *claim.Id == *deletedClaimId {
 			continue
 		}
 
-		provider := *claim.Provider
-		claimTypeEnum, err := kfv2.ParseCSSCMSCoreEnumsClaimType(*claim.ClaimType.Get())
-
-		// This shouldn't happen since the claim type is coming from the API
-		// But just in case
-		if err != nil {
-			diagnostics.AddError(
-				"Error creating security identity.",
-				"Could not create identity role claim association, error parsing claim type "+err.Error(),
-			)
+		var providerAuthScheme *string
+		if claim.Provider != nil {
+			providerAuthScheme = claim.Provider.AuthenticationScheme.Get()
+		}
+		req, ok := oauthClaimRequestFromFields(
+			diagnostics, claimId,
+			claim.ClaimType.Get(), claim.ClaimValue.Get(), claim.Description.Get(),
+			claim.Provider != nil, providerAuthScheme,
+			oauthRoleRewriteClaimWording,
+		)
+		if !ok {
 			return nil, false
 		}
-
-		temp := kfv2.SecurityRoleClaimDefinitionsRoleClaimDefinitionRequest{
-			ClaimType:                    *claimTypeEnum,
-			ClaimValue:                   *claim.ClaimValue.Get(),
-			ProviderAuthenticationScheme: *provider.AuthenticationScheme.Get(),
-			Description:                  *claim.Description.Get(),
-		}
-		claims = append(claims, temp)
+		claims = append(claims, *req)
 	}
 
 	return &claims, true
+}
+
+// oauthClaimWording is the part of the diagnostics of oauthClaimRequestFromFields that depends on what the caller
+// does with the claim, and so on what an incomplete claim or a missing provider puts at risk.
+type oauthClaimWording struct {
+	// missingProviderDetail is the warning detail for a claim Command returned without a Provider sub-object. It is
+	// formatted with the claim's ID, type (%q) and value (%q).
+	missingProviderDetail string
+	// incompleteDetail is the error detail for a claim Command returned without a claim type or a claim value. It is
+	// formatted with the claim's ID and the name of the missing field ("claim type" or "claim value").
+	incompleteDetail string
+}
+
+// oauthRoleRewriteClaimWording is the wording for the claims of a role that a full-replace PUT of the role rewrites
+// (mapOAuthSecurityClaimsFromRole).
+var oauthRoleRewriteClaimWording = oauthClaimWording{
+	missingProviderDetail: "Keyfactor Command returned claim ID %d (type %q, value %q) with no Provider sub-object. " +
+		"This provider is preserving unrelated claims verbatim across a full-replace update, but " +
+		"cannot tell whether this claim genuinely has no provider association or whether Command " +
+		"omitted a real one (a known issue on some Command/identity-provider combinations, e.g. " +
+		"Command 25.5.1 + Authentik OIDC). ProviderAuthenticationScheme will be sent as an empty " +
+		"string for this claim; if it previously had a provider association, this update may clear " +
+		"it. Verify this claim's provider association in Keyfactor Command after applying.",
+	incompleteDetail: "Keyfactor Command returned claim ID %d on the security role with no %s, so the role's claims cannot " +
+		"be safely rewritten (the update replaces all of them). Nothing was changed. Check the claim in Keyfactor Command.",
+}
+
+// oauthClaimToAddWording is the wording for the claim that keyfactor_oauth_security_role_claim_association adds to a
+// role: the claim fetched by ID from /Security/Claims/{id}.
+var oauthClaimToAddWording = oauthClaimWording{
+	missingProviderDetail: "Keyfactor Command returned claim ID %d (type %q, value %q) with no Provider sub-object, so the " +
+		"claim's authentication scheme is unknown. This provider cannot tell whether the claim genuinely has no provider " +
+		"association or whether Command omitted a real one (a known issue on some Command/identity-provider " +
+		"combinations, e.g. Command 25.5.1 + Authentik OIDC). The claim is added to the role with an empty " +
+		"ProviderAuthenticationScheme; if it does have a provider association, the role may end up with the claim " +
+		"without it. Verify the claim on the role in Keyfactor Command after applying.",
+	incompleteDetail: "Keyfactor Command returned claim ID %d with no %s, so it cannot be added to the role: the request " +
+		"cannot say \"none\", and a blank would add a different claim. Nothing was changed. Check the claim in Keyfactor Command.",
+}
+
+// oauthClaimRequestFromFields turns the optional fields of one claim, as Command returned them, into the claim
+// definition of a role PUT. The SDK models every one of them as a pointer or nullable value, and Command leaves
+// them out in some configurations, so none may be dereferenced unchecked:
+//   - no Provider sub-object: a warning (a real provider association may have been omitted) and an empty
+//     authentication scheme;
+//   - no authentication scheme in the Provider: an empty scheme;
+//   - no description: "" (the request has a plain string for it, and that is how a claim without one is sent);
+//   - no claim type or claim value: an error and no request. They identify the claim and the request cannot say
+//     "none" for either, so a blank would turn it into a different claim. claimId only names the claim in messages.
+func oauthClaimRequestFromFields(
+	diagnostics *diag.Diagnostics,
+	claimId int32,
+	claimType, claimValue, description *string,
+	providerPresent bool,
+	providerAuthScheme *string,
+	wording oauthClaimWording,
+) (*kfv2.SecurityRoleClaimDefinitionsRoleClaimDefinitionRequest, bool) {
+	// The Provider sub-object may be missing when the API omits it (the same condition mapOAuthSecurityClaim already
+	// guards against, e.g. Command 25.5.1 + Authentik OIDC). Unlike mapOAuthSecurityClaim (used for Read/state-mapping
+	// of a single claim, where a `local` prior value is available to fall back to), there is no prior-value fallback
+	// here: the claim comes from the server's own just-fetched response, for callers that send it in a full-replace PUT
+	// of a role (mapOAuthSecurityClaimsFromRole for the claims they preserve, and the Create path of
+	// resource_keyfactor_oauth_security_role_claim_association.go for the claim they add). If the omission is a
+	// genuine "no provider" state, substituting "" is correct; if it is the same server-side omission bug the comment
+	// above references, silently substituting "" sends `"ProviderAuthenticationScheme": ""` for a claim that still has
+	// a real provider association, and the PUT is a full replace -- Command could clear that claim's provider. There
+	// is no reliable way to distinguish the two cases from inside this function, so surface a warning instead of
+	// masking the risk.
+	if !providerPresent {
+		diagnostics.AddWarning(
+			"OAuth security claim missing provider association",
+			fmt.Sprintf(wording.missingProviderDetail, claimId, derefOrEmpty(claimType), derefOrEmpty(claimValue)),
+		)
+	}
+
+	// ClaimType and ClaimValue identify the claim and the request cannot say "none" for either. Rewriting the claim
+	// with a blank would turn it into a different claim in the full-replace PUT, and leaving it out would remove it
+	// from the role, so stop and say which claim Command returned incomplete.
+	if claimType == nil {
+		diagnostics.AddError("OAuth security role claim is incomplete.", fmt.Sprintf(wording.incompleteDetail, claimId, "claim type"))
+		return nil, false
+	}
+	if claimValue == nil {
+		diagnostics.AddError("OAuth security role claim is incomplete.", fmt.Sprintf(wording.incompleteDetail, claimId, "claim value"))
+		return nil, false
+	}
+
+	claimTypeEnum, err := kfv2.ParseCSSCMSCoreEnumsClaimType(*claimType)
+
+	// This shouldn't happen since the claim type is coming from the API
+	// But just in case
+	if err != nil {
+		diagnostics.AddError(
+			"Error creating security identity.",
+			"Could not create identity role claim association, error parsing claim type "+err.Error(),
+		)
+		return nil, false
+	}
+
+	return &kfv2.SecurityRoleClaimDefinitionsRoleClaimDefinitionRequest{
+		ClaimType:                    *claimTypeEnum,
+		ClaimValue:                   *claimValue,
+		ProviderAuthenticationScheme: derefOrEmpty(providerAuthScheme),
+		// Description is optional in Command; the request has a plain string for it, "" for none.
+		Description: derefOrEmpty(description),
+	}, true
 }
 
 // To fix an issue where duplicate claims on a security role corrupts a security role, perform a check that the new claim being added is not a duplicate
@@ -429,6 +600,391 @@ func addOAuthSecurityClaimToRole(
 	}
 	result = append(result, newClaim)
 	return result
+}
+
+// ---------------------------------------------------------------------------
+// OAuth security role <-> claim association: concurrent-write reconciliation
+// ---------------------------------------------------------------------------
+//
+// Keyfactor Command's V2 Security Roles API has no optimistic-concurrency
+// primitive: neither SecuritySecurityRolesSecurityRoleUpdateRequest nor
+// SecuritySecurityRolesSecurityRoleResponse carries an ETag, If-Match header
+// support, or a revision/version field (confirmed by inspection of the
+// vendored SDK models). Every write is GET current role -> mutate the
+// in-memory Claims slice by exactly one entry -> PUT the entire role. Two
+// callers racing on the SAME role with DIFFERENT claims can both GET before
+// either PUTs; the second PUT to land wins outright and silently drops
+// whatever the first call wrote. Command 25.5.1 returns 200 OK for both PUTs,
+// so the loss is only visible to the verify GET. Command 26.2.2 instead
+// answers the second of two concurrent PUTs with 409 Conflict ("The lock could
+// not be acquired", see check409), which is retried the same way.
+//
+// reconcileMaxAttempts bounds the number of GET-modify-PUT-verify cycles
+// Create/Delete will attempt before giving up and surfacing an error to the
+// practitioner (better than looping forever, and consistent with the
+// customer's own out-of-band retry workaround for this exact problem).
+// Shared by keyfactor_oauth_security_role_claim_association and
+// keyfactor_enrollment_pattern_role_binding — both resources face the same
+// Command API concurrency profile.
+const reconcileMaxAttempts = 8
+
+// reconcileBaseDelay is the base for the jittered exponential backoff between
+// reconcile attempts.
+const reconcileBaseDelay = 150 * time.Millisecond
+
+// reconcileBackoff returns a jittered, exponentially increasing delay for
+// retry attempt N (1-indexed), capped at 15 seconds.
+//
+// Backoff sequence (no jitter, worst case):
+//
+//	attempt 1: 150ms, 2: 300ms, 3: 600ms, 4: 1.2s, 5: 2.4s,
+//	6: 4.8s, 7: 9.6s, 8+: 15s (cap)
+//
+// Total max sleep across 8 attempts ≈ 34s.
+func reconcileBackoff(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	d := reconcileBaseDelay * time.Duration(int64(1)<<uint(attempt-1))
+	maxDelay := 15 * time.Second
+	if d > maxDelay {
+		d = maxDelay
+	}
+	// Half fixed, half jitter, to avoid two racing callers retrying in lockstep.
+	jitter := randomDurationUpTo(d / 2)
+	return d/2 + jitter
+}
+
+// reconcileBackoffFunc is the backoff reconcileWithRetry waits by. It is a variable so a test can replace it and
+// not sleep for real when it drives a loop to its attempt limit (the same seam as transientRetryBackoff).
+var reconcileBackoffFunc = reconcileBackoff
+
+// randomDurationUpTo returns a uniformly distributed duration in [0, max]. The jitter is not secret,
+// but the provider package forbids math/rand outright (TestUnitNoMathRandInProviderCode), so it is
+// drawn from crypto/rand too. A failure to read the system random number generator yields no jitter
+// rather than an error: the caller still backs off by the fixed half.
+func randomDurationUpTo(max time.Duration) time.Duration {
+	if max <= 0 {
+		return 0
+	}
+	v, err := cryptoRand.Int(cryptoRand.Reader, big.NewInt(int64(max)+1))
+	if err != nil {
+		return 0
+	}
+	return time.Duration(v.Int64())
+}
+
+// parseRetryAfter parses the Retry-After response header per RFC 9110 §10.2.3.
+// It handles both the delay-seconds form ("Retry-After: 30") and the HTTP-date
+// form ("Retry-After: Thu, 17 Sep 2026 12:00:00 GMT"). Returns 0 if the header
+// is absent, empty, or unparseable — callers should fall back to their own
+// backoff strategy when 0 is returned.
+func parseRetryAfter(resp *http.Response) time.Duration {
+	if resp == nil {
+		return 0
+	}
+	raw := resp.Header.Get("Retry-After")
+	if raw == "" {
+		return 0
+	}
+	// Try delay-seconds first (most common for REST APIs).
+	if secs, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil && secs > 0 {
+		return time.Duration(secs * float64(time.Second))
+	}
+	// Try HTTP-date form.
+	if t, err := http.ParseTime(raw); err == nil {
+		d := time.Until(t)
+		if d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+// escapePQLValue escapes a string for embedding inside a double-quoted Command query (PQL) string
+// literal: a backslash becomes two backslashes and a double quote becomes a backslash and a double
+// quote. Backslashes are escaped first so the backslashes added for quotes are not escaped again.
+//
+// This is the one rule for every string value the provider puts in a query (see pqlQuote). Command's PQL
+// treats a backslash as an escape character, so a literal backslash must be doubled and a quote must be
+// escaped. Probed against Command 25.5 (kfclab, 2026-12-06, read-only GETs with a QueryString):
+//
+//	Name -eq "Lab \"quoted\" x"     200: an escaped quote parses
+//	Name -eq "null\"                400 "One or more quote symbols are not properly closed": a trailing
+//	                                backslash escapes the closing quote
+//	Name -eq "A\nyCA" (also \a, \()  400 "Invalid escaped character": a backslash before anything
+//	                                other than a backslash or a quote is rejected
+//	IssuedCN -eq "tfprobe\user"     400 "Invalid escaped character u"
+//	ClaimValue -eq "DOMAIN\user"    400 "Invalid escaped character u"
+//	the same with `\\`              200: an escaped backslash parses
+//
+// So a value with a backslash that is sent unescaped fails with "Invalid escaped character", and a quote or
+// a trailing backslash breaks out of the literal. Limit of the evidence: no object on the lab has a
+// backslash in its name, so an escaped backslash was seen to parse but not to match a name that contains one.
+//
+// Known remaining gap: keyfactor-go-client's GetSecurityRole (used by keyfactor_identity role lookups, see
+// resolveDeclaredSecurityRoleByName) builds its `name -eq` query without escaping; it cannot be fixed here.
+func escapePQLValue(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	return s
+}
+
+// pqlQuote returns v as a double-quoted PQL string literal, escaped by escapePQLValue. Every string value
+// the provider builds into a QueryString goes through it, so a name or value containing a backslash or a
+// double quote is looked up as itself and cannot change the meaning of the query.
+func pqlQuote(v string) string {
+	return `"` + escapePQLValue(v) + `"`
+}
+
+// check429 returns (true, retryDelay) when httpResp indicates HTTP 429.
+// label is used only for call-site documentation; callers construct the error
+// message themselves so the label does not appear in the error text here.
+func check429(httpResp *http.Response, _ string) (bool, time.Duration) {
+	if httpResp != nil && httpResp.StatusCode == http.StatusTooManyRequests {
+		return true, parseRetryAfter(httpResp)
+	}
+	return false, 0
+}
+
+// check409 returns (true, retryDelay, retryErr) when httpResp indicates HTTP 409 Conflict on op (for example
+// "PUT"): the step should return reconcileRetry with retryErr and retryDelay, exactly as it does for a 429.
+//
+// Why a 409 on a role write is retried: Command 26.2.2 answers the second of two concurrent writes to the
+// same security role with
+//
+//	409 {"ErrorCode":"0xA0060000","Message":"Unable to modify 'Security Role' with Id N. The lock could not be acquired"}
+//
+// The request is refused before it changes anything, so repeating it once the other write has finished is
+// safe (the loop re-reads the role first) and is what makes concurrent bindings on one role converge.
+// Command 25.5.1 does not do this; it accepts both PUTs and loses one silently, which the loop's verify GET
+// catches.
+//
+// Every 409 on these PUTs is treated this way rather than only the lock message, because the retry is
+// bounded (reconcileMaxAttempts attempts, or the Retry-After path's overall deadline) and a persistent 409
+// then fails with Command's own message in the error (see commandErrorDetail).
+//
+// retryDelay is the server's Retry-After when it sends one (see parseRetryAfter), otherwise 0, which makes
+// reconcileWithRetry use its jittered exponential backoff. The response body is read here, so a caller must
+// not read it again after this returns true.
+func check409(httpResp *http.Response, op string) (bool, time.Duration, error) {
+	if httpResp == nil || httpResp.StatusCode != http.StatusConflict {
+		return false, 0, nil
+	}
+	msg := fmt.Sprintf("server returned 409 Conflict on %s", op)
+	if detail := commandErrorDetail(readErrorResponseBody(httpResp)); detail != "" {
+		msg += ": " + detail
+	}
+	return true, parseRetryAfter(httpResp), fmt.Errorf("%s", msg)
+}
+
+// check5xx returns (true, retryDelay, retryErr) when httpResp is an HTTP 5xx on op (for example "PUT"), for the
+// enrollment pattern role binding PUTs only: the step should return reconcileRetry with retryErr and retryDelay,
+// exactly as it does for a 429 or a 409 (see check409 for retryDelay and for why the body is read here).
+//
+// Why: Command 26.2.2 answers the second of two concurrent PUT /EnrollmentPatterns/{id} requests with
+//
+//	500 {"ErrorCode":"0x80131904","Message":"Keyfactor encountered an error processing the request.  Please view the server log for more detail."}
+//
+// and its log shows the cause: a SqlException "Violation of PRIMARY KEY constraint 'PK_EnrollmentPatternPolicies'.
+// Cannot insert duplicate key", i.e. the two requests both tried to write the pattern's policy rows. The failed
+// request is rolled back and changes nothing, and the PUT replaces the role list from a fresh GET on every attempt,
+// so repeating it is safe; the first concurrent binding already holds the change. The loop is bounded
+// (reconcileMaxAttempts), so a 500 that is not transient fails after a few seconds with Command's message.
+// This is the same class of failure as the delete deadlock handled by retryOnTransientServerError.
+func check5xx(httpResp *http.Response, op string) (bool, time.Duration, error) {
+	if httpResp == nil || httpResp.StatusCode < 500 {
+		return false, 0, nil
+	}
+	msg := fmt.Sprintf("server returned %d %s on %s", httpResp.StatusCode, http.StatusText(httpResp.StatusCode), op)
+	if detail := commandErrorDetail(readErrorResponseBody(httpResp)); detail != "" {
+		msg += ": " + detail
+	}
+	return true, parseRetryAfter(httpResp), fmt.Errorf("%s", msg)
+}
+
+// commandErrorDetail turns the body of a Command error response into one line for an error message. Command's
+// error document is {"ErrorCode": "0x...", "Message": "..."}; that is rendered as `Message (ErrorCode 0x...)`.
+// Any other body is returned trimmed and cut to 512 bytes, and an empty body gives "".
+func commandErrorDetail(body string) string {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return ""
+	}
+	var doc struct {
+		ErrorCode string `json:"ErrorCode"`
+		Message   string `json:"Message"`
+	}
+	if err := json.Unmarshal([]byte(body), &doc); err == nil && doc.Message != "" {
+		if doc.ErrorCode != "" {
+			return fmt.Sprintf("%s (ErrorCode %s)", strings.TrimSpace(doc.Message), doc.ErrorCode)
+		}
+		return strings.TrimSpace(doc.Message)
+	}
+	const maxLen = 512
+	if len(body) > maxLen {
+		body = body[:maxLen] + "..."
+	}
+	return body
+}
+
+// reconcileOutcome is the signal returned by a reconcileWithRetry step function.
+type reconcileOutcome int
+
+const (
+	// reconcileDone signals that the operation converged (success or idempotent
+	// no-op). reconcileWithRetry returns (true, nil).
+	reconcileDone reconcileOutcome = iota
+	// reconcileFatal signals that a non-retryable error occurred; the step
+	// must have already added diagnostics. reconcileWithRetry returns (false, nil).
+	reconcileFatal
+	// reconcileRetry signals that a concurrent-write race was detected. The
+	// error value is logged at Warn level and the loop retries after backoff.
+	reconcileRetry
+)
+
+// Sentinel errors returned (wrapped) by reconcileWithRetry so callers can tell
+// WHY the loop gave up and report an accurate diagnostic instead of calling
+// every failure "concurrent write contention". Context cancellation / deadline
+// is returned as ctx.Err() (context.Canceled / context.DeadlineExceeded).
+var (
+	// errReconcileRateLimitDeadline: the server kept returning 429 until the
+	// overall MaxClientTimeoutSeconds budget ran out.
+	errReconcileRateLimitDeadline = errors.New("rate-limit retry deadline exceeded")
+	// errReconcileRaceExhausted: reconcileMaxAttempts GET-modify-PUT-verify
+	// cycles each lost the race against a concurrent writer.
+	errReconcileRaceExhausted = errors.New("concurrent-write retry attempts exhausted")
+)
+
+// reconcileWithRetry runs step with jittered exponential backoff between
+// reconcileRetry results. It centralises the retry skeleton that is common
+// across keyfactor_oauth_security_role_claim_association and
+// keyfactor_enrollment_pattern_role_binding, removing the boilerplate from
+// each call site while leaving resource-specific GET/mutate/PUT/verify logic
+// in the step closure.
+//
+//   - On reconcileDone  → returns (true, nil) immediately.
+//   - On reconcileFatal → returns (false, nil); caller must handle its own diagnostics.
+//   - On reconcileRetry → logs err at Warn, sleeps, then retries.
+//
+// Two distinct retry limits apply:
+//   - Race-condition retries (serverDelay == 0): capped at reconcileMaxAttempts (8).
+//   - 429 rate-limit retries (serverDelay > 0): capped by a deadline of
+//     MaxClientTimeoutSeconds from the start of the call. Per-sleep delay is
+//     clamped to 60 s regardless of the server's Retry-After value.
+//
+// When it gives up (false, non-nil error) the error identifies the cause:
+// errors.Is(err, errReconcileRaceExhausted), errors.Is(err,
+// errReconcileRateLimitDeadline), or ctx.Err() on cancellation. The last step
+// error is wrapped inside the first two. Use reconcileFailureDiagnostic to turn
+// it into a practitioner-facing diagnostic.
+func reconcileWithRetry(
+	ctx context.Context,
+	step func(attempt int) (reconcileOutcome, error, time.Duration),
+) (bool, error) {
+	return reconcileWithRetryOpts(ctx, step, reconcileBackoffFunc, time.Duration(MaxClientTimeoutSeconds)*time.Second)
+}
+
+// reconcileWithRetryOpts is reconcileWithRetry with the backoff function and
+// the overall 429 deadline injectable (production passes reconcileBackoff and
+// MaxClientTimeoutSeconds; tests pass fakes).
+func reconcileWithRetryOpts(
+	ctx context.Context,
+	step func(attempt int) (reconcileOutcome, error, time.Duration),
+	backoff func(attempt int) time.Duration,
+	rateLimitBudget time.Duration,
+) (bool, error) {
+	deadline := time.Now().Add(rateLimitBudget)
+	var lastErr error
+	raceAttempts := 0
+	for attempt := 1; ; attempt++ {
+		outcome, err, serverDelay := step(attempt)
+		switch outcome {
+		case reconcileDone:
+			return true, nil
+		case reconcileFatal:
+			return false, nil
+		case reconcileRetry:
+			lastErr = err
+			if err != nil {
+				tflog.Warn(ctx, "retrying after transient error: "+err.Error())
+			}
+			if serverDelay > 0 {
+				// 429 path: clamp per-sleep to 60 s, but keep retrying until
+				// the overall deadline derived from MaxClientTimeoutSeconds.
+				maxRetryDelay := 60 * time.Second
+				if serverDelay > maxRetryDelay {
+					tflog.Warn(ctx, fmt.Sprintf("server requested retry delay %s exceeds 60s ceiling; clamping", serverDelay))
+					serverDelay = maxRetryDelay
+				}
+				tflog.Info(ctx, fmt.Sprintf("server requested retry delay: %s", serverDelay))
+				// Clamp sleep to remaining deadline time.
+				remaining := time.Until(deadline)
+				if remaining <= 0 {
+					return false, fmt.Errorf("%w (%s): %w", errReconcileRateLimitDeadline, rateLimitBudget, lastErr)
+				}
+				if serverDelay > remaining {
+					serverDelay = remaining
+				}
+				select {
+				case <-time.After(serverDelay):
+				case <-ctx.Done():
+					return false, ctx.Err()
+				}
+				if time.Now().After(deadline) {
+					return false, fmt.Errorf("%w (%s): %w", errReconcileRateLimitDeadline, rateLimitBudget, lastErr)
+				}
+			} else {
+				// Race-condition path: cap at reconcileMaxAttempts. The backoff
+				// grows with the number of race retries, not the total attempt
+				// count, so interleaved 429 retries do not inflate it.
+				raceAttempts++
+				if raceAttempts >= reconcileMaxAttempts {
+					return false, fmt.Errorf("%w (%d attempts): %w", errReconcileRaceExhausted, reconcileMaxAttempts, lastErr)
+				}
+				select {
+				case <-time.After(backoff(raceAttempts)):
+				case <-ctx.Done():
+					return false, ctx.Err()
+				}
+			}
+		}
+	}
+}
+
+// reconcileFailureDiagnostic builds the (summary, detail) pair for a
+// reconcileWithRetry failure, choosing the wording from the cause so that a
+// cancelled context or an exhausted 429 budget is not misreported as
+// "concurrent write contention".
+//
+// action is the gerund phrase for the summary ("creating enrollment pattern
+// role binding"); target is the verb phrase for the detail ("add role X to
+// enrollment pattern Y"); what is the noun for the contended object
+// ("pattern's roles", "role's claims").
+func reconcileFailureDiagnostic(action, target, what string, err error) (summary, detail string) {
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return fmt.Sprintf("Error %s (operation cancelled or timed out).", action),
+			fmt.Sprintf("Could not %s: %s. The operation was interrupted before it completed; re-run terraform apply.", target, err)
+	case errors.Is(err, errReconcileRateLimitDeadline):
+		return fmt.Sprintf("Error %s (rate limited).", action),
+			fmt.Sprintf("Could not %s: %s. Command kept answering with a retry-later response (429 Too Many Requests, or 409 Conflict while another request held a lock); retry once it subsides.", target, err)
+	case errors.Is(err, errReconcileRaceExhausted):
+		return fmt.Sprintf("Error %s (concurrent write contention).", action),
+			fmt.Sprintf("Could not %s: %s. Another writer is repeatedly modifying this %s at the same time; retry once contention subsides.", target, err, what)
+	default:
+		return fmt.Sprintf("Error %s.", action), fmt.Sprintf("Could not %s: %v.", target, err)
+	}
+}
+
+// oauthRoleHasClaim reports whether claimId is present in role's Claims.
+func oauthRoleHasClaim(role *kfv2.SecuritySecurityRolesSecurityRoleResponse, claimId int32) bool {
+	for _, claim := range role.Claims {
+		if claim.Id != nil && *claim.Id == claimId {
+			return true
+		}
+	}
+	return false
 }
 
 // DNSSANStoTerraform converts a slice of DNS SANs (Subject Alternative Names) into a Terraform-compatible
@@ -608,9 +1164,10 @@ func flattenEnrollmentFields(efs []api.TemplateEnrollmentFields) types.List {
 //   - pkey: The private key as an interface{} that will be processed and encoded.
 //
 // Supported Private Key Types:
-//   - *rsa.PrivateKey: Encoded as "RSA PRIVATE KEY"
-//   - *ecdsa.PrivateKey: Encoded as "EC PRIVATE KEY"
-//   - ed25519.PrivateKey: Encoded as "OPENSSH PRIVATE KEY"
+//   - *rsa.PrivateKey: Encoded as "RSA PRIVATE KEY" (PKCS#1)
+//   - *ecdsa.PrivateKey: Encoded as "EC PRIVATE KEY" (SEC1)
+//   - ed25519.PrivateKey: Encoded as "PRIVATE KEY" (PKCS#8, RFC 8410); Ed25519 has no PKCS#1 or SEC1 form
+//   - *pkcs12.OpaquePrivateKey (an algorithm Go cannot parse, e.g. Ed448): its PKCS#8 DER as "PRIVATE KEY"
 //
 // Unsupported key types will result in a warning log but will not cause the function to fail.
 //
@@ -661,19 +1218,45 @@ func parsePrivateKey(ctx context.Context, pkey interface{}) (string, diag.Diagno
 		}
 	case ed25519.PrivateKey:
 		tflog.Debug(ctx, "Recovered Ed25519 private key from Keyfactor Command.")
-		buf := key.Seed()
-		if len(buf) > 0 {
+		// Ed25519 has no PKCS#1 or SEC1 form: PKCS#8 (RFC 8410) is its standard encoding. The previous
+		// output was the 32-byte seed under an "OPENSSH PRIVATE KEY" label, which no tool can read
+		// (that label is for a different, binary OpenSSH container format).
+		buf, mErr := x509.MarshalPKCS8PrivateKey(key)
+		if mErr == nil && len(buf) > 0 {
 			tflog.Debug(ctx, "Encoding Ed25519 private key from Keyfactor Command.")
 			pkeyPEM = string(
 				pem.EncodeToMemory(
 					&pem.Block{
-						Type:  "OPENSSH PRIVATE KEY",
+						Type:  "PRIVATE KEY",
 						Bytes: buf,
 					},
 				),
 			)
 		} else {
+			if mErr != nil {
+				tflog.Warn(ctx, "Failed to marshal Ed25519 private key: "+mErr.Error())
+			}
 			tflog.Warn(ctx, "Empty Ed25519 private key recovered from Keyfactor Command.")
+			diags.AddWarning(
+				"Empty private key recovered",
+				"Keyfactor Command returned an empty private key. This may be due to the private key being in a format that is not supported by Terraform. Please check the Keyfactor Command logs for more information.",
+			)
+		}
+	case *pkcs12.OpaquePrivateKey:
+		// An algorithm Go's x509 package cannot parse (for example Ed448, OID 1.3.101.113). The PKCS#12
+		// reader keeps the key's PKCS#8 DER intact, so it is wrapped as is.
+		if len(key.DER) > 0 {
+			tflog.Debug(ctx, "Encoding opaque (PKCS#8) private key from Keyfactor Command.")
+			pkeyPEM = string(
+				pem.EncodeToMemory(
+					&pem.Block{
+						Type:  "PRIVATE KEY",
+						Bytes: key.DER,
+					},
+				),
+			)
+		} else {
+			tflog.Warn(ctx, "Empty opaque private key recovered from Keyfactor Command.")
 			diags.AddWarning(
 				"Empty private key recovered",
 				"Keyfactor Command returned an empty private key. This may be due to the private key being in a format that is not supported by Terraform. Please check the Keyfactor Command logs for more information.",
@@ -688,6 +1271,48 @@ func parsePrivateKey(ctx context.Context, pkey interface{}) (string, diag.Diagno
 	}
 
 	return pkeyPEM, diags
+}
+
+// normalizePrivateKeyPEM repairs a private key PEM that keyfactor-go-client's
+// EncodePrivateKey (used by api.UnpackPkcs12) writes for an Ed25519 key: a
+// "PRIVATE KEY" block holding Go's raw 64-byte ed25519.PrivateKey (seed followed
+// by the public key) instead of a PKCS#8 structure, which no tool can parse.
+// Such a block is re-encoded as PKCS#8 (RFC 8410). Anything else -- a block that
+// already parses as PKCS#8, an RSA or EC key, an algorithm Go cannot parse, empty
+// or unparsable input -- is returned unchanged, so the function is a no-op once
+// the library is fixed.
+func normalizePrivateKeyPEM(keyPEM string) string {
+	block, _ := pem.Decode([]byte(keyPEM))
+	if block == nil || block.Type != "PRIVATE KEY" {
+		return keyPEM
+	}
+	if _, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+		return keyPEM
+	}
+	if len(block.Bytes) != ed25519.PrivateKeySize {
+		return keyPEM
+	}
+	key := ed25519.PrivateKey(block.Bytes)
+	// Only repair what is really an Ed25519 key: the trailing 32 bytes must be the public key derived
+	// from the leading 32-byte seed.
+	if !bytes.Equal(ed25519.NewKeyFromSeed(key.Seed()), key) {
+		return keyPEM
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return keyPEM
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+// unpackPKCS12 is api.UnpackPkcs12 with the private key normalised by
+// normalizePrivateKeyPEM, so an Ed25519 key is emitted as valid PKCS#8.
+func unpackPKCS12(pfxData interface{}, password string) (privateKey, certificate string, caCertificates []string, err error) {
+	privateKey, certificate, caCertificates, err = api.UnpackPkcs12(pfxData, password)
+	if err == nil {
+		privateKey = normalizePrivateKeyPEM(privateKey)
+	}
+	return privateKey, certificate, caCertificates, err
 }
 
 // normalizePEMLineEndings strips \r characters so PEM strings always use \n-only line endings.
@@ -755,14 +1380,14 @@ func recoverPrivateKeyFromKeyfactorCommand(
 
 	if (certificateFormat == "PFX" || certificateFormat == "pfx") && pkey == nil {
 		tflog.Debug(ctx, "Unpacking PFX data to extract private key.")
-		pfxPrivateKey, pfxLeaf, pfxChain, unpackErr := api.UnpackPkcs12(rawBytes, lookupPassword)
+		pfxPrivateKey, pfxLeaf, pfxChain, unpackErr := unpackPKCS12(rawBytes, lookupPassword)
 		if unpackErr != nil {
 			// Unknown algorithm (e.g. Ed448 OID 1.3.101.113) means Go's pkcs12/x509
-			// library cannot parse the key — log a warning and return empty strings
+			// library cannot parse the key : log a warning and return empty strings
 			// without adding an error so callers can fall back gracefully.
 			if strings.Contains(unpackErr.Error(), "unknown algorithm") {
 				tflog.Warn(ctx, fmt.Sprintf(
-					"Cannot unpack PFX for certificate %d — unsupported key algorithm: %v",
+					"Cannot unpack PFX for certificate %d : unsupported key algorithm: %v",
 					certId, unpackErr,
 				))
 				return "", "", "", rawBytes, diags
@@ -988,21 +1613,6 @@ func flattenTemplateRegexes(regexes []api.TemplateRegex) types.List {
 	return result
 }
 
-func flattenAllowedRequesters(requesters []string) types.List {
-	result := types.List{
-		ElemType: types.StringType,
-		Elems:    []attr.Value{},
-	}
-
-	if len(requesters) > 0 {
-		for _, requester := range requesters {
-			result.Elems = append(result.Elems, types.String{Value: requester})
-		}
-	}
-
-	return result
-}
-
 func isNullString(s string) bool {
 	switch s {
 	case "", "null":
@@ -1141,7 +1751,7 @@ func parseProperties(properties string) (types.Map, types.String, types.String, 
 		if jsonErr != nil {
 			diags.AddError(
 				ERR_SUMMARY_CERT_STORE_READ,
-				"Error reading certificate store: %s"+jsonErr.Error(),
+				"The certificate store's properties returned by Keyfactor Command could not be parsed as JSON: "+jsonErr.Error(),
 			)
 			return types.Map{}, types.String{Value: ""}, types.String{Value: ""}, types.Bool{Value: false}, diags
 		}
@@ -1242,12 +1852,20 @@ func recoverOrDownloadCertificate(
 	// Attempt private key recovery
 	diags := diag.Diagnostics{}
 	if password == "" {
-		password = generatePassword(
+		generated, pwErr := generatePassword(
 			PFXPasswordLength,
 			PFXPasswordSpecialChars,
 			PFXPasswordDigits,
 			PFXPasswordUpperCases,
 		)
+		if pwErr != nil {
+			diags.AddError(
+				"Unable to generate a recovery password",
+				fmt.Sprintf("Generating a random password for private key recovery failed: %s", pwErr),
+			)
+			return "", "", "", nil, diags
+		}
+		password = generated
 	}
 	tflog.Debug(ctx, "Calling recoverPrivateKeyFromKeyfactorCommand()")
 	pKeyPEM, leafPEM, chainPEM, rawBytes, diags = recoverPrivateKeyFromKeyfactorCommand(
@@ -1259,13 +1877,13 @@ func recoverOrDownloadCertificate(
 		certificateFormat,
 	)
 
-	// For binary formats (PFX/JKS/ZIP), recovery is the only path — the P7B
+	// For binary formats (PFX/JKS/ZIP), recovery is the only path : the P7B
 	// download fallback only produces PEM data so it cannot help.  If we got
 	// rawBytes back that's success for a binary format even without leafPEM.
 	effectiveFmt := effectiveCertificateFormat(certificateFormat)
 	if effectiveFmt == "PFX" || effectiveFmt == "JKS" || effectiveFmt == "ZIP" {
 		if rawBytes != nil && *rawBytes != "" {
-			// Recovery succeeded — clear any non-fatal diagnostics that may
+			// Recovery succeeded : clear any non-fatal diagnostics that may
 			// have been added (e.g. "private key not returned").
 			diags = diag.Diagnostics{}
 		}
@@ -1380,6 +1998,12 @@ func redactUpdateStoreFctArgsForLogging(args *api.UpdateStoreFctArgs) (*api.Upda
 	if len(args.Properties) > 0 {
 		redactedProperties := make(map[string]interface{}, len(args.Properties))
 		for k, v := range args.Properties {
+			// A Secret property (see buildStoreProperties, GH-158) is redacted by what it is, not by its name,
+			// so that a store type's own Secret properties set through `properties` are covered too.
+			if _, isSecret := v.(storeSecretProperty); isSecret {
+				redactedProperties[k] = redactedSecretLogPlaceholder
+				continue
+			}
 			redactedProperties[k] = v
 		}
 		if _, ok := redactedProperties["ServerUsername"]; ok {
@@ -1512,14 +2136,43 @@ const certificatesOrphanSearchPageSize = 50
 // reasonable thing to do during an interactive apply.
 const certificatesOrphanSearchHardCap = 1000
 
-// isTimeoutShapedError reports whether err looks like a client-side timeout
-// rather than a definitive rejection from Keyfactor Command (e.g. a 400/403
-// response, which should NOT trigger orphan-recovery since nothing was
-// created server-side). It covers:
+// httpStatusCoder is implemented by the go client's *api.HTTPError (keyfactor-go-client v3, from the release
+// that returns a typed error for every non-2xx response). It is matched through this interface, not the
+// concrete type, so this package still builds against go-client releases that predate HTTPError; with
+// those, gatewayStatusMessagePattern below is the only gateway-status signal.
+type httpStatusCoder interface {
+	HTTPStatusCode() int
+}
+
+// isGatewayStatus reports whether an HTTP status is one a proxy or load balancer in front of Command answers
+// with when it gives up on, or cannot reach, the upstream: 502, 503 and 504. Such a response says nothing
+// about whether Command acted on the request, which is why it is timeout-shaped rather than a rejection.
+func isGatewayStatus(status int) bool {
+	return status == http.StatusBadGateway ||
+		status == http.StatusServiceUnavailable ||
+		status == http.StatusGatewayTimeout
+}
+
+// gatewayStatusMessagePattern is the string fallback for isGatewayStatus, for an error that has lost its type
+// (wrapped with %v, or from a go-client release without HTTPError). It matches the go client's text for a
+// response whose body is not Command's JSON error document -- "504 - Unknown error connecting to Keyfactor
+// <endpoint>, ..." -- and a proxy's own status line. The status must be the 3-digit token directly before
+// " - Unknown error", so digits inside the endpoint (a resource ID such as "1504") cannot match.
+var gatewayStatusMessagePattern = regexp.MustCompile(
+	`\b50[234] - Unknown error connecting to Keyfactor |\b(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out)\b`,
+)
+
+// isTimeoutShapedError reports whether err looks like a timeout, or a gateway failure, rather than a definitive
+// rejection from Keyfactor Command (e.g. a 400/403 response, which should NOT trigger orphan-recovery since
+// nothing was created server-side). In both cases the request may have been completed by Command after the
+// caller stopped waiting, which is the situation orphan recovery exists for. It covers:
 //   - context.DeadlineExceeded (context-based timeouts)
 //   - any error implementing net.Error with Timeout() == true (covers both
 //     "net/http: timeout awaiting response headers" and the http.Client's
 //     own "Client.Timeout exceeded while awaiting headers")
+//   - an HTTP 502, 503 or 504 from a proxy in front of Command (a 504 typically arrives when the proxy's own
+//     timeout, often shorter than the client's, expires on a slow enrollment that Command then finishes),
+//     recognised from the go client's typed error or, failing that, from its message
 //   - a couple of well-known substrings as a fallback for wrapped errors that
 //     don't preserve the net.Error interface across error-wrapping boundaries
 func isTimeoutShapedError(err error) bool {
@@ -1533,10 +2186,32 @@ func isTimeoutShapedError(err error) bool {
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return true
 	}
+	var statusErr httpStatusCoder
+	if errors.As(err, &statusErr) && isGatewayStatus(statusErr.HTTPStatusCode()) {
+		return true
+	}
 	msg := err.Error()
-	return strings.Contains(msg, "timeout awaiting response headers") ||
+	return gatewayStatusMessagePattern.MatchString(msg) ||
+		strings.Contains(msg, "timeout awaiting response headers") ||
 		strings.Contains(msg, "Client.Timeout exceeded") ||
 		strings.Contains(msg, "context deadline exceeded")
+}
+
+// timeoutShapedCreateNote returns the sentence to append to a create error whose cause is timeout-shaped (see
+// isTimeoutShapedError), or "" for any other error. A create call that timed out, or that a proxy answered with
+// 502/503/504, may still have been completed by Command, so re-applying can create a duplicate. what names the
+// object ("the certificate", "the certificate store").
+func timeoutShapedCreateNote(err error, what string) string {
+	if !isTimeoutShapedError(err) {
+		return ""
+	}
+	return fmt.Sprintf(
+		" This looks like a timeout (a client-side timeout, or a 502, 503 or 504 from a proxy or gateway in "+
+			"front of Command), so %s may have been created on the server despite the error. Check Keyfactor "+
+			"Command before applying again, which may create a duplicate, and use `terraform import` to adopt it "+
+			"if it exists.",
+		what,
+	)
 }
 
 // parseCommandTimestamp parses a Keyfactor Command timestamp. Command
@@ -1576,7 +2251,7 @@ type orphanRecoveryIdentity struct {
 	// -- not just an incidental "nothing relevant happened to be configured"
 	// case. Kerberos authentication via a credential cache
 	// (kerberos_ccache) without an explicit kerberos_username is the one
-	// confirmed case today (F3, round 3): keyfactor-auth-client-go's
+	// confirmed case today: keyfactor-auth-client-go's
 	// CommandAuthConfigKerberos.ValidateAuthConfig never requires or derives
 	// Username for that combination, so GetServerConfig().Username is ALWAYS
 	// empty for every request made under this auth mode -- even though the
@@ -1894,8 +2569,8 @@ func orphanRecoveryCAMatches(candidateCA, expectedCA string) bool {
 // for this request is cross-checked against the sole surviving candidate as
 // an extra, out-of-band confirmation.
 //
-// Requester-identity discriminator gap for Kerberos-via-credential-cache
-// (F3, round 3): when this provider authenticates via kerberos_ccache
+// Requester-identity discriminator gap for Kerberos-via-credential-cache:
+// when this provider authenticates via kerberos_ccache
 // without an explicit kerberos_username, the client's own username can NEVER
 // be determined from GetServerConfig() (see
 // orphanRecoveryIdentity.permanentlyUnavailable) -- this is a permanent,
@@ -1936,6 +2611,14 @@ type orphanRecoveryCriteria struct {
 	// post-match confirmation signal in the pattern-based path -- see
 	// recoverOrphanedPFXEnrollment.
 	EnrollmentPatternId int
+	// PublicKeyCheck, when set, is one more discriminator, applied AFTER every other one so that it runs only for
+	// a candidate that already matches on everything else: it reports whether the candidate carries the public
+	// key of the request. A CSR enrollment sets it (the issued certificate must carry the CSR's public key; see
+	// recoverOrphanedCSREnrollment); a PFX enrollment has no key to compare, because Command generates it. It
+	// ADDS to the other rules and never replaces one. An error means the key could not be checked, which is not
+	// the same as a different key: the candidate is neither adopted nor skipped, and the search fails with
+	// errOrphanSearchFailed (see findOrphanedCertificateMatch).
+	PublicKeyCheck func(cert api.GetCertificateResponse) (bool, error)
 }
 
 // weakSignalPath reports whether neither Template nor CertificateAuthority
@@ -1978,8 +2661,8 @@ func findOrphanedCertificateMatch(
 	}
 	threshold := criteria.EnrollStartTime.Add(-skew)
 	var candidates []api.GetCertificateResponse
-	// seenCandidateIds dedups by certificate Id (F1 hardening, round 3):
-	// defense in depth against a duplicate row appearing in certs (e.g. if a
+	// seenCandidateIds dedups by certificate Id: defense in depth against a
+	// duplicate row appearing in certs (e.g. if a
 	// certificate for this exact CN was inserted while
 	// searchCertificatesForOrphanRecovery's multi-page walk was in flight,
 	// shifting an already-returned row across a page boundary despite the
@@ -2018,17 +2701,40 @@ func findOrphanedCertificateMatch(
 		if seenCandidateIds[cert.Id] {
 			continue
 		}
+		if criteria.PublicKeyCheck != nil {
+			sameKey, keyErr := criteria.PublicKeyCheck(cert)
+			if keyErr != nil {
+				// Fail closed: a candidate that matches on everything else but whose key cannot be compared is
+				// neither adopted nor ignored, since ignoring it could let a lesser candidate be adopted.
+				return nil, &orphanSearchError{
+					kind:  errOrphanSearchFailed,
+					cause: keyErr,
+					msg: fmt.Sprintf(
+						"could not compare the public key of certificate %d (CN '%s') with the request's: %s",
+						cert.Id, criteria.CommonName, keyErr.Error(),
+					),
+				}
+			}
+			if !sameKey {
+				continue
+			}
+		}
 		seenCandidateIds[cert.Id] = true
 		candidates = append(candidates, cert)
 	}
 
 	switch len(candidates) {
 	case 0:
-		return nil, fmt.Errorf(
-			"no certificate matching the enrollment request (CN '%s', issued on or after %s) was found in "+
-				"Keyfactor Command",
-			criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
-		)
+		// errOrphanNoMatch lets locateOrphanedCertificate tell "nothing yet" (worth searching again) from
+		// the ambiguous case below (never retried).
+		return nil, &orphanSearchError{
+			kind: errOrphanNoMatch,
+			msg: fmt.Sprintf(
+				"no certificate matching the enrollment request (CN '%s', issued on or after %s) was found in "+
+					"Keyfactor Command",
+				criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
+			),
+		}
 	case 1:
 		return &candidates[0], nil
 	default:
@@ -2036,12 +2742,15 @@ func findOrphanedCertificateMatch(
 		for _, c := range candidates {
 			ids = append(ids, fmt.Sprintf("%d", c.Id))
 		}
-		return nil, fmt.Errorf(
-			"%d certificates matching the enrollment request (CN '%s', issued on or after %s) were found in "+
-				"Keyfactor Command (ids: %s) -- cannot safely determine which one this Create attempted to enroll",
-			len(candidates), criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
-			strings.Join(ids, ", "),
-		)
+		return nil, &orphanSearchError{
+			kind: errOrphanAmbiguous,
+			msg: fmt.Sprintf(
+				"%d certificates matching the enrollment request (CN '%s', issued on or after %s) were found in "+
+					"Keyfactor Command (ids: %s) -- cannot safely determine which one this Create attempted to enroll",
+				len(candidates), criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
+				strings.Join(ids, ", "),
+			),
+		}
 	}
 }
 
@@ -2091,16 +2800,18 @@ func formatCertificateSubjectDN(subject *api.CertificateSubject) string {
 	return strings.Join(parts, ",")
 }
 
-// sdkCertToLegacyCertificateResponse adapts a v24 SDK
-// CertificatesCertificateRetrievalResponse (from the paginated GET
-// /Certificates request built by searchCertificatesForOrphanRecovery) into
-// the legacy api.GetCertificateResponse shape findOrphanedCertificateMatch's
-// discriminators already operate on. Carries forward every field they read:
-// Id, IssuedCN, IssuedDN, ImportDate, TemplateId, TemplateName,
-// CertificateAuthorityName, RequesterName, SubjectAltNameElements, plus
-// Thumbprint/SerialNumber/IssuerDN/CertRequestId (used when building the
-// adopted EnrollResponseV2 after a match is found).
-func sdkCertToLegacyCertificateResponse(c kfv1.CertificatesCertificateRetrievalResponse) api.GetCertificateResponse {
+// sdkCertToLegacyCertificateResponse adapts a v25 SDK
+// CertificatesCertificateRetrievalBulkResponse (the per-item shape returned
+// by the paginated GET /Certificates list endpoint that
+// searchCertificatesForOrphanRecovery calls -- distinct from
+// CertificatesCertificateRetrievalResponse, the single-certificate-by-ID GET
+// shape) into the legacy api.GetCertificateResponse shape
+// findOrphanedCertificateMatch's discriminators already operate on. Carries
+// forward every field they read: Id, IssuedCN, IssuedDN, ImportDate,
+// TemplateId, TemplateName, CertificateAuthorityName, RequesterName,
+// SubjectAltNameElements, plus Thumbprint/SerialNumber/IssuerDN/CertRequestId
+// (used when building the adopted EnrollResponseV2 after a match is found).
+func sdkCertToLegacyCertificateResponse(c kfv1.CertificatesCertificateRetrievalBulkResponse) api.GetCertificateResponse {
 	var sans []api.SubjectAltNameElements
 	for _, el := range c.GetSubjectAltNameElements() {
 		sans = append(sans, api.SubjectAltNameElements{
@@ -2141,7 +2852,7 @@ func sdkCertToLegacyCertificateResponse(c kfv1.CertificatesCertificateRetrievalR
 // PageReturned pagination pattern already used by
 // getSecurityPermissionSetByName.
 //
-// F1 hardening (round 3): the request explicitly sorts by the certificate's
+// The request explicitly sorts by the certificate's
 // auto-incrementing primary key ascending -- unique and monotonically
 // increasing -- so it gives offset-based PageReturned/ReturnLimit pagination
 // a deterministic, stable total order across pages. Without an explicit sort,
@@ -2167,9 +2878,9 @@ func sdkCertToLegacyCertificateResponse(c kfv1.CertificatesCertificateRetrievalR
 // against permissive mock servers (this file's TestUnitEnrollPFX_* suite)
 // that don't validate SortField the way real Command does, so the 400 was
 // never caught until a live-lab run. "CertId" returns the identical
-// certificate set/ordering as "Id" would have (same underlying column; see
-// the live-lab request/response captured in the PR this comment shipped
-// with) -- this is a field-name fix only, not a behavior change.
+// certificate set/ordering as "Id" would have (same underlying column,
+// confirmed against a live-lab request/response) -- this is a field-name
+// fix only, not a behavior change.
 func searchCertificatesForOrphanRecovery(
 	ctx context.Context,
 	sdkClient *keyfactor.APIClient,
@@ -2179,11 +2890,7 @@ func searchCertificatesForOrphanRecovery(
 		return nil, fmt.Errorf("keyfactor SDK client is not configured")
 	}
 
-	if strings.Contains(commonName, `"`) {
-		return nil, fmt.Errorf("orphan-recovery search cannot safely construct a PQL query for a common name containing double-quote characters; use `terraform import` to adopt the certificate manually if it exists")
-	}
-
-	query := fmt.Sprintf(`IssuedCN -eq "%s"`, commonName)
+	query := fmt.Sprintf(`IssuedCN -eq %s`, pqlQuote(commonName))
 	var all []api.GetCertificateResponse
 	for page := int32(1); ; page++ {
 		tflog.Debug(ctx, fmt.Sprintf("Querying orphan-recovery candidates for CN '%s', page %d", commonName, page))
@@ -2218,58 +2925,106 @@ func searchCertificatesForOrphanRecovery(
 	return all, nil
 }
 
-// recoverOrphanedPFXEnrollment attempts to recover from a client-side timeout
-// during PFX enrollment by searching Keyfactor Command for a certificate that
-// the timed-out request may have actually created server-side, and if
-// findOrphanedCertificateMatch identifies exactly one certificate matching
-// every discriminator available from the original request (see
-// orphanRecoveryCriteria), recovering its key material so the caller can
-// adopt it into state instead of returning an error (which would otherwise
-// cause the next apply to enroll a duplicate certificate).
+// orphanRecoveryRequest is what an enrollment request asked for, as far as it identifies the certificate: the
+// input of newOrphanRecoveryCriteria, which PFX and CSR enrollments both use.
+type orphanRecoveryRequest struct {
+	Subject              *api.CertificateSubject
+	SANs                 *api.SANs
+	Template             string
+	CertificateAuthority string
+	EnrollmentPatternId  int
+	// EnrollStartTime is taken immediately before the enrollment request is sent.
+	EnrollStartTime time.Time
+}
+
+// newOrphanRecoveryCriteria builds the discriminators for a timed-out enrollment from the request it sent, and
+// looks up what the request alone cannot say: the template's numeric ID and this provider's own identity.
 //
-// The certificate's key material is fetched from Command's
-// Certificates/Recover endpoint in certificateFormat (PFX/JKS/ZIP), matching
-// what a non-timeout enrollment in that format would have produced.
-//
-// lookupPassword controls how Command ENCRYPTS/packages the recovered
-// response -- it is not an authorization check and does NOT gate which
-// certificate can be recovered. Any password Command accepts for the
-// request succeeds regardless of what password (if any) was used for the
-// original enrollment; Recover is authorization-gated by the caller's
-// Command RBAC permissions, not by password matching. All of the safety
-// here comes from findOrphanedCertificateMatch's strict, multi-discriminator
-// matching having already identified the correct certificate -- not from
-// this password.
-func recoverOrphanedPFXEnrollment(
+// The template's numeric ID is resolved so the discriminator can compare IDs instead of names: Command's
+// certificate record (TemplateName) always carries the template's DISPLAY name, while the request -- and the
+// schema's documented, common configuration -- carries the SHORT name. Comparing those two strings directly
+// almost never matches, which silently defeated recovery for the mainstream case. A lookup failure is not
+// fatal: findOrphanedCertificateMatch falls back to a case-insensitive name comparison when no ID could be
+// resolved.
+func newOrphanRecoveryCriteria(
 	ctx context.Context,
 	client *api.Client,
-	sdkClient *keyfactor.APIClient,
+	req orphanRecoveryRequest,
+) orphanRecoveryCriteria {
+	var expectedTemplateId int
+	if req.Template != "" {
+		resolvedId, resolveErr := resolveTemplateIDByName(ctx, client, req.Template)
+		if resolveErr != nil {
+			tflog.Warn(
+				ctx, fmt.Sprintf(
+					"Could not resolve template '%s' to an ID for orphan-recovery matching; falling back to "+
+						"a name comparison: %s",
+					req.Template, resolveErr.Error(),
+				),
+			)
+		} else {
+			expectedTemplateId = resolvedId
+		}
+	}
+	commonName := ""
+	if req.Subject != nil {
+		commonName = req.Subject.SubjectCommonName
+	}
+	return orphanRecoveryCriteria{
+		CommonName:           commonName,
+		Subject:              req.Subject,
+		SANs:                 req.SANs,
+		Template:             req.Template,
+		TemplateId:           expectedTemplateId,
+		CertificateAuthority: req.CertificateAuthority,
+		Identity:             orphanRecoveryIdentityForClient(client),
+		EnrollStartTime:      req.EnrollStartTime,
+		EnrollmentPatternId:  req.EnrollmentPatternId,
+	}
+}
+
+// orphanSearchByCommonName is the search both enrollment kinds use: every certificate Command has for the
+// common name (see searchCertificatesForOrphanRecovery). The discriminators decide which one, if any, is the
+// orphan.
+func orphanSearchByCommonName(sdkClient *keyfactor.APIClient, commonName string) orphanSearchFunc {
+	return func(searchCtx context.Context) ([]api.GetCertificateResponse, error) {
+		return searchCertificatesForOrphanRecovery(searchCtx, sdkClient, commonName)
+	}
+}
+
+// locateOrphanForAdoption is the part of orphan recovery that PFX and CSR enrollments share: it searches Command
+// (repeatedly, for a bounded time, see locateOrphanedCertificate) for the one certificate that satisfies every
+// discriminator in criteria, and then, for the weak-signal enrollment-pattern path, confirms the pattern against
+// Command's own record. What it returns is a certificate safe to adopt; what the caller does to get that
+// certificate's content (a recovered PFX, or a downloaded PEM chain) is its own. The error diagnostics it
+// returns already say how long it searched and how many attempts it made.
+func locateOrphanForAdoption(
+	ctx context.Context,
+	client *api.Client,
+	search orphanSearchFunc,
 	criteria orphanRecoveryCriteria,
-	collectionId int,
-	lookupPassword string,
-	certificateFormat string,
-) (*api.EnrollResponseV2, diag.Diagnostics) {
+) (*api.GetCertificateResponse, diag.Diagnostics) {
 	diags := diag.Diagnostics{}
 	commonName := criteria.CommonName
 
 	tflog.Debug(ctx, fmt.Sprintf("Searching Keyfactor Command for a possibly-orphaned certificate matching CN '%s'", commonName))
-	certs, listErr := searchCertificatesForOrphanRecovery(ctx, sdkClient, commonName)
-	if listErr != nil {
-		diags.AddError(
-			"Could not search for orphaned certificate after enrollment timeout",
-			fmt.Sprintf("Searching Keyfactor Command for CN '%s' failed: %s", commonName, listErr.Error()),
-		)
+	// The search is repeated for a bounded time while it finds nothing: Command may still be issuing a
+	// certificate whose enrollment a proxy gave up on (see locateOrphanedCertificate). Every attempt applies
+	// the same findOrphanedCertificateMatch rules.
+	match, searchStats, locateErr := locateOrphanedCertificate(ctx, search, criteria, orphanRecoverySearchPolicy)
+	if locateErr != nil {
+		summary := "Could not safely recover from enrollment timeout"
+		if errors.Is(locateErr, errOrphanSearchFailed) {
+			summary = "Could not search for orphaned certificate after enrollment timeout"
+		}
+		diags.AddError(summary, locateErr.Error())
 		return nil, diags
 	}
-
-	match, matchErr := findOrphanedCertificateMatch(certs, criteria)
-	if matchErr != nil {
-		diags.AddError(
-			"Could not safely recover from enrollment timeout",
-			matchErr.Error(),
-		)
-		return nil, diags
-	}
+	tflog.Debug(
+		ctx, fmt.Sprintf(
+			"Orphan recovery search matched after %d attempt(s) in %s", searchStats.Attempts, searchStats.Elapsed,
+		),
+	)
 
 	// F2 pattern-based-path hardening: when Template and CertificateAuthority
 	// were both unavailable as discriminators (weakSignalPath -- see
@@ -2330,6 +3085,53 @@ func recoverOrphanedPFXEnrollment(
 			)
 			return nil, diags
 		}
+	}
+
+	return match, diags
+}
+
+// recoverOrphanedPFXEnrollment attempts to recover from a client-side timeout
+// during PFX enrollment by searching Keyfactor Command for a certificate that
+// the timed-out request may have actually created server-side, and if
+// findOrphanedCertificateMatch identifies exactly one certificate matching
+// every discriminator available from the original request (see
+// orphanRecoveryCriteria), recovering its key material so the caller can
+// adopt it into state instead of returning an error (which would otherwise
+// cause the next apply to enroll a duplicate certificate).
+//
+// The search is repeated for a bounded time (orphanRecoverySearchPolicy, 5
+// minutes by default) while it finds no match, because Command can finish
+// issuing the certificate after a proxy has already given up on the request;
+// see locateOrphanedCertificate. An ambiguous result is never retried.
+//
+// The certificate's key material is fetched from Command's
+// Certificates/Recover endpoint in certificateFormat (PFX/JKS/ZIP), matching
+// what a non-timeout enrollment in that format would have produced.
+//
+// lookupPassword controls how Command ENCRYPTS/packages the recovered
+// response -- it is not an authorization check and does NOT gate which
+// certificate can be recovered. Any password Command accepts for the
+// request succeeds regardless of what password (if any) was used for the
+// original enrollment; Recover is authorization-gated by the caller's
+// Command RBAC permissions, not by password matching. All of the safety
+// here comes from findOrphanedCertificateMatch's strict, multi-discriminator
+// matching having already identified the correct certificate -- not from
+// this password.
+func recoverOrphanedPFXEnrollment(
+	ctx context.Context,
+	client *api.Client,
+	sdkClient *keyfactor.APIClient,
+	criteria orphanRecoveryCriteria,
+	collectionId int,
+	lookupPassword string,
+	certificateFormat string,
+) (*api.EnrollResponseV2, diag.Diagnostics) {
+	diags := diag.Diagnostics{}
+	commonName := criteria.CommonName
+
+	match, locateDiags := locateOrphanForAdoption(ctx, client, orphanSearchByCommonName(sdkClient, commonName), criteria)
+	if locateDiags.HasError() {
+		return nil, locateDiags
 	}
 
 	effectiveFmt := orphanRecoveryWireFormat(certificateFormat)
@@ -2404,6 +3206,40 @@ func prepareCertificateContextArgs(id, collectionID int, thumbprint, commonName 
 	}
 }
 
+// nilAPIResponseDiagnostics builds a diagnostics error for the case where an
+// SDK Execute() call returns a nil response body AND a nil error.
+//
+// The vendored SDK's decode() (vendor/github.com/Keyfactor/keyfactor-go-
+// client-sdk/v25/api/keyfactor/v1/client.go) returns (nil, httpResp, nil)
+// -- no error at all -- for any 2xx response with an empty body, because
+// json.Unmarshal is never invoked when the body length is 0. Every
+// *ResponseToState conversion function in this codebase correctly
+// nil-checks individual *fields* on a response (via nullableStringToTfString
+// etc.) but assumes the top-level response pointer itself is never nil.
+// Without an explicit guard immediately after every Execute() call, an
+// empty-body 2xx response (from a compromised/malicious Command server, a
+// MITM -- this provider supports KEYFACTOR_SKIP_VERIFY -- or a buggy proxy/
+// load balancer) reaches the very next line as a nil pointer dereference:
+// a real, remotely-triggerable panic. Callers should check `resp == nil`
+// immediately after the err-check block on every Execute() call whose
+// response is subsequently dereferenced, and append this diagnostic instead
+// of proceeding.
+func nilAPIResponseDiagnostics(summary, operation string) diag.Diagnostics {
+	var diags diag.Diagnostics
+	diags.AddError(
+		summary,
+		fmt.Sprintf(
+			"Keyfactor Command returned a successful (2xx) HTTP response with an empty body while %s, so no data "+
+				"could be parsed from it. This can happen if a proxy or load balancer between Terraform and Command "+
+				"stripped the response body, or (if KEYFACTOR_SKIP_VERIFY is enabled) if a man-in-the-middle is "+
+				"intercepting the connection. Retry the operation; if this persists, investigate the network path "+
+				"and TLS configuration between Terraform and Command.",
+			operation,
+		),
+	)
+	return diags
+}
+
 // hasAPIErrors processes errors from the API response; returns true if terminal.
 func hasAPIErrors(
 	ctx context.Context,
@@ -2416,6 +3252,31 @@ func hasAPIErrors(
 		diags.AddError(
 			ERR_SUMMARY_CERTIFICATE_RESOURCE_READ,
 			fmt.Sprintf("Could not retrieve certificate '%s': %s", certID, err.Error()),
+		)
+		return true
+	}
+	return false
+}
+
+// certificateRecordUnavailable reports whether there is no certificate record to go on with, after a
+// GetCertificateContext call: the read failed (hasAPIErrors has added that error), or Command answered without
+// a record (an error is added for that). The caller returns when it is true; carrying on would try to recover or
+// download a certificate that was never read, adding errors that hide the real one, and would dereference the
+// missing record.
+func certificateRecordUnavailable(
+	ctx context.Context,
+	certGetResp *api.GetCertificateResponse,
+	apiErr error,
+	certID string,
+	diags *diag.Diagnostics,
+) bool {
+	if hasAPIErrors(ctx, apiErr, certID, diags) {
+		return true
+	}
+	if certGetResp == nil {
+		diags.AddError(
+			ERR_SUMMARY_CERTIFICATE_RESOURCE_READ,
+			fmt.Sprintf("Could not retrieve certificate '%s' from Keyfactor Command: the API returned an empty response.", certID),
 		)
 		return true
 	}
@@ -2571,6 +3432,62 @@ func effectiveCertificateFormat(format string) string {
 		return "PEM"
 	}
 	return f
+}
+
+// keystoreRecoveryPassword returns the password to recover a certificate's keystore with when the resource
+// already holds one: the configured key_password, otherwise the enrollment_password kept in state (which is
+// the password the stored pfx, jks and zip were protected with at enrollment). It returns "" when neither is
+// set, and the caller then has to generate one.
+//
+// Recovering with anything else leaves enrollment_password (which the resource keeps as it is) unable to
+// open the refreshed keystore.
+func keystoreRecoveryPassword(keyPassword, enrollmentPassword types.String) string {
+	if !keyPassword.IsNull() && !keyPassword.IsUnknown() && keyPassword.Value != "" {
+		return keyPassword.Value
+	}
+	if !enrollmentPassword.IsNull() && !enrollmentPassword.IsUnknown() && enrollmentPassword.Value != "" {
+		return enrollmentPassword.Value
+	}
+	return ""
+}
+
+// isKeystoreFormat reports whether format is one of the formats that store a password-protected keystore
+// (pfx, jks or zip) rather than a PEM certificate. Like effectiveCertificateFormat, it is case-insensitive.
+func isKeystoreFormat(format string) bool {
+	switch effectiveCertificateFormat(format) {
+	case "PFX", "JKS", "ZIP":
+		return true
+	}
+	return false
+}
+
+// keystorePasswordWillChange reports whether the keystore the certificate resource's Update stores for a change
+// from stateFormat to planFormat is protected by a password other than stateEnrollmentPassword, the
+// enrollment_password the resource reports before the change. When it is, Update recovers the keystore again and
+// reports the new password as enrollment_password, so the plan has to leave enrollment_password and the keystore
+// attributes unknown.
+//
+// It is the single place the plan modifiers and Update agree on, so they cannot disagree: a plan that kept the
+// old values while Update returned new ones would be "Provider produced inconsistent result after apply".
+//
+//   - A format that is not a keystore stores nothing the password protects: it never changes.
+//   - A configured key_password that is not the reported enrollment_password changes it. An unknown key_password
+//     might, so it counts as a change.
+//   - With key_password unset the stored enrollment_password keeps protecting the keystore (see
+//     keystoreRecoveryPassword), so it does not change. If there is none either, a keystore is only stored when
+//     the format changes, and then a new password is generated.
+func keystorePasswordWillChange(planFormat, stateFormat string, planKeyPassword, stateEnrollmentPassword types.String) bool {
+	if !isKeystoreFormat(planFormat) {
+		return false
+	}
+	if planKeyPassword.IsUnknown() {
+		return true
+	}
+	password := keystoreRecoveryPassword(planKeyPassword, stateEnrollmentPassword)
+	if password == "" {
+		return effectiveCertificateFormat(planFormat) != effectiveCertificateFormat(stateFormat)
+	}
+	return password != stateEnrollmentPassword.Value
 }
 
 // determineCertificateIdType determines if the given ID is a certificate Thumbprint or CN.
@@ -2730,20 +3647,37 @@ func checkCertDiags(
 					"Certificate '%s' is revoked. Please renew the certificate.", cert.Thumbprint,
 				),
 			)
-			return revoked, expiring, expired, diags
+			// Revocation and expiry are independent, so a revoked certificate still gets its validity period
+			// checked below (it used to return here, which made every revoked certificate report expired = false).
+		}
+	}
+
+	// How the warnings name the certificate. cert is nil when Command's response is not available (see the
+	// warning above), so fall back to the thumbprint of the parsed certificate.
+	certLabel := "unknown"
+	if cert != nil && cert.Thumbprint != "" {
+		certLabel = cert.Thumbprint
+	} else if leaf != nil {
+		if tp, tpErr := api.GetCertificateThumbprint(leaf); tpErr == nil && tp != "" {
+			certLabel = tp
 		}
 	}
 
 	var expDate *string
 	expired, expDate = isExpired(ctx, leaf)
+	// A revoked certificate already carries the "Certificate Revoked" warning, which tells the same thing (renew
+	// it), so the expiry warnings below are only added for a certificate that is not revoked. The values are
+	// returned either way.
 	if expired {
 		tflog.Warn(ctx, "Certificate is expired")
-		diags.AddWarning(
-			"Certificate Expired",
-			fmt.Sprintf(
-				"Certificate '%s' is expired as of %s. Please renew the certificate.", cert.Thumbprint, *expDate,
-			),
-		)
+		if !revoked {
+			diags.AddWarning(
+				"Certificate Expired",
+				fmt.Sprintf(
+					"Certificate '%s' is expired as of %s. Please renew the certificate.", certLabel, *expDate,
+				),
+			)
+		}
 		return revoked, expiring, expired, diags
 	}
 
@@ -2752,15 +3686,17 @@ func checkCertDiags(
 	if expiring {
 		ctx = tflog.SetField(ctx, "expiring_date", *expDate)
 		tflog.Warn(ctx, fmt.Sprintf("Certificate is expiring in %d days", *remDays))
-		diags.AddWarning(
-			"Certificate Expiring Soon",
-			fmt.Sprintf(
-				"Certificate '%s' is expiring soon on `%s` in `%d` days. Please renew the certificate.",
-				cert.Thumbprint,
-				*expDate,
-				*remDays,
-			),
-		)
+		if !revoked {
+			diags.AddWarning(
+				"Certificate Expiring Soon",
+				fmt.Sprintf(
+					"Certificate '%s' is expiring soon on `%s` in `%d` days. Please renew the certificate.",
+					certLabel,
+					*expDate,
+					*remDays,
+				),
+			)
+		}
 	}
 
 	return revoked, expiring, expired, diags
@@ -2837,7 +3773,7 @@ func parseAllCerts(pemData string) []*x509.Certificate {
 // reselectLeafFromChain re-derives the true end-entity leaf from the combined
 // set of certificates (leafPEM + chainPEM). It guards against upstream leaf
 // selection that can mis-label a CA/root as the leaf when Keyfactor Command
-// returns a chain that is not ordered leaf-first — e.g. the positional
+// returns a chain that is not ordered leaf-first : e.g. the positional
 // certificates[0] in api.UnpackPEM, or pkcs12.DecodeChain's last-cert fallback.
 //
 // The leaf is the certificate whose Subject is not the Issuer of any other cert
@@ -2868,7 +3804,7 @@ func reselectLeafFromChain(ctx context.Context, leafPEM, chainPEM string) (strin
 		chain = append(chain, c)
 	}
 	if leaf == nil {
-		// Cannot distinguish a leaf (e.g. all certs are self-signed) — leave as-is.
+		// Cannot distinguish a leaf (e.g. all certs are self-signed) : leave as-is.
 		return leafPEM, chainPEM
 	}
 
@@ -2952,6 +3888,7 @@ func forceIfTrue(ctx context.Context, state attr.Value, config attr.Value, path 
 			"Value conversion error",
 			"Unable to convert value to bool",
 		)
+		return false, diags
 	}
 
 	var forceRenewal bool
@@ -2980,7 +3917,7 @@ func getSecurityClaimByTypeAndValueAndScheme(
 	claimType string,
 	claimValue string,
 	authenticationScheme string,
-) (*kfv1.SecurityRoleClaimDefinitionsRoleClaimDefinitionQueryResponse, error) {
+) (claim *kfv1.SecurityRoleClaimDefinitionsRoleClaimDefinitionQueryResponse, caseInsensitive bool, err error) {
 	tflog.Debug(
 		ctx,
 		fmt.Sprintf(
@@ -2993,7 +3930,7 @@ func getSecurityClaimByTypeAndValueAndScheme(
 
 	claimTypeEnum, err := kfv1.ParseCSSCMSCoreEnumsClaimType(claimType)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	tflog.Debug(ctx, fmt.Sprintf("Claim type %s has been parsed to %d", claimType, *claimTypeEnum))
@@ -3001,37 +3938,177 @@ func getSecurityClaimByTypeAndValueAndScheme(
 	api := apiClient.V1.SecurityClaimsApi
 	req := api.
 		NewGetSecurityClaimsRequest(ctx).
-		QueryString(fmt.Sprintf("((ClaimValue -eq \"%s\" and ClaimType -eq %d))", claimValue, *claimTypeEnum))
+		QueryString(fmt.Sprintf("((ClaimValue -eq %s and ClaimType -eq %d))", pqlQuote(claimValue), *claimTypeEnum))
 
 	response, _, err := api.GetSecurityClaimsExecute(req)
 
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	if len(response) == 0 {
-		return nil, fmt.Errorf("No security claim found with claimType %s and claimValue %s", claimType, claimValue)
+		return nil, false, fmt.Errorf("%w: claimType %s and claimValue %s", errSecurityClaimNotFound, claimType, claimValue)
 	}
 
-	var result *kfv1.SecurityRoleClaimDefinitionsRoleClaimDefinitionQueryResponse
-
-	for _, claim := range response {
-		if claim.Provider != nil && claim.Provider.AuthenticationScheme.Get() != nil && *claim.Provider.AuthenticationScheme.Get() == authenticationScheme {
-			result = &claim
-			break
-		}
+	result, caseInsensitive, err := selectSecurityClaimByValueAndScheme(response, claimValue, authenticationScheme, claimType)
+	if err != nil {
+		return nil, false, err
 	}
 
 	if result == nil {
-		return nil, fmt.Errorf(
-			"No security claim found with claimType %s and claimValue %s and authenticationScheme %s",
+		return nil, false, fmt.Errorf(
+			"%w: claimType %s and claimValue %s and authenticationScheme %s",
+			errSecurityClaimNotFound,
 			claimType,
 			claimValue,
 			authenticationScheme,
 		)
 	}
 
-	return result, nil
+	return result, caseInsensitive, nil
+}
+
+// errSecurityClaimNotFound is returned (wrapped with %w) by getSecurityClaimByTypeAndValueAndScheme
+// when no claim matches the requested type, value and authentication scheme. Callers use
+// errors.Is to distinguish "not found" from a failed API call.
+var errSecurityClaimNotFound = errors.New("no security claim found")
+
+// securityClaimDataSourceReadError maps an error from getSecurityClaimByTypeAndValueAndScheme to
+// the diagnostic summary/detail shown by the OAuth security claim data source.
+func securityClaimDataSourceReadError(err error, claimType, claimValue, authenticationScheme string) (summary, detail string) {
+	if errors.Is(err, errSecurityClaimNotFound) {
+		return "OAuth security claim not found",
+			fmt.Sprintf("Unable to find OAuth security claim '%s' with claimType '%s' for scheme '%s' on Keyfactor. Read failed. %s", claimValue, claimType, authenticationScheme, err.Error())
+	}
+	return "Error reading OAuth security claim",
+		fmt.Sprintf("Error while trying to read OAuth security claim '%s' with claimType '%s' for scheme '%s' from Keyfactor. Read failed. %s", claimValue, claimType, authenticationScheme, err.Error())
+}
+
+// pickPreferExactCase is the matching rule shared by the claim and role selectors. candidate reports
+// an item's key and whether the item is eligible at all (ineligible items are ignored). The first
+// eligible item whose key equals want exactly wins (caseInsensitive false). Otherwise, if exactly
+// one eligible item's key equals want case-insensitively, it is returned with caseInsensitive true so
+// the caller can warn that the configured value differs in case from the one that matched. It
+// returns (nil, false, n) when n > 1 eligible items match only case-insensitively (ambiguous; the
+// caller reports the error) and (nil, false, 0) when none match. ambiguous is non-zero only when no
+// item is returned.
+func pickPreferExactCase[T any](items []T, want string, candidate func(*T) (string, bool)) (item *T, caseInsensitive bool, ambiguous int) {
+	var folded []*T
+	for i := range items {
+		key, ok := candidate(&items[i])
+		if !ok || !strings.EqualFold(key, want) {
+			continue
+		}
+		if key == want {
+			return &items[i], false, 0
+		}
+		folded = append(folded, &items[i])
+	}
+	if len(folded) == 1 {
+		return folded[0], true, 0
+	}
+	return nil, false, len(folded)
+}
+
+// caseInsensitiveMatchWarning builds the warning diagnostic for a lookup that resolved only through
+// the case-insensitive fallback: field is the configured attribute (or import ID), kind the object
+// type ("claim" or "role"), configured the configured value and matched the value that was found.
+func caseInsensitiveMatchWarning(field, kind, configured, matched string) (summary, detail string) {
+	return fmt.Sprintf("OAuth security %s matched case-insensitively", kind),
+		fmt.Sprintf(
+			"%s %q matched existing %s %q case-insensitively. Use the exact casing %q to avoid this warning.",
+			field, configured, kind, matched, matched,
+		)
+}
+
+// securityClaimTypeMatches reports whether a claim returned by the claims query has the requested
+// claim type. The request encodes the type as its enum integer (ClaimType -eq <n>), and the
+// response's ClaimType is a string that may carry either the enum name ("OAuthSubject", compared
+// case-insensitively) or the enum number as text ("5"); both are accepted. A claim returned without
+// a ClaimType cannot be checked and is accepted, since the server-side query already filtered on the
+// type. wantType must be a name accepted by ParseCSSCMSCoreEnumsClaimType.
+func securityClaimTypeMatches(remote *string, wantType string) bool {
+	if remote == nil {
+		return true
+	}
+	want, err := kfv1.ParseCSSCMSCoreEnumsClaimType(wantType)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(*remote), wantType) {
+		return true
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(*remote))
+	return err == nil && n == int(*want)
+}
+
+// selectSecurityClaimByValueAndScheme returns the claim whose claim type is claimType (see
+// securityClaimTypeMatches), whose provider authentication scheme equals authenticationScheme and
+// whose value matches claimValue. An exact-case value match is preferred; otherwise a single
+// case-insensitive match is accepted and caseInsensitive is true. Returns nil, false, nil if none
+// match. The server-side query is not trusted to have filtered by value or type.
+//
+// Verified against Command 25.5 (kfclab, 2026-11-09): the `ClaimValue -eq` query matches
+// case-insensitively, and Command refuses to create a second claim whose value differs only by
+// case for the same claim type and provider (HTTP 400 "Claim definitions must be unique by the
+// combination of claim type, claim value, and provider."). A case-insensitive match within one
+// scheme is therefore always the same claim, so the fallback cannot resolve to a different
+// principal. The multi-match error below is defensive only (unreachable against a Command that
+// enforces that uniqueness); if a Command version ever allows case-variant coexistence, drop the
+// case-insensitive fallback and require an exact-case match.
+func selectSecurityClaimByValueAndScheme(
+	claims []kfv1.SecurityRoleClaimDefinitionsRoleClaimDefinitionQueryResponse,
+	claimValue string,
+	authenticationScheme string,
+	claimType string,
+) (claim *kfv1.SecurityRoleClaimDefinitionsRoleClaimDefinitionQueryResponse, caseInsensitive bool, err error) {
+	claim, caseInsensitive, folded := pickPreferExactCase(claims, claimValue, func(c *kfv1.SecurityRoleClaimDefinitionsRoleClaimDefinitionQueryResponse) (string, bool) {
+		v := c.ClaimValue.Get()
+		if v == nil {
+			return "", false
+		}
+		if !securityClaimTypeMatches(c.ClaimType.Get(), claimType) {
+			return "", false
+		}
+		if c.Provider == nil || c.Provider.AuthenticationScheme.Get() == nil || *c.Provider.AuthenticationScheme.Get() != authenticationScheme {
+			return "", false
+		}
+		return *v, true
+	})
+	if folded > 1 {
+		return nil, false, fmt.Errorf("claim value %q is ambiguous: %d claims match case-insensitively for scheme %q and none match exactly", claimValue, folded, authenticationScheme)
+	}
+	return claim, caseInsensitive, nil
+}
+
+// selectSecurityRoleByExactName returns the role whose name equals roleName. An exact-case
+// match is preferred; otherwise a single case-insensitive match is accepted and caseInsensitive is
+// true. Multiple case-insensitive matches with no exact one return an ambiguity error. Returns
+// nil, false, nil if none match.
+//
+// Verified against Command 25.5 (kfclab, 2026-11-09): the v2 `Name -eq` query matches
+// case-insensitively, and Command refuses to create a second role whose name differs only by
+// case (HTTP 400 "The 'Name' field must be unique per 'SecurityRole'."). A case-insensitive match
+// is therefore always the same role, so the fallback cannot resolve to a different role. The
+// multi-match error is defensive only; if a Command version ever allows case-variant coexistence,
+// drop the case-insensitive fallback and require an exact-case match. Because the server-side
+// filter is applied (a non-matching name returns an empty list) and names are unique, the
+// first-page-only query returns at most one role, so no pagination is needed.
+func selectSecurityRoleByExactName(
+	roles []kfv2.SecuritySecurityRolesSecurityRoleQueryResponse,
+	roleName string,
+) (role *kfv2.SecuritySecurityRolesSecurityRoleQueryResponse, caseInsensitive bool, err error) {
+	role, caseInsensitive, folded := pickPreferExactCase(roles, roleName, func(r *kfv2.SecuritySecurityRolesSecurityRoleQueryResponse) (string, bool) {
+		n := r.Name.Get()
+		if n == nil {
+			return "", false
+		}
+		return *n, true
+	})
+	if folded > 1 {
+		return nil, false, fmt.Errorf("security role name %q is ambiguous: %d roles match case-insensitively and none match exactly", roleName, folded)
+	}
+	return role, caseInsensitive, nil
 }
 
 // The v2 APIClient exposes a method to query a role by name.  This function will query the security roles and filter security roles by name.
@@ -3039,27 +4116,160 @@ func getSecurityRoleByName(
 	ctx context.Context,
 	apiClient *keyfactor.APIClient,
 	roleName string,
-) (*kfv2.SecuritySecurityRolesSecurityRoleQueryResponse, error) {
+) (role *kfv2.SecuritySecurityRolesSecurityRoleQueryResponse, caseInsensitive bool, err error) {
 	tflog.Debug(ctx, fmt.Sprintf("Getting security role from remote source. Role Name: %s", roleName))
 
 	api := apiClient.V2.SecurityRolesApi
 	req := api.
 		NewGetSecurityRolesRequest(ctx).
-		QueryString(fmt.Sprintf("((Name -eq \"%s\"))", roleName))
+		QueryString(fmt.Sprintf("((Name -eq %s))", pqlQuote(roleName)))
 
 	response, _, err := req.Execute()
 
 	if err != nil {
+		return nil, false, err
+	}
+
+	// Do not trust the query to have filtered exactly: prefer an exact-case name match, otherwise accept
+	// a single case-insensitive match. An empty response and a response with no matching name both
+	// yield a nil role here, so one not-found check covers both.
+	role, caseInsensitive, err = selectSecurityRoleByExactName(response, roleName)
+	if err != nil {
+		return nil, false, err
+	}
+	if role == nil {
+		return nil, false, fmt.Errorf("No security role found with name %s", roleName)
+	}
+	return role, caseInsensitive, nil
+}
+
+// getCertificateCollectionByName queries certificate collections by name and
+// returns the collection whose name matches exactly (see selectByExactName),
+// or a not-found / ambiguity error.
+// Uses the same QueryString filter pattern as getSecurityRoleByName.
+func getCertificateCollectionByName(
+	ctx context.Context,
+	apiClient *keyfactor.APIClient,
+	collectionName string,
+) (*kfv1.CSSCMSDataModelModelsCertificateQuery, error) {
+	tflog.Debug(ctx, fmt.Sprintf("Getting certificate collection from remote source. Collection Name: %s", collectionName))
+
+	api := apiClient.V1.CertificateCollectionApi
+	req := api.
+		NewGetCertificateCollectionsRequest(ctx).
+		QueryString(fmt.Sprintf("((Name -eq %s))", pqlQuote(collectionName)))
+
+	response, _, err := req.Execute()
+	if err != nil {
 		return nil, err
 	}
 
-	if len(response) == 0 {
-		return nil, fmt.Errorf("No security role found with name %s", roleName)
+	// Do not trust the server-side filter to be exact: select by name locally.
+	return selectByExactName("certificate collection", collectionName, response,
+		func(c kfv1.CSSCMSDataModelModelsCertificateQuery) string { return c.GetName() })
+}
+
+// getEnrollmentPatternByName queries enrollment patterns by name and returns
+// the pattern whose name matches exactly (see selectByExactName), or a
+// not-found / ambiguity error.
+// Uses the same QueryString filter pattern as getSecurityRoleByName.
+func getEnrollmentPatternByName(
+	ctx context.Context,
+	apiClient *keyfactor.APIClient,
+	patternName string,
+) (*kfv1.EnrollmentPatternsEnrollmentPatternResponse, error) {
+	tflog.Debug(ctx, fmt.Sprintf("Getting enrollment pattern from remote source. Pattern Name: %s", patternName))
+
+	api := apiClient.V1.EnrollmentPatternApi
+	req := api.
+		NewGetEnrollmentPatternsRequest(ctx).
+		QueryString(fmt.Sprintf("((Name -eq %s))", pqlQuote(patternName)))
+
+	response, _, err := req.Execute()
+	if err != nil {
+		return nil, err
 	}
 
-	// Command should not allow multiple security roles with the same name. Not going to code logic around multiple results.
+	// Do not trust the server-side filter to be exact: select by name locally.
+	return selectByExactName("enrollment pattern", patternName, response,
+		func(p kfv1.EnrollmentPatternsEnrollmentPatternResponse) string { return p.GetName() })
+}
 
-	return &response[0], nil
+// selectByExactName picks the single item whose name equals want from the
+// result of a server-side "Name -eq" query. It exists because the callers feed
+// the result into access-control writes (role-list rewrites), so returning
+// response[0] of an unverified list is not acceptable.
+//
+// Matching is by exact (case-sensitive) name, mirroring
+// enrollmentPatternResolveIdentifier. If no item matches exactly, a single
+// case-insensitive match is accepted as a fallback, because Command's PQL "-eq"
+// is not guaranteed to be case-sensitive and a practitioner's config casing
+// should keep resolving to the object the server matched. Zero matches yields
+// an error that satisfies isNotFoundError ("... not found"); more than one
+// match at the winning tier yields an ambiguity error that does NOT, so
+// Read/Delete never mistake an ambiguous lookup for a deleted object.
+func selectByExactName[T any](kind, want string, items []T, nameOf func(T) string) (*T, error) {
+	var exact, folded []int
+	for i, it := range items {
+		n := nameOf(it)
+		switch {
+		case n == want:
+			exact = append(exact, i)
+		case strings.EqualFold(n, want):
+			folded = append(folded, i)
+		}
+	}
+	matches := exact
+	if len(matches) == 0 {
+		matches = folded
+	}
+	switch len(matches) {
+	case 0:
+		return nil, fmt.Errorf("%s %q not found (server returned %d candidate(s), none with that name)", kind, want, len(items))
+	case 1:
+		return &items[matches[0]], nil
+	default:
+		return nil, fmt.Errorf("ambiguous lookup: %d %ss are named %q; refusing to pick one", len(matches), kind, want)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Enrollment pattern role binding helpers
+// ---------------------------------------------------------------------------
+
+// enrollmentPatternHasRole reports whether roleName is present in the
+// pattern's AssociatedRoles. Used by the GET-modify-PUT-verify reconcile
+// loop in keyfactor_enrollment_pattern_role_binding's Create/Delete.
+func enrollmentPatternHasRole(resp *kfv1.EnrollmentPatternsEnrollmentPatternResponse, roleName string) bool {
+	for _, role := range resp.AssociatedRoles {
+		// Case-insensitive comparison: Command may normalize role name casing
+		// (e.g. store "Admin" when the practitioner wrote "admin"), so an
+		// exact-string match would fail to detect the role as present.
+		if name := role.Name.Get(); name != nil && strings.EqualFold(*name, roleName) {
+			return true
+		}
+	}
+	return false
+}
+
+// extractEnrollmentPatternRoleNames returns the role names from the pattern's
+// AssociatedRoles as a plain []string. When AssociatedRoles is nil (server
+// omitted the field), returns nil; when non-nil but empty, returns a non-nil
+// empty slice. The nil-vs-empty distinction matters: buildEnrollmentPattern-
+// UpdateRequest only calls SetAssociatedRoles when preservedRoleNames is
+// non-nil, so a nil here means "omit from PUT body" while an empty non-nil
+// means "explicitly clear to []".
+func extractEnrollmentPatternRoleNames(resp *kfv1.EnrollmentPatternsEnrollmentPatternResponse) []string {
+	if resp.AssociatedRoles == nil {
+		return nil
+	}
+	result := make([]string, 0, len(resp.AssociatedRoles))
+	for _, role := range resp.AssociatedRoles {
+		if name := role.Name.Get(); name != nil {
+			result = append(result, *name)
+		}
+	}
+	return result
 }
 
 // Queries security permissions by name and returns the first matching permission set.
@@ -3100,6 +4310,12 @@ func getSecurityPermissionSetByName(
 		}
 	}
 
+	// Id is an optional field of the response. The caller needs it (it becomes the data source's id), so a
+	// match that carries none is an error rather than a nil dereference here or in the caller.
+	if model.Id == nil {
+		return nil, fmt.Errorf("permission set %q was found but Keyfactor Command returned it without an ID", permissionSetName)
+	}
+
 	tflog.Debug(ctx, fmt.Sprintf("Found permission set with matching name %s. ID: %s", permissionSetName, *model.Id))
 
 	return model, nil
@@ -3108,6 +4324,70 @@ func getSecurityPermissionSetByName(
 // Returns a pointer to the input object
 func ptr[T any](v T) *T {
 	return &v
+}
+
+// mapOAuthSecurityClaimQueryResult maps a claim returned by the claims query to the data source's
+// state. Every field of the SDK response is an optional pointer or nullable, so each is read nil-safely:
+// description and id become null when absent; absent provider sub-fields become empty strings, matching
+// mapOAuthSecurityClaim. The three Required attributes (claim_type, claim_value,
+// provider_authentication_scheme) always keep the configured values: Terraform rejects a data source
+// result that changes a configured attribute ("Provider produced invalid object"), and the lookup
+// can legitimately return different text for them (claim_value is matched case-insensitively, the
+// remote claim_type may be spelled by name or number, and the scheme is compared against the
+// remote's own spelling). The nested provider object still carries the remote provider details.
+func mapOAuthSecurityClaimQueryResult(
+	remote *kfv1.SecurityRoleClaimDefinitionsRoleClaimDefinitionQueryResponse,
+	configured OAuthSecurityClaim,
+) OAuthSecurityClaim {
+	id := types.Int64{Null: true}
+	if remote.Id != nil {
+		id = types.Int64{Value: int64(*remote.Id)}
+	}
+
+	providerId, providerScheme, providerDisplayName := "", "", ""
+	if remote.Provider != nil {
+		if remote.Provider.Id != nil {
+			providerId = *remote.Provider.Id
+		}
+		if v := remote.Provider.AuthenticationScheme.Get(); v != nil {
+			providerScheme = *v
+		}
+		if v := remote.Provider.DisplayName.Get(); v != nil {
+			providerDisplayName = *v
+		}
+	}
+
+	return OAuthSecurityClaim{
+		ID:                           id,
+		Description:                  getStringType(remote.Description.Get()),
+		ClaimType:                    configured.ClaimType,
+		ClaimValue:                   configured.ClaimValue,
+		ProviderAuthenticationScheme: configured.ProviderAuthenticationScheme,
+		Provider:                     mapAuthenticationProviderType(providerId, providerScheme, providerDisplayName),
+	}
+}
+
+// requireSecurityRoleID returns the role ID from a security role query result, or an error if Command
+// returned the role without one (the SDK models Id as an optional pointer; dereferencing nil would
+// panic the provider).
+func requireSecurityRoleID(roleName string, id *int32) (int32, error) {
+	if id == nil {
+		return 0, fmt.Errorf("Command returned the security role %q without an ID, so it cannot be read by ID", roleName)
+	}
+	return *id, nil
+}
+
+// readErrorResponseBody returns the body of an SDK error response for inclusion in a diagnostic, and
+// closes it. It is safe to call with a nil response or a nil body: the SDK returns a nil
+// *http.Response when the request fails before any response is received (DNS, TLS, connection
+// refused), and dereferencing it would panic the provider.
+func readErrorResponseBody(resp *http.Response) string {
+	if resp == nil || resp.Body == nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return string(body)
 }
 
 // Converts a pointer to a string to a types.String object.
@@ -3213,6 +4493,27 @@ func convertStringArrayToTerraform(options []string) []attr.Value {
 	return output
 }
 
+// enumPtrToTfInt64 converts any int32-backed enum pointer (e.g.
+// *CSSCMSCoreEnumsMetadataTypeEnrollment, *CSSCMSCoreEnumsTemplateEnrollment-
+// FieldType, *CSSCMSCoreEnumsTemplateCertificateOwnerRole) to types.Int64,
+// mapping nil (server field omitted) to Null so a subsequent write does not
+// silently send the zero value of the enum.
+func enumPtrToTfInt64[T ~int32](v *T) types.Int64 {
+	if v == nil {
+		return types.Int64{Null: true}
+	}
+	return types.Int64{Value: int64(*v)}
+}
+
+// stringSliceToTfList converts a slice of strings to a types.List with
+// StringType elements.
+func stringSliceToTfList(vals []string) types.List {
+	return types.List{
+		ElemType: types.StringType,
+		Elems:    convertStringArrayToTerraform(vals),
+	}
+}
+
 // convertIntArrayToTerraform converts a slice of integers (int, int32, int64) to a slice of Terraform attr.Value objects.
 func convertIntArrayToTerraform(lengths any) []attr.Value {
 	var result []attr.Value
@@ -3284,7 +4585,7 @@ func normalizeThumbprint(tp string) string {
 // The Keyfactor Command API and the SDK wrapping it do not expose a
 // structured "not found" sentinel distinct from other errors (a 404 is
 // collapsed into a plain error string alongside network/permission/5xx
-// failures — see keyfactor-go-client's client.go response handling), so this
+// failures : see keyfactor-go-client's client.go response handling), so this
 // function cannot definitively tell "the container was deleted" apart from
 // "the lookup failed for an unrelated, possibly transient reason." Given that
 // ambiguity, an erroring by-ID lookup is NOT treated as proof the container is
@@ -3296,10 +4597,10 @@ func normalizeThumbprint(tp string) string {
 // container_name/application_name state via syncApplicationAndContainerName.
 // A single transient failure with an empty hint (the case on the very first
 // Read() after an out-of-band container assignment, when state never held a
-// name to fall back to — see GH issue #175) would otherwise permanently null
+// name to fall back to) would otherwise permanently null
 // out the name fields even though container_id correctly reflects a real
 // assignment. Note that nulling the *name* fields here is a cosmetic
-// annoyance, not data loss on its own — Update()'s containerId resolution
+// annoyance, not data loss on its own : Update()'s containerId resolution
 // (resolveContainerAssignmentForUpdate) is the load-bearing safeguard against
 // actually clearing the assignment server-side; this function only reduces
 // how often the cosmetic drift happens.
@@ -3316,7 +4617,7 @@ func lookupContainerNameByID(ctx context.Context, client *api.Client, containerI
 		return container.Name
 	}
 	if err != nil {
-		tflog.Warn(ctx, fmt.Sprintf("Failed to resolve container name for ID %d via by-ID lookup: %s — retrying via the list endpoint before falling back to hint %q", containerId, err.Error(), hint))
+		tflog.Warn(ctx, fmt.Sprintf("Failed to resolve container name for ID %d via by-ID lookup: %s : retrying via the list endpoint before falling back to hint %q", containerId, err.Error(), hint))
 	}
 
 	if containers, listErr := client.GetStoreContainers(); listErr == nil && containers != nil {
@@ -3326,11 +4627,21 @@ func lookupContainerNameByID(ctx context.Context, client *api.Client, containerI
 			}
 		}
 	} else if listErr != nil {
-		tflog.Warn(ctx, fmt.Sprintf("Failed to resolve container name for ID %d via list-endpoint fallback: %s — falling back to hint %q", containerId, listErr.Error(), hint))
+		tflog.Warn(ctx, fmt.Sprintf("Failed to resolve container name for ID %d via list-endpoint fallback: %s : falling back to hint %q", containerId, listErr.Error(), hint))
 	}
 
 	if hint == "" {
 		tflog.Warn(ctx, fmt.Sprintf("Could not resolve a name for container ID %d and no prior state value is available; container_name/application_name will read as null this cycle even though container_id (%d) is real. The underlying container/application assignment itself is not affected by this.", containerId, containerId))
 	}
 	return hint
+}
+
+// errTextOr returns err's text, or fallback when err is nil. A diagnostic that has to name "the error" of a
+// lookup that may have come back empty without one must use this rather than err.Error(), which panics on a
+// nil error.
+func errTextOr(err error, fallback string) string {
+	if err == nil {
+		return fallback
+	}
+	return err.Error()
 }

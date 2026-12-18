@@ -22,8 +22,8 @@ import (
 // emptied" and stripped every real role assignment on any unrelated Update.
 //
 // roles is Optional (not Computed): a Null value means preserve existing
-// assignments (do not sync), while a non-null value — including an explicit
-// empty list — is a full-replace instruction (an empty list clears all roles).
+// assignments (do not sync), while a non-null value : including an explicit
+// empty list : is a full-replace instruction (an empty list clears all roles).
 func TestUnitSecurityIdentityRolesDeclared(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -72,7 +72,7 @@ func TestUnitSecurityIdentityRolesDeclared(t *testing.T) {
 // PRIOR state (state.Roles.Elems) instead of using the freshly-fetched
 // identity.Roles from the GetSecurityIdentities() response. That meant real
 // server-side role drift (someone changed roles out-of-band, outside
-// Terraform) was never detected — Read() just echoed back whatever was
+// Terraform) was never detected : Read() just echoed back whatever was
 // already in state.
 //
 // This test mocks GetSecurityIdentities() to return an identity whose roles
@@ -691,8 +691,8 @@ func TestUnitSecurityIdentityResource_UpdateRoleLookupPreservesSpaces(t *testing
 // declared config value, and %v does no escaping of embedded control
 // characters -- hclog's plain-text writer emits the resulting message
 // verbatim -- so a role string containing an embedded "\r\n" could forge
-// what looks like a second, fake log line under TF_LOG=DEBUG/TRACE. Before
-// this PR, the logged value was always the framework's %q-quoted
+// what looks like a second, fake log line under TF_LOG=DEBUG/TRACE.
+// Previously, the logged value was always the framework's %q-quoted
 // role.String() form, which escapes exactly this.
 //
 // roleLookupLogMessage is the extracted helper both Update()'s and Create()'s
@@ -878,8 +878,8 @@ func TestUnitSecurityIdentityReadSurfacesRealDrift(t *testing.T) {
 // state (and a green `terraform apply`) claimed every declared role was
 // granted even when one silently wasn't.
 //
-// Fix A makes Create() fail-fast on any role lookup error or not-found for a
-// declared role, exactly mirroring Update()'s round-1 fix -- AddError instead
+// The fix makes Create() fail-fast on any role lookup error or not-found for a
+// declared role, exactly mirroring Update()'s fix -- AddError instead
 // of AddWarning, and return before ever calling setIdentityRole. Unlike
 // Update(), the identity has ALREADY been created on Keyfactor by the time
 // the role loop runs, so this test also asserts the resulting state: the
@@ -1164,7 +1164,7 @@ func TestUnitSecurityIdentityResource_ResolveDeclaredSecurityRoleNumericNameFall
 	assert.Equal(t, float64(7), kfRole.Id,
 		"resolveDeclaredSecurityRole must resolve to the role's real ID (7) via the name fallback, not fail just because ID 123 doesn't exist")
 	assert.Empty(t, diags.Warnings(),
-		"no warning should be emitted for the name-based fallback -- resolving a numeric string by name was already possible before this PR and is not new, surprising behavior")
+		"no warning should be emitted for the name-based fallback -- resolving a numeric string by name was already possible and is not new, surprising behavior")
 }
 
 // TestUnitSecurityIdentityResource_UpdateRejectsUnverifiedRoleNameMatch is a
@@ -1396,6 +1396,33 @@ func TestUnitSecurityIdentityResource_UpdateSetIdentityRoleFailurePersistsState(
 }
 
 // Note: the numeric-string-resolves-by-name-fallback scenario (a role
-// literally named "123", e.g. round 3's original case) is covered by
+// literally named "123") is covered by
 // TestUnitSecurityIdentityResource_ResolveDeclaredSecurityRoleNumericNameFallbackNoWarning
 // above, which also asserts no warning is emitted for that fallback path.
+
+// Class A: when listing identities fails, the data source Read reports the error and stops; it must
+// not carry on and write a state built from the (nil) result.
+func TestUnitSecurityIdentityDataSourceRead_ListErrorStopsWithoutWritingState(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	schema, d := dataSourceSecurityIdentityType{}.GetSchema(ctx)
+	assert.False(t, d.HasError())
+	cfg := tfsdk.Config{Schema: schema, Raw: stateWith(t, schema, SecurityIdentity{
+		ID:           types.Int64{Null: true},
+		AccountName:  types.String{Value: "DOMAIN\\someone"},
+		IdentityType: types.String{Null: true},
+		Roles:        types.List{Null: true, ElemType: types.StringType},
+		Valid:        types.Bool{Null: true},
+	}).Raw}
+	ds := dataSourceSecurityIdentity{p: provider{configured: true, client: newTemplateTestClient(srv)}}
+	resp := &tfsdk.ReadDataSourceResponse{State: emptyState(ctx, schema)}
+	ds.Read(ctx, tfsdk.ReadDataSourceRequest{Config: cfg}, resp)
+
+	assert.True(t, resp.Diagnostics.HasError())
+	assert.Len(t, resp.Diagnostics.Errors(), 1, "%v", resp.Diagnostics)
+	assert.True(t, resp.State.Raw.IsNull(), "no state may be written after a failed list")
+}

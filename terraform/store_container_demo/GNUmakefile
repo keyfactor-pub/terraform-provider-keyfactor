@@ -1,12 +1,12 @@
 ## store_container_demo/GNUmakefile
 ##
 ## Validates that container_name (pre-v25 style) and application_name (v25+ alias)
-## are interchangeable on keyfactor_certificate_store resources — both link the store
+## are interchangeable on keyfactor_certificate_store resources (both link the store
 ## to the same Keyfactor application/container without forcing resource replacement.
 ##
 ## Two K8STLSSecr stores are created and linked to a single keyfactor_application:
-##   container_name_style  — uses container_name = application.name  (pre-v25)
-##   application_name_style — uses application_name = application.name (v25+)
+##   container_name_style: uses container_name = application.name  (pre-v25)
+##   application_name_style: uses application_name = application.name (v25+)
 ##
 ## A THIRD store (repro175, see repro175.tf) reproduces GitHub issue #175:
 ## Update() silently clears a container assignment made out-of-band whenever
@@ -14,7 +14,7 @@
 ## repro175` for the standalone reproduction sequence (seed → unrelated
 ## update → verify); see repro175.tf's header comment for full detail.
 ##
-## Prerequisites — set these environment variables before running:
+## Prerequisites: set these environment variables before running:
 ##   export KEYFACTOR_HOSTNAME=your-command-host.example.com
 ##   export KEYFACTOR_AUTH_CLIENT_ID=your-client-id
 ##   export KEYFACTOR_AUTH_CLIENT_SECRET=your-client-secret
@@ -33,6 +33,9 @@
 
 include ../demo-common.mk
 
+# Drift checks: macros in ../demo-common.mk, rules in ../drift-check.sh
+KNOWN_DRIFT_FILES = ../known-drift/store-import.txt
+
 # ---------------------------------------------------------------------------
 # Terraform lifecycle
 # ---------------------------------------------------------------------------
@@ -45,29 +48,22 @@ plan:
 apply:
 	$(UNSET_BASIC) $(TF) apply -auto-approve
 
-## import-all: Remove both stores from state then re-import by store ID
+## import-all: Remove both stores from state then re-import by store ID.
+##   Fails (nonzero) if the state export fails, nothing is found to import, a state rm fails or any
+##   import fails; every resource is still attempted. See ../import-pairs.sh.
 import-all:
 	@echo "==> Capturing state..."
 	$(UNSET_BASIC) $(TF) show -json > tf_state.json
 	python3 ../_export_ids.py keyfactor_certificate_store
-	@echo "==> Removing from state..."
-	@while IFS=' ' read -r name id; do \
-	  $(UNSET_BASIC) $(TF) state rm "keyfactor_certificate_store.$$name" 2>&1 | grep Removed; \
-	done < _import_pairs.txt
-	@echo "==> Re-importing by store ID..."
-	@while IFS=' ' read -r name id; do \
-	  result=$$($(UNSET_BASIC) $(TF) import "keyfactor_certificate_store.$$name" "$$id" 2>&1); \
-	  if echo "$$result" | grep -q "Import successful"; then \
-	    echo "OK: $$name (ID=$$id)"; \
-	  else \
-	    echo "FAIL: $$name (ID=$$id)"; \
-	    echo "$$result" | tail -5; \
-	  fi; \
-	done < _import_pairs.txt
+	@$(UNSET_BASIC) ../import-pairs.sh --type keyfactor_certificate_store -- $(TF)
 
-## drift-check: Plan after import — only write-only fields should appear as "to change"
+## reconcile: Apply after import to reconcile fields not returned by the API (lifecycle does the same with lab-apply)
+reconcile:
+	$(UNSET_BASIC) $(TF) apply -auto-approve
+
+## drift-check: Final check, STRICT: plan -out + drift-check.sh; fails on anything that is not a write-only attribute or documented known drift
 drift-check:
-	$(UNSET_BASIC) $(TF) plan
+	$(drift_check_strict)
 
 ## destroy: Destroy both certificate stores and the application
 destroy:
@@ -81,11 +77,11 @@ clean:
 # Combined workflows
 # ---------------------------------------------------------------------------
 
-## all: Full lifecycle — build, init, validate, plan, apply, import-all, drift-check, destroy
-all: build init validate plan apply import-all drift-check destroy
+## all: Full lifecycle: build, init, validate, plan, apply, import-all, post-import-check, reconcile, drift-check, destroy
+all: build init validate plan apply import-all post-import-check reconcile drift-check destroy
 
 ## demo-no-destroy: Run through drift-check but leave resources on server
-demo-no-destroy: build init validate plan apply import-all drift-check
+demo-no-destroy: build init validate plan apply import-all post-import-check reconcile drift-check
 
 # ---------------------------------------------------------------------------
 # Lab convenience targets (source KEYFACTOR_ENV_FILE automatically)
@@ -105,7 +101,7 @@ lab-apply:
 ## lab-update: Apply with updated inventory_schedule and create_if_missing to verify
 ## in-place update path (no resource replacement).
 ## Step 1: change schedule + disable create_if_missing.
-## Step 2: revert — confirm no forced replacement occurs (validates backwards compat).
+## Step 2: revert (confirm no forced replacement occurs (validates backwards compat).
 lab-update:
 	@echo "==> Step 1: update inventory_schedule and create_if_missing (in-place update)..."
 	$(LAB_ENV) TF_VAR_inventory_schedule="Daily at 14:00:00" \
@@ -114,7 +110,7 @@ lab-update:
 	$(LAB_ENV) TF_VAR_inventory_schedule="Daily at 14:00:00" \
 	           TF_VAR_create_if_missing=false \
 	           $(MAKE) plan
-	@echo "==> Step 2: revert to default values — verify no forced replacement..."
+	@echo "==> Step 2: revert to default values; verify no forced replacement..."
 	$(LAB_ENV) TF_VAR_inventory_schedule="Daily at 12:00:00" \
 	           TF_VAR_create_if_missing=true \
 	           $(MAKE) apply
@@ -128,6 +124,12 @@ lab-import-all:
 	           TF_VAR_create_if_missing=true \
 	           $(MAKE) import-all
 
+## lab-post-import-check: Post-import check (report mode; POST_IMPORT_STRICT=1 fails) using lab credentials
+lab-post-import-check:
+	$(LAB_ENV) TF_VAR_inventory_schedule="Daily at 12:00:00" \
+	           TF_VAR_create_if_missing=true \
+	           $(MAKE) post-import-check
+
 ## lab-drift-check: Drift-check using lab credentials
 lab-drift-check:
 	$(LAB_ENV) TF_VAR_inventory_schedule="Daily at 12:00:00" \
@@ -139,8 +141,9 @@ lab-destroy:
 	$(LAB_ENV) TF_VAR_inventory_schedule="Daily at 12:00:00" \
 	           TF_VAR_create_if_missing=true \
 	           $(MAKE) destroy
+	@$(LAB_STATE_RELEASE)
 
-## lifecycle: Full lifecycle: apply → update → import-all → apply (reconcile) → drift-check
+## lifecycle: Full lifecycle: apply → update → import-all → post-import-check → apply (reconcile) → drift-check
 ##   → repro175 (issue #175 OOB-container-clearing repro) → destroy.
 ##
 ##   repro175's own verify step is EXPECTED to FAIL on the currently released
@@ -149,30 +152,40 @@ lab-destroy:
 ##   captured (not chained with &&/||) so a real bug reproduction never skips
 ##   destroy and never gets confused with an actual harness-mechanics failure
 ##   in destroy itself. `make lifecycle` exits non-zero overall if #175
-##   reproduces, after destroy has fully run -- read the printed summary to
-##   tell a genuine harness regression (destroy failing) apart from the
-##   expected #175 repro.
-lifecycle:
+##   reproduces, after destroy has fully run -- read the printed summary: it
+##   names every failed harness step (repro175-apply/-seed, lab-destroy) with
+##   its cause, separately from the expected #175 repro line.
+lifecycle: terraformrc
 	$(MAKE) lab-apply
 	$(MAKE) lab-update
 	$(MAKE) lab-import-all
+	$(MAKE) lab-post-import-check
 	$(MAKE) lab-apply
 	$(MAKE) lab-drift-check
-	@HARNESS_FAIL=0; REPRO175_EXIT=0; \
-	 if ! $(MAKE) repro175-apply; then echo "FAIL (harness): repro175-apply failed -- see above."; HARNESS_FAIL=1; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) repro175-seed; then echo "FAIL (harness): repro175-seed failed -- see above (this is the OOB setup step, not the bug check itself)."; HARNESS_FAIL=1; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) repro175-verify-apply; then REPRO175_EXIT=1; fi; \
-	 if [ $$HARNESS_FAIL -eq 0 ]; then $(MAKE) repro175-verify-server || true; fi; \
-	 if ! $(MAKE) lab-destroy; then \
-	   echo "FAIL (harness): lab-destroy failed after repro175 -- see above. Demo resources may be orphaned; check manually."; \
-	   HARNESS_FAIL=1; \
+	@HARNESS_FAIL=0; HARNESS_FAILED=""; REPRO175_EXIT=0; REPRO175_RAN=0; REPRO175_MATCH=0; \
+	 hfail() { echo "FAIL (harness): $$1 failed -- $${2:-see the output above.}"; HARNESS_FAIL=1; HARNESS_FAILED="$$HARNESS_FAILED  FAILED: $$1 -- $${2:-see the output above.}"$$'\n'; }; \
+	 if ! $(MAKE) repro175-apply; then hfail repro175-apply; fi; \
+	 if [ $$HARNESS_FAIL -eq 0 ] && ! $(MAKE) repro175-seed; then hfail repro175-seed "this is the OOB setup step, not the bug check itself; see the output above."; fi; \
+	 if [ $$HARNESS_FAIL -eq 0 ]; then \
+	   REPRO175_RAN=1; VLOG=$$(mktemp); \
+	   $(MAKE) repro175-verify-apply 2>&1 | tee "$$VLOG"; \
+	   if [ $${PIPESTATUS[0]} -ne 0 ]; then \
+	     REPRO175_EXIT=1; \
+	     if $(DIAG_GREP) "Provider produced inconsistent result after apply" "$$VLOG" || $(DIAG_GREP) "container_id was cleared" "$$VLOG"; then REPRO175_MATCH=1; fi; \
+	   fi; \
+	   rm -f "$$VLOG"; \
 	 fi; \
+	 if [ $$HARNESS_FAIL -eq 0 ]; then $(MAKE) repro175-verify-server || true; fi; \
+	 if ! $(MAKE) lab-destroy; then hfail lab-destroy "Demo resources may be orphaned; check manually."; fi; \
 	 echo "=============================================================="; \
 	 echo "store_container_demo summary:"; \
-	 if [ $$HARNESS_FAIL -ne 0 ]; then \
-	   echo "  HARNESS FAILURE occurred -- see FAIL (harness) lines above; this is a real regression, not a known-bug repro."; \
-	 elif [ $$REPRO175_EXIT -ne 0 ]; then \
+	 printf '%s' "$$HARNESS_FAILED"; \
+	 if [ $$REPRO175_RAN -ne 1 ]; then \
+	   echo "  repro175 (issue #175 OOB-container-clearing check): SKIPPED (an earlier step failed -- see the FAILED lines above)."; \
+	 elif [ $$REPRO175_EXIT -ne 0 ] && [ $$REPRO175_MATCH -eq 1 ]; then \
 	   echo "  repro175 (issue #175 OOB-container-clearing check): KNOWN BUG #175 reproduced."; \
+	 elif [ $$REPRO175_EXIT -ne 0 ]; then \
+	   echo "  repro175 (issue #175 OOB-container-clearing check): repro175-verify-apply FAILED, but its output has neither the inconsistent-result error nor a cleared container_id, so it is NOT labelled as #175 -- see the error above."; \
 	 else \
 	   echo "  repro175 (issue #175 OOB-container-clearing check): PASS (assignment survived)."; \
 	 fi; \
@@ -180,7 +193,7 @@ lifecycle:
 	 if [ $$HARNESS_FAIL -ne 0 ] || [ $$REPRO175_EXIT -ne 0 ]; then exit 1; fi
 
 # ---------------------------------------------------------------------------
-# Issue #175 reproduction — see repro175.tf for the full writeup.
+# Issue #175 reproduction: see repro175.tf for the full writeup.
 #
 #   1. repro175-apply        -- create the repro store with NO container
 #                                assignment declared in config
@@ -261,9 +274,12 @@ repro175-verify-apply:
 	  -var="repro175_inventory_schedule=Daily at 15:00:00" > "$$APPLYFILE" 2>&1; \
 	 APPLY_EXIT=$$?; \
 	 cat "$$APPLYFILE"; \
+	 INCONSISTENT=0; \
+	 if grep -q "Provider produced inconsistent result after apply" "$$APPLYFILE"; then INCONSISTENT=1; fi; \
 	 rm -f "$$APPLYFILE"; \
 	 if [ $$APPLY_EXIT -ne 0 ]; then \
-	   echo "FAIL: apply failed (exit $$APPLY_EXIT) -- issue #175 inconsistent-result regression."; \
+	   echo "FAIL: apply failed (exit $$APPLY_EXIT); see the error above."; \
+	   if [ $$INCONSISTENT -eq 1 ]; then echo "      The apply output contains \"Provider produced inconsistent result after apply\" (the issue #175 failure this step reproduces)."; fi; \
 	   exit 1; \
 	 fi
 	@CID=$$($(LAB_ENV) $(TF) output -raw repro175_container_id 2>/dev/null); \
@@ -288,6 +304,6 @@ repro175-verify-server:
 ## repro175: Full standalone reproduction sequence for issue #175.
 repro175: repro175-apply repro175-seed repro175-verify-apply repro175-verify-server
 
-.PHONY: build init validate plan apply import-all drift-check destroy clean all demo-no-destroy \
-        lab-plan lab-apply lab-update lab-import-all lab-drift-check lab-destroy lifecycle \
+.PHONY: build init validate plan apply import-all reconcile drift-check destroy clean all demo-no-destroy \
+        lab-plan lab-apply lab-update lab-import-all lab-post-import-check lab-drift-check lab-destroy lifecycle \
         repro175-apply repro175-seed repro175-verify-apply repro175-verify-server repro175

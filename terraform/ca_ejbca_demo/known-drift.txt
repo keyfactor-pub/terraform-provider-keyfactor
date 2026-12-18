@@ -1,0 +1,7 @@
+# Documented known drift for ca_ejbca_demo. Format and rules: ../drift-check.sh header.
+#
+# After import key_retention reads back as Command's numeric form ("2") while the config says
+# "AfterExpiration"; the attribute accepts both (CHANGELOG, key_retention entry), but the plan still
+# shows the difference. reconcile re-applies the configured value. client_secret and force_save are
+# write-only and need no entry (they are on the helper's global allowlist).
+post-import  keyfactor_certificate_authority.key_retention  UNFILED:ca-import-key-retention

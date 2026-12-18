@@ -1,0 +1,21 @@
+{
+  "format_version": "1.2",
+  "planned_values": {},
+  "resource_changes": [
+    {
+      "address": "keyfactor_certificate.csr",
+      "mode": "managed",
+      "type": "keyfactor_certificate",
+      "name": "csr",
+      "change": {
+        "actions": ["delete", "create"],
+        "before": {"id": "1", "csr": "SUPERSECRET-CSR-OLD"},
+        "after": {"id": "1", "csr": "SUPERSECRET-CSR-NEW"},
+        "after_unknown": {},
+        "replace_paths": [["csr"]],
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    }
+  ]
+}

@@ -6,8 +6,7 @@ variable "suffix" {
 
 variable "vault_host" {
   type        = string
-  default     = "https://openbao.lab.local"
-  description = "Hostname of the lab's OpenBao/Vault instance."
+  description = "Hostname of the lab's OpenBao/Vault instance. No default: the Vault belongs to one lab, so a default would point a run against another lab at it. Supply it through TF_VAR_vault_host (the lab env file is the natural place), next to TF_VAR_vault_token."
 }
 
 variable "vault_token" {
@@ -21,4 +20,10 @@ variable "vault_path_prefix" {
   type        = string
   default     = "secret/kfclab"
   description = "Secret path prefix in Vault/OpenBao for this PAM provider."
+}
+
+variable "clear_param_values" {
+  type        = bool
+  default     = false
+  description = "Declare param_values = [] (an explicit empty list) instead of the three parameter values. Only lab-oob-clear-params-check sets it."
 }

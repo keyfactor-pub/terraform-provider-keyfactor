@@ -1,0 +1,48 @@
+# Docs review waivers for the tf-docs-reviewer agent (see .claude/agents/tf-docs-reviewer.md).
+#
+# ONLY a human grants a waiver. The reviewer agent reads this file, reports waived
+# findings separately as non-blocking, and never edits it. Keep this file at the
+# repo root (not under docs/, so `tfplugindocs validate` ignores it) and commit it;
+# an untracked or modified waiver file is ignored by the reviewer.
+#
+# Entry format (all five fields are required and non-empty):
+#
+#   - page: docs/resources/certificate.md
+#     finding: "docs/resources/certificate.md#key_password#AT-4"   # stable finding id, or an exact quote of the doc text
+#     reason: "Why this is acceptable and what tracks the real fix."
+#     approved_by: sbailey      # the person who approved; never an agent or bot
+#     date: 2026-11-26          # YYYY-MM-DD
+#
+# Finding ids look like <page>#<attribute-or-section>#<check-id>.
+# Only blocking findings need waivers; suggestions never block.
+waivers:
+  - page: CHANGELOG.md
+    finding: "CHANGELOG.md#@changelog:v1.0.3#CL-1"
+    reason: "Released history is not rewritten."
+    approved_by: "Sean Bailey"
+    date: 2026-11-30
+  - page: CHANGELOG.md
+    finding: "CHANGELOG.md#@changelog:v2.1.4#CL-1"
+    reason: "Released history is not rewritten."
+    approved_by: "Sean Bailey"
+    date: 2026-11-30
+  - page: CHANGELOG.md
+    finding: "CHANGELOG.md#@changelog:v2.1.6#CL-1"
+    reason: "Released history is not rewritten."
+    approved_by: "Sean Bailey"
+    date: 2026-11-30
+  - page: CHANGELOG.md
+    finding: "CHANGELOG.md#@changelog:v2.4.0#CL-1"
+    reason: "Released history is not rewritten."
+    approved_by: "Sean Bailey"
+    date: 2026-11-30
+  - page: CHANGELOG.md
+    finding: "CHANGELOG.md#@changelog:v2.6.0#CL-1"
+    reason: "Released history is not rewritten."
+    approved_by: "Sean Bailey"
+    date: 2026-11-30
+  - page: CHANGELOG.md
+    finding: "CHANGELOG.md#@changelog:v2.8.0#CL-1"
+    reason: "Released history is not rewritten."
+    approved_by: "Sean Bailey"
+    date: 2026-11-30

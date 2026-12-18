@@ -60,7 +60,7 @@ func (r resourceCertificateCollectionType) GetSchema(_ context.Context) (tfsdk.S
 				// required value -- expected, and no different from any
 				// other Required attribute's import behavior.
 				Required:    true,
-				Description: "The query expression that defines which certificates belong to this collection. This attribute must always be declared and must never be removed from configuration once set. Not returned by the server on read (a Keyfactor Command API limitation); the provider preserves the last-known value from state instead. Use `content` to see the server-normalized form. Changes to `query` made outside of Terraform (e.g. in the Command UI) will not be detected by the provider. Note: a certificate collection can only be imported and managed by Terraform if it has a non-empty query.",
+				Description: "The query expression that defines which certificates belong to this collection. This attribute must always be declared and must never be removed from configuration once set. Not returned by the server on read (a Keyfactor Command API limitation); the provider keeps your configured value in state and uses `content` (the server-normalized form) to detect changes. If `query` is changed outside of Terraform (e.g. in the Command UI), the server's `content` no longer matches the last-applied `content`; the provider then refreshes `query` to the server's normalized form, so the next plan shows `query` drift and an apply restores the configured value. Note: a certificate collection can only be imported and managed by Terraform if it has a non-empty query.",
 			},
 			"content": {
 				Type:        types.StringType,
@@ -462,14 +462,63 @@ func (r resourceCertificateCollection) Read(
 
 	newState := collectionGetResponseToState(resp)
 
-	// GetById never returns Query -- preserve it from the prior state so a
-	// plain refresh doesn't wipe it out (see KeyfactorCertificateCollectionState
-	// doc comment).
-	newState.Query = state.Query
+	// GetById never returns Query. Preserve it from the prior state so a plain
+	// refresh keeps the user's own spelling, unless the server's Content no
+	// longer matches the Content recorded at the last apply/refresh -- that
+	// means the query was changed outside Terraform, so report it as drift.
+	// See collectionQueryAfterRead.
+	var drifted bool
+	newState.Query, drifted = collectionQueryAfterRead(state, newState.Content)
+	if drifted {
+		tflog.Warn(ctx, fmt.Sprintf(
+			"Certificate collection %d: server-side query content changed outside Terraform; "+
+				"refreshing query from the server's content so the change shows as drift",
+			state.ID.Value,
+		))
+		tflog.Debug(ctx, fmt.Sprintf(
+			"Certificate collection %d query drift: content %s -> %s",
+			state.ID.Value, tfStringLogString(state.Content), tfStringLogString(newState.Content),
+		))
+	}
 
 	diags = response.State.Set(ctx, &newState)
 	response.Diagnostics.Append(diags...)
 	LogFunctionExit(ctx, "resourceCertificateCollection.Read")
+}
+
+// collectionQueryAfterRead decides which `query` value Read stores, given the
+// prior state and the Content that GetById just returned.
+//
+// GetById has no Query field, only Content (the server-normalized query).
+// Command normalizes the query (e.g. "(X)" becomes "( X )"), so Content can
+// never be compared with Query directly without a false diff; that is why
+// Create/Update/Read keep the user's spelling of query in state. Content IS
+// comparable with itself: Create/Update store the Content from the POST/PUT
+// response, and GetById returns the same Content for an unchanged query
+// (recorded lab traffic shows the POST, PUT and GET Content fields match).
+//
+// So:
+//   - server Content == prior Content: the query is unchanged on the server.
+//     Keep the prior query (the user's spelling, no normalization diff).
+//   - server Content != prior Content: the query was changed outside Terraform.
+//     Return the server Content as query, so the next plan shows a query diff
+//     back to the configured value. That diff also makes content's
+//     followsDriverModifier leave content unknown, so the Update that restores
+//     the configured query cannot fail with "inconsistent result after apply".
+//   - prior query null (just imported), prior Content null/unknown, or server
+//     Content null: nothing to compare against. Keep the prior query.
+//
+// The second return value reports whether drift was detected.
+func collectionQueryAfterRead(prior KeyfactorCertificateCollectionState, serverContent types.String) (types.String, bool) {
+	if prior.Query.Null || prior.Query.Unknown ||
+		prior.Content.Null || prior.Content.Unknown ||
+		serverContent.Null || serverContent.Unknown {
+		return prior.Query, false
+	}
+	if serverContent.Value == prior.Content.Value {
+		return prior.Query, false
+	}
+	return types.String{Value: serverContent.Value}, true
 }
 
 func (r resourceCertificateCollection) Update(

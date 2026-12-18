@@ -59,7 +59,7 @@ Read-Only:
 - `custom_alias_allowed` (String) Whether custom aliases are allowed.
 - `discovery_job_type` (String) GUID of the discovery job type.
 - `enrollment_job_type` (String) GUID of the enrollment job type.
-- `entry_parameters` (List of Object) Entry parameter definitions for this store type. (see [below for nested schema](#nestedatt--store_types--entry_parameters))
+- `entry_parameters` (List of Object) Entry parameter definitions for this store type: per-certificate parameters supplied when a certificate is added to, removed from or reenrolled in a store of this type. Fields: `name` (parameter name), `display_name` (name shown in the Keyfactor Command UI), `type` (data type, for example `String`, `Bool` or `MultipleChoice`), `depends_on` (name of the parameter this one depends on), `default_value` (default value), `options` (comma-separated choices for a multiple-choice parameter), and `required_when_has_private_key`, `required_when_on_add`, `required_when_on_remove` and `required_when_on_reenrollment` (whether the parameter is required when the certificate has a private key, on add, on remove and on reenrollment). String fields are empty when Command returns no value. (see [below for nested schema](#nestedatt--store_types--entry_parameters))
 - `id` (String) Numeric ID of the store type (as a string).
 - `import_type` (Number) Import type identifier.
 - `inventory_endpoint` (String) Inventory job endpoint path.
@@ -72,7 +72,7 @@ Read-Only:
 - `password_style` (String) Password style.
 - `power_shell` (Boolean) Whether the store type uses PowerShell.
 - `private_key_allowed` (String) Whether private keys are allowed.
-- `properties` (List of Object) Property definitions for stores of this type. (see [below for nested schema](#nestedatt--store_types--properties))
+- `properties` (List of Object) Custom property definitions for certificate stores of this type (the store-level settings configured on each store). Fields: `name` (property name, the key used in a store's properties), `display_name` (name shown in the Keyfactor Command UI), `type` (data type, for example `String`, `Bool`, `Secret` or `MultipleChoice`), `depends_on` (name of the property this one depends on), `default_value` (default value; for a `MultipleChoice` property this holds the comma-separated choices) and `required` (whether a value is required). String fields are empty when Command returns no value. (see [below for nested schema](#nestedatt--store_types--properties))
 - `server_registration` (Number) Server registration type.
 - `server_required` (Boolean) Whether server credentials are required.
 - `short_name` (String) Short/programmatic name.

@@ -11,6 +11,8 @@
 #      given. The stub must see a client secret and a token that were handed to it on stdin and in a config file
 #      (so the targets really did authenticate) and must never see either in its arguments. The config file must be
 #      mode 600 and gone once the target has finished.
+#   3. host check: scripts/token-url-host-check.sh accepts only the lab's own token host (or an allowlisted one), over
+#      https, for the targets that send the client secret to a token URL read from a Command CA record.
 #
 # Usage: scripts/curl-secrets-selftest.sh      (or: make curl-secrets-selftest)
 # ROOT=<dir> checks another tree (a copy of the repository root) instead of the one this script is in.
@@ -54,9 +56,11 @@ cat > "$work/bin/curl" <<'STUB'
 #!/bin/sh
 # stub curl: record every argument, answer the token request, never touch the network.
 { printf 'ARGV:'; for a in "$@"; do printf ' [%s]' "$a"; done; printf '\n'; } >> "$STUB_ARGV_LOG"
-prev=""; url=""; headers=""
+prev=""; url=""; headers=""; outfile=""; wfmt=""
 for a in "$@"; do
 	[ "$a" = "-i" ] && headers=1
+	[ "$prev" = "-o" ] && outfile="$a"
+	[ "$prev" = "-w" ] && wfmt=1
 	if [ "$prev" = "-K" ]; then
 		if [ "$a" = "-" ]; then
 			cat >> "$STUB_STDIN_LOG"
@@ -70,9 +74,13 @@ for a in "$@"; do
 done
 [ -n "$headers" ] && printf 'HTTP/1.1 200 OK\nAllow: GET\n\n'
 case "$url" in
-	*/token) printf '{"access_token":"%s"}' "$STUB_TOKEN" ;;
-	*) printf '{}' ;;
+	*/token) body=$(printf '{"access_token":"%s"}' "$STUB_TOKEN") ;;
+	*/CertificateAuthority/*) body=${STUB_CA_JSON:-'{}'} ;;
+	*) body='{}' ;;
 esac
+if [ -n "$outfile" ]; then printf '%s' "$body" > "$outfile"; else printf '%s' "$body"; fi
+[ -n "$wfmt" ] && printf '200'
+exit 0
 STUB
 chmod +x "$work/bin/curl"
 
@@ -112,6 +120,57 @@ run_target api-check-cert-key CERT_ID=1
 run_target api-options-application APP_ID=1
 run_target api-list-stores-without-schedule
 run_target api-enroll-pfx-rsa-2048
+
+# api-ca-gateway-trust sends the lab's client secret to the TokenURL of a CA record: only to the lab's own token
+# host (scripts/token-url-host-check.sh), never to one the record names.
+export STUB_CA_JSON='{"HostName":"https://gw.invalid","TokenURL":"https://AUTH.invalid./realms/lab/token","Scope":"s"}'
+run_target api-ca-gateway-trust CA_ID=1
+export STUB_CA_JSON='{"HostName":"https://gw.invalid","TokenURL":"https://auth.invalid@evil.invalid/token","Scope":"s"}'
+: > "$work/argv.log"
+if STUB_ARGV_LOG="$work/argv.log" STUB_STDIN_LOG="$work/stdin.log" STUB_CFG_LOG="$work/cfg.log" STUB_CFG_PATHS="$work/cfg.paths" \
+	STUB_TOKEN="$TOKEN_VALUE" PATH="$work/bin:$PATH" \
+	make --no-print-directory api-ca-gateway-trust CA_ID=1 KEYFACTOR_ENV_FILE="$work/lab.env" > "$work/out.log" 2>&1; then
+	bad "api-ca-gateway-trust: ran with a CA TokenURL on a foreign host"
+elif grep -q 'evil\.invalid' "$work/argv.log"; then
+	bad "api-ca-gateway-trust: contacted the foreign token host"
+elif grep -qF -e "$SECRET" "$work/out.log"; then
+	bad "api-ca-gateway-trust: a credential reached the output"
+elif ! grep -q "is not the lab's token host" "$work/out.log"; then
+	bad "api-ca-gateway-trust: failed, but not by the host check:"; sed 's/^/    /' "$work/out.log" | head -10 >&2
+else
+	note "dynamic: ok  api-ca-gateway-trust refuses a foreign TokenURL"
+fi
+unset STUB_CA_JSON
+
+# ---------------------------------------------------------------------------------------------------------------
+# 3. token URL host check (scripts/token-url-host-check.sh), offline
+# ---------------------------------------------------------------------------------------------------------------
+host_case() {
+	want=$1 url=$2 allow=$3
+	if KEYFACTOR_AUTH_TOKEN_URL=https://Auth.Lab.invalid:8443/realms/lab/protocol/openid-connect/token \
+		KEYFACTOR_TOKEN_URL_HOST_ALLOWLIST="$allow" scripts/token-url-host-check.sh "$url" 2>/dev/null; then got=accept; else got=refuse; fi
+	[ "$got" = "$want" ] || bad "token-url-host-check: expected $want for '$url' (allowlist '$allow'), got $got"
+}
+host_case accept 'https://auth.lab.invalid/realms/other/token' ''
+host_case accept 'https://AUTH.LAB.INVALID.:443/t' ''
+host_case accept 'https://gw.invalid/t' 'x.invalid, GW.invalid'
+host_case refuse 'https://evil.invalid/t' ''
+host_case refuse 'https://auth.lab.invalid@evil.invalid/t' ''
+host_case refuse 'https://auth.lab.invalid.evil.invalid/t' ''
+host_case refuse 'https://evil.invalid#@auth.lab.invalid/t' ''
+host_case refuse 'https://evil.invalid?q=@auth.lab.invalid/t' ''
+host_case refuse 'https://evil.invalid\@auth.lab.invalid/t' ''
+host_case refuse 'http://auth.lab.invalid/t' ''
+host_case refuse 'null' ''
+host_case refuse '' ''
+host_case refuse 'https://evil.invalid/t' 'auth.lab.invalid'
+if KEYFACTOR_AUTH_TOKEN_URL= scripts/token-url-host-check.sh https://auth.lab.invalid/t 2>/dev/null; then
+	bad "token-url-host-check: accepted with KEYFACTOR_AUTH_TOKEN_URL unset"
+fi
+# Both callers must keep the check.
+grep -q 'token-url-host-check.sh "$$TOK"' GNUmakefile || bad "api-ca-gateway-trust no longer runs token-url-host-check.sh"
+grep -q 'token-url-host-check.sh "$$LIVE_TOK"' terraform/ca_secret_probe/GNUmakefile || bad "ca_secret_probe live_env no longer runs token-url-host-check.sh"
+[ "$fail" -eq 0 ] && note "host-check: ok"
 
 if [ "$fail" -ne 0 ]; then
 	echo "curl-secrets-selftest: FAIL" >&2

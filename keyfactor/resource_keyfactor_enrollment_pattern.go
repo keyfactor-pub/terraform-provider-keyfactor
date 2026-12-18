@@ -43,14 +43,14 @@ func enrollmentPatternAlgorithmSchema() map[string]tfsdk.Attribute {
 			Optional:      true,
 			Computed:      true,
 			Description:   "Allowed key bit lengths for this algorithm.",
-			PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
+			PlanModifiers: []tfsdk.AttributePlanModifier{algorithmEntryStateModifier},
 		},
 		"curves": {
 			Type:          types.ListType{ElemType: types.StringType},
 			Optional:      true,
 			Computed:      true,
 			Description:   "Allowed curve names for this algorithm (ECDSA/Ed448/Ed25519 only).",
-			PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
+			PlanModifiers: []tfsdk.AttributePlanModifier{algorithmEntryStateModifier},
 		},
 	}
 }
@@ -357,14 +357,14 @@ For full information on enrollment patterns view the [product documentation](htt
 							Type:          types.StringType,
 							Optional:      true,
 							Computed:      true,
-							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
+							PlanModifiers: []tfsdk.AttributePlanModifier{regexEntryStateModifier},
 						},
 						"case_sensitive": {
 							Description:   "Whether the regex match is case sensitive.",
 							Type:          types.BoolType,
 							Optional:      true,
 							Computed:      true,
-							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
+							PlanModifiers: []tfsdk.AttributePlanModifier{regexEntryStateModifier},
 						},
 					},
 				),
@@ -382,35 +382,35 @@ For full information on enrollment patterns view the [product documentation](htt
 							Type:          types.StringType,
 							Optional:      true,
 							Computed:      true,
-							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
+							PlanModifiers: []tfsdk.AttributePlanModifier{metadataFieldEntryStateModifier},
 						},
 						"validation": {
 							Description:   "Regular expression used to validate values of the metadata field.",
 							Type:          types.StringType,
 							Optional:      true,
 							Computed:      true,
-							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
+							PlanModifiers: []tfsdk.AttributePlanModifier{metadataFieldEntryStateModifier},
 						},
 						"enrollment": {
 							Type:          types.Int64Type,
 							Optional:      true,
 							Computed:      true,
 							Description:   "Enrollment requirement: 0=None, 1=Optional, 2=Required.",
-							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
+							PlanModifiers: []tfsdk.AttributePlanModifier{metadataFieldEntryStateModifier},
 						},
 						"message": {
 							Description:   "Message shown when a value fails the validation regex.",
 							Type:          types.StringType,
 							Optional:      true,
 							Computed:      true,
-							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
+							PlanModifiers: []tfsdk.AttributePlanModifier{metadataFieldEntryStateModifier},
 						},
 						"case_sensitive": {
 							Description:   "Whether the validation regex is case sensitive.",
 							Type:          types.BoolType,
 							Optional:      true,
 							Computed:      true,
-							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
+							PlanModifiers: []tfsdk.AttributePlanModifier{metadataFieldEntryStateModifier},
 						},
 					},
 				),
@@ -1551,6 +1551,177 @@ func (m followsDriverModifier[T]) Modify(ctx context.Context, req tfsdk.ModifyAt
 	}
 }
 
+// sameListEntryStateModifier is the plan modifier for an Optional+Computed
+// attribute nested inside a list-nested attribute (regexes,
+// metadata_fields, policies.*_key_algorithms). It works like
+// tfsdk.UseStateForUnknown(), but only when the list entry it belongs to
+// is the same entry as the prior state entry at that position.
+//
+// tfsdk.UseStateForUnknown() is not safe on these attributes. The framework
+// runs a nested attribute's plan modifiers against the prior state AT THE
+// SAME LIST INDEX. When the practitioner inserts, removes or reorders
+// entries, the prior state entry at index i is a different entry, so an
+// undeclared attribute was planned to another entry's value. Update() never
+// sent that value (it builds the PUT from config), so Command's
+// full-replace PUT stored its own default and Terraform failed the apply
+// with "Provider produced inconsistent result after apply".
+//
+// "Same entry" means every identity attribute (the entry's Required
+// attributes: subject_part+regex, metadata_id, name) is known and equal in
+// config and in prior state at this index. Only then is the prior value
+// carried forward. Update() sends that carried value (see
+// carryPlannedNestedComputedValues), so an attribute that was removed from
+// an unchanged entry keeps its current value, like the other
+// Optional+Computed attributes of this resource. Otherwise the plan stays
+// unknown ("known after apply") and Command's response sets the value.
+//
+// The modifier only replaces an unknown plan. With no change anywhere in the
+// resource the framework does not mark anything unknown, so a no-op plan
+// shows no diff either way.
+type sameListEntryStateModifier struct {
+	identityAttributes []string
+}
+
+var (
+	regexEntryStateModifier         = sameListEntryStateModifier{identityAttributes: []string{"subject_part", "regex"}}
+	metadataFieldEntryStateModifier = sameListEntryStateModifier{identityAttributes: []string{"metadata_id"}}
+	algorithmEntryStateModifier     = sameListEntryStateModifier{identityAttributes: []string{"name"}}
+)
+
+func (m sameListEntryStateModifier) Description(_ context.Context) string {
+	return fmt.Sprintf(
+		"Uses the prior state value when the list entry at this position has the same %s in the configuration and in the prior state; otherwise the value is unknown until apply.",
+		strings.Join(m.identityAttributes, " and "),
+	)
+}
+
+func (m sameListEntryStateModifier) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+
+func (m sameListEntryStateModifier) Modify(ctx context.Context, req tfsdk.ModifyAttributePlanRequest, resp *tfsdk.ModifyAttributePlanResponse) {
+	if req.AttributeState == nil || resp.AttributePlan == nil || req.AttributeConfig == nil {
+		return
+	}
+	if req.AttributeState.IsNull() || req.AttributeState.IsUnknown() {
+		return
+	}
+	if !resp.AttributePlan.IsUnknown() || req.AttributeConfig.IsUnknown() {
+		return
+	}
+	if sameListEntry(ctx, req.Config, req.State, req.AttributePath.ParentPath(), m.identityAttributes) {
+		resp.AttributePlan = req.AttributeState
+	}
+}
+
+// sameListEntry reports whether the list entry at entryPath has the same,
+// known identity attributes in config and in prior state.
+func sameListEntry(ctx context.Context, config tfsdk.Config, state tfsdk.State, entryPath path.Path, identity []string) bool {
+	var configEntry, stateEntry types.Object
+	if d := config.GetAttribute(ctx, entryPath, &configEntry); d.HasError() {
+		return false
+	}
+	if d := state.GetAttribute(ctx, entryPath, &stateEntry); d.HasError() {
+		return false
+	}
+	if configEntry.Null || configEntry.Unknown || stateEntry.Null || stateEntry.Unknown {
+		return false
+	}
+	for _, name := range identity {
+		cv, okC := configEntry.Attrs[name]
+		sv, okS := stateEntry.Attrs[name]
+		if !okC || !okS || cv.IsNull() || cv.IsUnknown() || !cv.Equal(sv) {
+			return false
+		}
+	}
+	return true
+}
+
+// carryPlannedNestedComputedValues copies the planned value of each
+// undeclared Optional+Computed attribute of a regexes, metadata_fields or
+// policies.*_key_algorithms entry into cfg, which Update() decoded from
+// config. sameListEntryStateModifier plans such an attribute to its prior
+// state value; without this copy the PUT would leave it out, Command would
+// store its default, and the result would not match the plan. A planned
+// value that is still unknown is left out of the PUT as before. A list whose
+// planned value cannot be decoded (for example an unknown list) is skipped.
+func carryPlannedNestedComputedValues(ctx context.Context, planned tfsdk.Plan, cfg *KeyfactorEnrollmentPatternState) {
+	if cfg.Regexes != nil {
+		var p []EnrollmentPatternResourceRegex
+		if d := planned.GetAttribute(ctx, path.Root("regexes"), &p); !d.HasError() {
+			mergePlannedRegexes(cfg.Regexes, p)
+		}
+	}
+	if cfg.MetadataFields != nil {
+		var p []EnrollmentPatternResourceMetadataField
+		if d := planned.GetAttribute(ctx, path.Root("metadata_fields"), &p); !d.HasError() {
+			mergePlannedMetadataFields(cfg.MetadataFields, p)
+		}
+	}
+	if cfg.Policies != nil {
+		if cfg.Policies.PrimaryKeyAlgorithms != nil {
+			var p []EnrollmentPatternResourceAlgorithm
+			if d := planned.GetAttribute(ctx, path.Root("policies").AtName("primary_key_algorithms"), &p); !d.HasError() {
+				mergePlannedAlgorithms(cfg.Policies.PrimaryKeyAlgorithms, p)
+			}
+		}
+		if cfg.Policies.AlternativeKeyAlgorithms != nil {
+			var p []EnrollmentPatternResourceAlgorithm
+			if d := planned.GetAttribute(ctx, path.Root("policies").AtName("alternative_key_algorithms"), &p); !d.HasError() {
+				mergePlannedAlgorithms(cfg.Policies.AlternativeKeyAlgorithms, p)
+			}
+		}
+	}
+}
+
+// plannedOverNull returns planned when the config value is null and the
+// planned value is known and non-null; otherwise it returns cfg unchanged.
+func plannedOverNull[T attr.Value](cfg, planned T) T {
+	if cfg.IsNull() && !planned.IsNull() && !planned.IsUnknown() {
+		return planned
+	}
+	return cfg
+}
+
+// mergePlannedRegexes fills cfg's undeclared error/case_sensitive values
+// from the planned entry at the same index, when that entry is the same
+// entry (same subject_part and regex).
+func mergePlannedRegexes(cfg, planned []EnrollmentPatternResourceRegex) {
+	for i := range cfg {
+		if i >= len(planned) || !cfg[i].SubjectPart.Equal(planned[i].SubjectPart) || !cfg[i].Regex.Equal(planned[i].Regex) {
+			continue
+		}
+		cfg[i].Error = plannedOverNull(cfg[i].Error, planned[i].Error)
+		cfg[i].CaseSensitive = plannedOverNull(cfg[i].CaseSensitive, planned[i].CaseSensitive)
+	}
+}
+
+// mergePlannedMetadataFields -- see mergePlannedRegexes; the identity is
+// metadata_id.
+func mergePlannedMetadataFields(cfg, planned []EnrollmentPatternResourceMetadataField) {
+	for i := range cfg {
+		if i >= len(planned) || !cfg[i].MetadataId.Equal(planned[i].MetadataId) {
+			continue
+		}
+		cfg[i].DefaultValue = plannedOverNull(cfg[i].DefaultValue, planned[i].DefaultValue)
+		cfg[i].Validation = plannedOverNull(cfg[i].Validation, planned[i].Validation)
+		cfg[i].Enrollment = plannedOverNull(cfg[i].Enrollment, planned[i].Enrollment)
+		cfg[i].Message = plannedOverNull(cfg[i].Message, planned[i].Message)
+		cfg[i].CaseSensitive = plannedOverNull(cfg[i].CaseSensitive, planned[i].CaseSensitive)
+	}
+}
+
+// mergePlannedAlgorithms -- see mergePlannedRegexes; the identity is name.
+func mergePlannedAlgorithms(cfg, planned []EnrollmentPatternResourceAlgorithm) {
+	for i := range cfg {
+		if i >= len(planned) || !cfg[i].Name.Equal(planned[i].Name) {
+			continue
+		}
+		cfg[i].BitLengths = plannedOverNull(cfg[i].BitLengths, planned[i].BitLengths)
+		cfg[i].Curves = plannedOverNull(cfg[i].Curves, planned[i].Curves)
+	}
+}
+
 // templateDefaultFollowsForceModifier resolves template_default's plan the
 // way tfsdk.UseStateForUnknown() would (prior state value carried forward)
 // EXCEPT when force_template_default is genuinely being invoked this apply
@@ -2595,6 +2766,12 @@ func (r resourceEnrollmentPattern) Update(
 	// Config never populates id -- it's computed-only, never written by a
 	// user -- so always fall back to prior state for it.
 	plan.ID = state.ID
+
+	// Send the planned value of each undeclared nested Optional+Computed
+	// attribute that sameListEntryStateModifier carried forward from prior
+	// state, so Command stores the value the plan promised. See
+	// carryPlannedNestedComputedValues.
+	carryPlannedNestedComputedValues(ctx, request.Plan, &plan)
 
 	// Captured BEFORE preserveUndeclaredEnrollmentPatternFields mutates
 	// plan.EnrollmentFields (when undeclared, it falls back to a fresh

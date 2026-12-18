@@ -364,9 +364,25 @@ func TestUnitEnrollmentPatternNestedComputedAttributesAreAlsoOptional(t *testing
 		t.Fatalf("GetSchema returned diagnostics: %+v", diags)
 	}
 
+	// Exempt (approved change): template, associated_roles and
+	// certificate_authorities are deliberately Computed-only. They are the
+	// read-only objects Command expands from template_id /
+	// associated_role_names / certificate_authority_ids and use
+	// followsDriverModifier, which leaves them Unknown on create and when the
+	// prior value is null. Their guard is now
+	// TestUnitEnrollmentPatternReadOnlyObjectsAreComputedOnly,
+	// TestUnitEnrollmentPatternCreatePlansReadOnlyObjectsUnknown and
+	// TestUnitEnrollmentPatternUpdateFromNullObjectsPlansUnknown
+	// (resource_keyfactor_enrollment_pattern_readonly_objects_unit_test.go).
+	// Every other nested attribute keeps this check.
+	exempt := map[string]bool{"template": true, "associated_roles": true, "certificate_authorities": true}
+
 	for name, a := range schema.Attributes {
 		if a.Attributes == nil {
 			continue // not a nested attribute -- this invariant doesn't apply
+		}
+		if exempt[name] {
+			continue
 		}
 		if a.Computed && !a.Optional {
 			t.Errorf(

@@ -145,7 +145,7 @@ lab-query-oob-check: terraformrc
 	-@$(LAB_ENV) TF_VAR_description_override='$(QUERY_OOB_DESC)' $(MAKE) --no-print-directory apply SUFFIX=$(SUFFIX) > $(QUERY_OOB_OUT)/4-apply.log 2>&1; echo "    apply exit $$?"; grep -nE 'Apply complete|Warning: |Error: |nconsistent' $(QUERY_OOB_OUT)/4-apply.log
 	@$(MAKE) -s --no-print-directory -C $(PROVIDER_ROOT) api-get-raw API_PATH="CertificateCollections/$$(cat $(QUERY_OOB_OUT)/collection-id.txt)" API_JQ='{Id, Name, Description, Content}' KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) 2>/dev/null | tee $(QUERY_OOB_OUT)/4b-api-after-apply.json | jq -c .
 	@echo "==> 5. strict drift-check with the new description"
-	-@$(LAB_ENV) TF_VAR_description_override='$(QUERY_OOB_DESC)' $(drift_check_sh_strict_quiet) > $(QUERY_OOB_OUT)/5-strict.log 2>&1; echo "    strict drift-check exit $$?"; grep -E '^(DRIFT|KNOWN|drift-check)' $(QUERY_OOB_OUT)/5-strict.log | head -20
+	-@$(LAB_ENV) export TF_VAR_description_override='$(QUERY_OOB_DESC)' && $(drift_check_sh_strict_quiet) > $(QUERY_OOB_OUT)/5-strict.log 2>&1; echo "    strict drift-check exit $$?"; grep -E '^(DRIFT|KNOWN|drift-check)' $(QUERY_OOB_OUT)/5-strict.log | head -20
 
 # The strict drift check as one shell group (no leading @), for use after $(LAB_ENV) in a recipe line.
 drift_check_sh_strict_quiet = $(call drift_check_sh,strict,drift-check)

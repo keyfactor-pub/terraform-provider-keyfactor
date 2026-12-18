@@ -105,14 +105,22 @@ func (d dataSourceCertStoreTypesType) GetSchema(_ context.Context) (tfsdk.Schema
 		"discovery_job_type":       {Type: types.StringType, Computed: true, Description: "GUID of the discovery job type."},
 		"enrollment_job_type":      {Type: types.StringType, Computed: true, Description: "GUID of the enrollment job type."},
 		"properties": {
-			Type:        types.ListType{ElemType: types.ObjectType{AttrTypes: certStoreTypePropAttrTypes}},
-			Computed:    true,
-			Description: "Property definitions for stores of this type.",
+			Type:     types.ListType{ElemType: types.ObjectType{AttrTypes: certStoreTypePropAttrTypes}},
+			Computed: true,
+			Description: "Custom property definitions for certificate stores of this type (the store-level settings configured on each store). " +
+				"Fields: `name` (property name, the key used in a store's properties), `display_name` (name shown in the Keyfactor Command UI), " +
+				"`type` (data type, for example `String`, `Bool`, `Secret` or `MultipleChoice`), `depends_on` (name of the property this one depends on), " +
+				"`default_value` (default value; for a `MultipleChoice` property this holds the comma-separated choices) and `required` " +
+				"(whether a value is required). String fields are empty when Command returns no value.",
 		},
 		"entry_parameters": {
-			Type:        types.ListType{ElemType: types.ObjectType{AttrTypes: certStoreTypeEntryParamAttrTypes}},
-			Computed:    true,
-			Description: "Entry parameter definitions for this store type.",
+			Type:     types.ListType{ElemType: types.ObjectType{AttrTypes: certStoreTypeEntryParamAttrTypes}},
+			Computed: true,
+			Description: "Entry parameter definitions for this store type: per-certificate parameters supplied when a certificate is added to, removed from or reenrolled in a store of this type. " +
+				"Fields: `name` (parameter name), `display_name` (name shown in the Keyfactor Command UI), `type` (data type, for example `String`, `Bool` or `MultipleChoice`), " +
+				"`depends_on` (name of the parameter this one depends on), `default_value` (default value), `options` (comma-separated choices for a multiple-choice parameter), " +
+				"and `required_when_has_private_key`, `required_when_on_add`, `required_when_on_remove` and `required_when_on_reenrollment` " +
+				"(whether the parameter is required when the certificate has a private key, on add, on remove and on reenrollment). String fields are empty when Command returns no value.",
 		},
 	}
 

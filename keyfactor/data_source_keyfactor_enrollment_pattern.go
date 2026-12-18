@@ -220,8 +220,13 @@ func (r dataSourceEnrollmentPatternType) GetSchema(_ context.Context) (tfsdk.Sch
 						"friendly_name":        types.StringType,
 					},
 				},
-				Computed:    true,
-				Description: "An object containing information for the template associated with the enrollment pattern.",
+				Computed: true,
+				Description: "An object containing information for the template associated with the enrollment pattern. " +
+					"Fields: `id` (Keyfactor Command ID of the certificate template), `template_name` (display name of the " +
+					"template as defined in the CA, Command's `TemplateName`), `common_name` (short name, or common name, of the " +
+					"template as defined in the CA, Command's `CommonName`), `configuration_tenant` (configuration tenant of the " +
+					"template), `requires_approval` (whether certificate requests for the template require approval) and " +
+					"`friendly_name` (friendly name of the template).",
 			},
 			"template_default": {
 				Type:     types.BoolType,
@@ -255,8 +260,10 @@ func (r dataSourceEnrollmentPatternType) GetSchema(_ context.Context) (tfsdk.Sch
 						},
 					},
 				},
-				Computed:    true,
-				Description: "An array of objects indicating the security roles associated with the enrollment pattern. Only users holding ones of these roles will be able to use the enrollment pattern if UseADPermissions is false.",
+				Computed: true,
+				Description: "An array of objects indicating the security roles associated with the enrollment pattern. " +
+					"Only users holding one of these roles can use the enrollment pattern when `use_ad_permissions` is false. " +
+					"Fields: `id` (Keyfactor Command ID of the security role) and `name` (name of the security role).",
 			},
 			"certificate_authorities": {
 				Type: types.ListType{
@@ -271,7 +278,9 @@ func (r dataSourceEnrollmentPatternType) GetSchema(_ context.Context) (tfsdk.Sch
 				},
 				Computed: true,
 				Description: "An array of objects indicating the certificate authorities to which the enrollment" +
-					" pattern is restricted, if applicable (see the RestrictCAs parameter).",
+					" pattern is restricted, if applicable (see `restrict_cas`). Fields: `id` (Keyfactor Command ID of the" +
+					" certificate authority), `logical_name` (logical name of the CA), `host_name` (host name of the CA) and" +
+					" `configuration_tenant` (configuration tenant of the CA).",
 			},
 			"allowed_enrollment_types": {
 				Type:        types.Int64Type,
@@ -289,8 +298,11 @@ func (r dataSourceEnrollmentPatternType) GetSchema(_ context.Context) (tfsdk.Sch
 						},
 					},
 				},
-				Computed:    true,
-				Description: "An array of objects containing regular expressions specific to an individual enrollment pattern, used to validate the subject data. Regular expressions defined on an enrollment pattern apply to enrollments made with that enrollment pattern only. Regular expressions defined for enrollment patterns take precedence over system-wide regular expressions.",
+				Computed: true,
+				Description: "An array of objects containing regular expressions specific to an individual enrollment pattern, used to validate the subject data. Regular expressions defined on an enrollment pattern apply to enrollments made with that enrollment pattern only. Regular expressions defined for enrollment patterns take precedence over system-wide regular expressions. " +
+					"Fields: `subject_part` (the subject part the regex applies to, for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`), " +
+					"`regex` (regular expression the value of the subject part must match), `error` (error message shown when the " +
+					"value does not match) and `case_sensitive` (whether the match is case sensitive).",
 			},
 			"metadata_fields": {
 				Type: types.ListType{
@@ -305,18 +317,16 @@ func (r dataSourceEnrollmentPatternType) GetSchema(_ context.Context) (tfsdk.Sch
 						},
 					},
 				},
-				Computed:    true,
-				Description: "An array of objects containing metadata field settings specific to an individual enrollment pattern.",
-				MarkdownDescription: `
-An array of objects containing metadata field settings specific to an individual enrollment pattern. These metadata field configurations can override global metadata field configurations in these possible ways:
-
-- Configuration on the metadata field of required, optional or hidden.
-- The default value for the metadata field.
-- A regular expression defined for the field (string fields only) against which entered data will be validated along with its associated message.
-- For fields of data type multiple choice, the list of values that appear in multiple choice dropdowns.
-
-Metadata field settings defined on an enrollment pattern apply to enrollments made with that enrollment pattern only and take precedence over global-level metadata field settings.
-`,
+				Computed: true,
+				Description: "An array of objects containing metadata field settings specific to an individual enrollment pattern. " +
+					"These settings can override the global metadata field configuration: whether the field is required, optional or " +
+					"hidden, its default value, a validation regular expression with its message (string fields only), and, for " +
+					"multiple-choice fields, the values offered in the dropdown. They apply to enrollments made with this enrollment " +
+					"pattern only and take precedence over global-level metadata field settings. Fields: `metadata_id` (ID of the " +
+					"metadata field definition), `default_value` (default value for the metadata field), `validation` (regular " +
+					"expression used to validate values of the field), `enrollment` (enrollment requirement: 0=None, 1=Optional, " +
+					"2=Required), `message` (message shown when a value fails the validation regex) and `case_sensitive` (whether the " +
+					"validation regex is case sensitive).",
 			},
 			"restrict_cas": {
 				Type:        types.BoolType,
@@ -353,8 +363,18 @@ Metadata field settings defined on an enrollment pattern apply to enrollments ma
 						},
 					},
 				},
-				Computed:    true,
-				Description: "An object containing the individual policy settings for the enrollment pattern. Policies defined on an enrollment pattern apply to enrollments made with that enrollment pattern only and take precedence over system-wide policies. For more information about system-wide enrollment pattern policies, see GET Enrollment Patterns Settings.",
+				Computed: true,
+				Description: "An object containing the individual policy settings for the enrollment pattern. Policies defined on an enrollment pattern apply to enrollments made with that enrollment pattern only and take precedence over system-wide policies. For more information about system-wide enrollment pattern policies, see GET Enrollment Patterns Settings. " +
+					"Fields: `allow_key_reuse` (whether certificate key reuse is allowed), `allow_wildcards` (whether wildcard SANs " +
+					"are allowed), `rfc_enforcement` (whether RFC 2818 compliance, requiring a DNS SAN, is enforced), " +
+					"`certificate_owner_role` (certificate owner role: 0=None, 1=Requester, 2=Specified), " +
+					"`default_certificate_owner_role_id` and `default_certificate_owner_role_name` (ID and name of the security role " +
+					"set as the owner of new certificates during import), `default_certificate_owner_override` (whether that default " +
+					"owner role overrides the global setting), `primary_key_algorithms` (primary, required, key algorithm constraints " +
+					"for enrollment) and `alternative_key_algorithms` (alternative, optional, key algorithm constraints for " +
+					"enrollment). Each key algorithm entry has `name` (algorithm name, for example RSA, ECDSA, Ed448 or Ed25519), " +
+					"`bit_lengths` (allowed key bit lengths for the algorithm) and `curves` (allowed curve names, for ECDSA, Ed448 " +
+					"and Ed25519 only).",
 			},
 			"defaults": {
 				Type: types.ListType{
@@ -367,7 +387,9 @@ Metadata field settings defined on an enrollment pattern apply to enrollments ma
 				},
 				Computed: true,
 				Description: "An array of objects containing default subject settings specific to an individual" +
-					" enrollment pattern. Default subjects defined on an enrollment pattern apply to enrollments made with that enrollment pattern only and take precedence over system-wide default subject settings. For more information about system-wide defaults, see GET Enrollment Patterns Settings",
+					" enrollment pattern. Default subjects defined on an enrollment pattern apply to enrollments made with that enrollment pattern only and take precedence over system-wide default subject settings. For more information about system-wide defaults, see GET Enrollment Patterns Settings. " +
+					"Fields: `subject_part` (the subject part the default applies to, for example `CN`, `O`, `OU`, `L`, `ST`, `C` " +
+					"or `E`) and `value` (default value for the subject part).",
 			},
 			"enrollment_fields": {
 				Type: types.ListType{
@@ -387,18 +409,20 @@ Metadata field settings defined on an enrollment pattern apply to enrollments ma
 						},
 					},
 				},
-				Computed:    true,
-				Description: "List of enrollment fields for the enrollment pattern.",
-				MarkdownDescription: `
-A list of objects containing custom enrollment fields. These are configured for each enrollment pattern to allow you to submit custom fields with CSR enrollments and PFX enrollments, supplying custom request attributes to the CA during the enrollment process. This functionality offers benefits such as:
-
-- Preventing users from requesting invalid certificates, based on your specific certificate requirements per enrollment pattern.
-- Providing additional information to the CA with the CSR.
-
-Once created for the enrollment pattern, these values are shown in Keyfactor Command on the PFX and CSR enrollment pages in the Additional Enrollment Fields section. The fields are mandatory during enrollment. The data will appear on the CA / Issued Certificates attribute tab for certificates enrolled with an enrollment pattern configured with Keyfactor Command enrollment fields.
-
-**Note:** These are not metadata fields, so they are not stored in the Keyfactor Command database, but simply passed through to the CA. The CA in turn could, via a gateway or policy module, use this data to perform required actions.
-`,
+				Computed: true,
+				Description: "A list of objects containing custom enrollment fields. These are configured for each enrollment pattern " +
+					"to submit custom fields with CSR and PFX enrollments, supplying custom request attributes to the CA during " +
+					"enrollment, for example to prevent requests for invalid certificates or to give the CA additional information " +
+					"with the CSR. Command shows them on the PFX and CSR enrollment pages in the Additional Enrollment Fields section, " +
+					"where they are mandatory, and the data appears on the CA / Issued Certificates attribute tab for certificates " +
+					"enrolled with the pattern. These are not metadata fields: they are not stored in the Keyfactor Command database " +
+					"but passed through to the CA, which can use them through a gateway or policy module. Fields: `id` (Keyfactor " +
+					"Command ID of the enrollment field), `name` (name of the field), `data_type` (1=String, 2=MultiValue), `options` " +
+					"(allowed values for a multiple-choice field), and `default_value`, `validation`, `enrollment`, `message`, " +
+					"`depends_on`, `depends_on_value` and `hint` (the field's default value, validation expression, enrollment " +
+					"setting, validation message, the field it depends on and the value of that field, and its hint text, as " +
+					"Command reports them). `id` and those last seven fields are null when Command's by-ID response lists no " +
+					"enrollment fields, in which case only the name, data type and options from the pattern listing are available.",
 			},
 		},
 		MarkdownDescription: `

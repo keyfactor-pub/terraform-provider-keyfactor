@@ -227,7 +227,7 @@ func (r dataSourceCertificateType) GetSchema(_ context.Context) (tfsdk.Schema, d
 			"command_request_id": {
 				Type:        types.Int64Type,
 				Computed:    true,
-				Description: "Keyfactor Command request ID.",
+				Description: "ID of the Keyfactor Command certificate request (enrollment request) that issued this certificate, from the certificate record's `CertRequestId`. Null when Command reports no request ID.",
 			},
 			"certificate_id": {
 				Type:        types.Int64Type,

@@ -90,7 +90,7 @@ resource "keyfactor_oauth_security_claim" "api_role_claim" {
 ### Read-Only
 
 - `id` (Number) Internal ID of the OAuth security claim.
-- `provider` (Object) An object mapping of the identity provider associated with the OAuth security claim in Keyfactor (see [below for nested schema](#nestedatt--provider))
+- `provider` (Object) The identity provider associated with the OAuth security claim, as Command reports it (the provider whose authentication scheme is `provider_authentication_scheme`). Fields: `id` (Keyfactor Command ID of the identity provider, a GUID), `authentication_scheme` (authentication scheme of the identity provider, for example `System`) and `display_name` (display name of the identity provider). (see [below for nested schema](#nestedatt--provider))
 
 <a id="nestedatt--provider"></a>
 ### Nested Schema for `provider`

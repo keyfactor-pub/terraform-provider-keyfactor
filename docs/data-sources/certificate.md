@@ -79,7 +79,7 @@ data "keyfactor_certificate" "cert_wo_pass_id" {
 - `certificate_id` (Number) Keyfactor Command certificate ID.
 - `certificate_pem` (String) PEM formatted certificate
 - `certificate_template` (String) Short name of the certificate template the certificate was issued from. Ex: Server Authentication
-- `command_request_id` (Number) Keyfactor Command request ID.
+- `command_request_id` (Number) ID of the Keyfactor Command certificate request (enrollment request) that issued this certificate, from the certificate record's `CertRequestId`. Null when Command reports no request ID.
 - `common_name` (String) Subject common name (CN) of the certificate.
 - `country` (String) Subject country of the certificate
 - `csr` (String, Deprecated) Deprecated: this attribute is always null. Keyfactor Command does not return the certificate signing request (CSR) when a certificate is looked up, so the provider has nothing to populate it with.

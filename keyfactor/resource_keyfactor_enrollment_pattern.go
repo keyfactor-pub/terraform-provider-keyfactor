@@ -211,13 +211,13 @@ For full information on enrollment patterns view the [product documentation](htt
 			"template": {
 				Optional:      true,
 				Computed:      true,
-				Description:   "The certificate template associated with the enrollment pattern (computed mirror of `template_id`; do not set this attribute).",
+				Description:   "Read-only in practice: the certificate template Command reports for the enrollment pattern, refreshed from Command on every read. Set `template_id` to choose the template and leave this attribute out of configuration. It is declared Optional only so that a new pattern plans it as known after apply. The provider never sends it to Command, and Terraform rejects a value for any of its nested attributes, which are read-only.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 				Attributes: tfsdk.SingleNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"id":                   {Type: types.Int64Type, Computed: true, Description: "Keyfactor Command ID of the certificate template."},
-						"template_name":        {Type: types.StringType, Computed: true, Description: "Short name of the certificate template."},
-						"common_name":          {Type: types.StringType, Computed: true, Description: "Common name of the certificate template as defined in the CA."},
+						"template_name":        {Type: types.StringType, Computed: true, Description: "Display name of the certificate template as defined in the CA (Command's `TemplateName`)."},
+						"common_name":          {Type: types.StringType, Computed: true, Description: "Short name (common name) of the certificate template as defined in the CA (Command's `CommonName`)."},
 						"configuration_tenant": {Type: types.StringType, Computed: true, Description: "Configuration tenant of the certificate template."},
 						"requires_approval":    {Type: types.BoolType, Computed: true, Description: "Whether certificate requests for the template require approval."},
 						"friendly_name":        {Type: types.StringType, Computed: true, Description: "Friendly name of the certificate template."},
@@ -267,7 +267,7 @@ For full information on enrollment patterns view the [product documentation](htt
 			"associated_roles": {
 				Optional:    true,
 				Computed:    true,
-				Description: "The security roles associated with the enrollment pattern (computed mirror of `associated_role_names`; do not set this attribute).",
+				Description: "Read-only in practice: the security roles (ID and name) Command reports for the enrollment pattern, refreshed from Command on every read. Set `associated_role_names` (or use `keyfactor_enrollment_pattern_role_binding`) to manage roles and leave this attribute out of configuration. It is declared Optional only so that a new pattern plans it as known after apply. The provider never sends it to Command, and Terraform rejects a value for any of its nested attributes, which are read-only.",
 				// followsDriverModifier, not
 				// tfsdk.UseStateForUnknown(): this mirror must NOT be pinned
 				// to its stale prior membership when associated_role_names
@@ -305,7 +305,7 @@ For full information on enrollment patterns view the [product documentation](htt
 			"certificate_authorities": {
 				Optional:    true,
 				Computed:    true,
-				Description: "The certificate authorities to which the enrollment pattern is restricted (computed mirror of `certificate_authority_ids`; do not set this attribute).",
+				Description: "Read-only in practice: the certificate authorities Command reports the enrollment pattern is restricted to, refreshed from Command on every read. Set `certificate_authority_ids` (with `restrict_cas = true`) to manage them and leave this attribute out of configuration. It is declared Optional only so that a new pattern plans it as known after apply. The provider never sends it to Command, and Terraform rejects a value for any of its nested attributes, which are read-only.",
 				// followsDriverModifier -- see
 				// the identical rationale on associated_roles above,
 				// mirrored here for certificate_authority_ids. T is

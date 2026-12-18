@@ -50,7 +50,7 @@ output "existing_claim" {
 
 - `description` (String) A string containing the description of the OAuth security claim in Keyfactor
 - `id` (Number) Internal ID of the claim.
-- `provider` (Object) An object containing the provider of the OAuth security claim in Keyfactor (see [below for nested schema](#nestedatt--provider))
+- `provider` (Object) The identity provider associated with the OAuth security claim, as Command reports it. Fields: `id` (Keyfactor Command ID of the identity provider, a GUID), `authentication_scheme` (authentication scheme of the identity provider, for example `System`) and `display_name` (display name of the identity provider). (see [below for nested schema](#nestedatt--provider))
 
 <a id="nestedatt--provider"></a>
 ### Nested Schema for `provider`

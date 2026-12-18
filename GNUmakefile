@@ -1549,6 +1549,21 @@ api-list-enrollment-patterns:
 		-H "x-keyfactor-api-version: 1" \
 		-K "$$KFAUTH" | jq .
 
+## lab-leftovers-ep: List enrollment patterns and security roles whose names
+## start with tf-demo, tf-int, "Demo Pattern" or EnrollmentPatternDemo (test and
+## enrollment_pattern_demo leftovers). Read-only.
+## Usage: make lab-leftovers-ep KEYFACTOR_ENV_FILE=~/.env_<lab>
+lab-leftovers-ep:
+	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
+	echo "Enrollment patterns:" && \
+	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/EnrollmentPatterns?ReturnLimit=1000" \
+		-H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 1" \
+		-K "$$KFAUTH" | jq -r '[.[] | select(.Name | test("^tf-(demo|int)|^Demo Pattern|^EnrollmentPatternDemo"; "i"))] | "  count=\(length)", (.[] | "  \(.Id) \(.Name)")' && \
+	echo "Security roles:" && \
+	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/Security/Roles?ReturnLimit=1000" \
+		-H "x-keyfactor-requested-with: APIClient" -H "x-keyfactor-api-version: 2" \
+		-K "$$KFAUTH" | jq -r '[.[] | select(.Name | test("^tf-(demo|int)|^Demo Pattern|^EnrollmentPatternDemo"; "i"))] | "  count=\(length)", (.[] | "  \(.Id) \(.Name)")'
+
 api-get-enrollment-pattern:
 	@if [ -z "$(EP_ID)" ]; then echo "Usage: make api-get-enrollment-pattern EP_ID=<id>"; exit 1; fi
 	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
@@ -1780,7 +1795,7 @@ api-get-cert-store:
 		-K "$$KFAUTH" | jq .
 
 .PHONY: release-harness release-harness-dev build release install test testacc testunit testunit-record testunit-record-one testunit-record-csr testunit-record-cert-import testunit-record-keytypes testunit-record-keytypes-pfx testunit-record-keytypes-csr testunit-record-application testunit-record-pam-provider testunit-record-pam-provider-type testunit-record-security-identity testunit-record-security-role testunit-record-cert-store-type testunit-record-cert-store-types testunit-record-cert-store-ds-guid testunit-record-agent-ds testunit-record-permission-set testunit-record-oauth-claim testunit-record-oauth-role testunit-record-oauth-role-ds testunit-record-oauth-role-claim-assoc testunit-record-enrollment-pattern testunit-record-application-schedules testunit-record-cert-authority testunit-record-cert-template testunit-record-cert-deploy testunit-record-template-role-binding testunit-record-template-role-binding-import testunit-record-cert-store-import testunit-record-oauth-role-import testunit-record-oauth-role-claim-assoc-import testunit-record-oauth-role-claim-assoc-multi testunit-record-oauth-role-nil testunit-record-oauth-claim-nil testunit-record-all testunit-check testunit-regenerate-synthetic testunit-ca testint testint-check testint-run testint-debug testint-debug-run testint-deploy-regression api-probe-mgmt-job-schedule api-probe-store-schedule-cause api-probe-store-create-cause api-probe-removal-methods api-list-stores-without-schedule testint-pam testint-ca testint-template testint-keytypes-pfx testint-keytypes-csr testint-oauth-access-token testint-ca-snapshot testint-ca-diff testall lint check vet fmtcheck fmt tag setversion vendor vendor-dev showlines api-list-applications api-list-cas api-get-ca api-list-cas-short api-update-ca api-ca-schema-diff api-ca-gap-fields api-get-application api-create-application api-update-application api-delete-application api-options-application api-list-pam-providers api-get-pam-provider api-delete-pam-provider api-list-pam-provider-types api-get-pam-provider-type api-delete-pam-provider-type api-list-templates api-get-template api-update-template api-list-certs api-get-cert api-download-cert api-inspect-cert-download api-recover-cert api-recover-cert-pfx api-inspect-cert-recover-pfx api-recover-cert-pem api-list-enrollment-patterns api-get-enrollment-pattern api-enroll-pfx-rsa api-enroll-pfx-rsa-2048 api-enroll-pfx-rsa-3072 api-enroll-pfx-rsa-4096 api-enroll-pfx-rsa-8192 api-enroll-pfx-ecc-p256 api-enroll-pfx-ecc-p384 api-enroll-pfx-ecc-p521 api-enroll-pfx-ecc-p256-both api-enroll-pfx-ecc-p384-both api-enroll-pfx-ecc-p521-both api-enroll-pfx-ecc-curve api-enroll-pfx-ecc-keylen api-enroll-pfx-ecc-nokey api-enroll-pfx-ed25519 api-enroll-pfx-ed448 api-enroll-pfx-ed25519-tmpl api-enroll-pfx-ed448-tmpl api-enroll-pfx-ed25519-both api-enroll-pfx-ed448-both api-enroll-pfx-ed25519-altkey api-enroll-pfx-ed448-altkey api-enroll-pfx-ed25519-255 api-enroll-pfx-ed25519-256 api-enroll-pfx-ed448-448 api-enroll-pfx-ed25519-v1 api-enroll-pfx-ed448-v1 api-check-cert-key api-list-agents
-.PHONY: testunit-repro-ep-readonly-objects tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate curl-secrets-selftest
+.PHONY: testunit-repro-ep-readonly-objects lab-leftovers-ep tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate curl-secrets-selftest
 
 
 # ===========================================================================

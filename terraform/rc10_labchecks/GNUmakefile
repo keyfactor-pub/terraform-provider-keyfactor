@@ -4,7 +4,7 @@
 ## Every scenario has its own Terraform state in a subdirectory:
 ##   keypw/         check A: key_password convergence (PFX enrollment, certificate_format = PFX; see keypw/main.tf)
 ##   cert404/       cert 404: certificate deleted outside Terraform, with and without collection_id
-##   ep_nested/     check B: enrollment pattern nested lists (var.step 1..5, see main.tf)
+##   ep_nested/     check B: enrollment pattern nested lists (steps/step1..5.tf, see main.tf)
 ##   deploy_store/  check F: throwaway K8S JKS store (own state)
 ##   deploy_gone/   check F: certificate + deployment to that store
 ##
@@ -87,6 +87,12 @@ scn-output: scn-check
 scn-state-list: scn-check
 	@$(LAB_ENV) $(UNSET_BASIC) $(STF) state list
 
+## scn-state-rm: terraform state rm ADDR in SCN (for an object already gone from Command)
+ADDR ?=
+scn-state-rm: scn-check
+	@test -n "$(ADDR)" || { echo "ADDR=<resource address> required"; exit 1; }
+	@$(LAB_ENV) $(UNSET_BASIC) $(STF) state rm $(ADDR)
+
 ## scn-drift-strict: strict drift-check (terraform/drift-check.sh) of a plan in SCN
 scn-drift-strict: scn-check
 	@echo "==> $(SCN) strict drift-check [$(STEP)] $(ARGS)"
@@ -138,6 +144,12 @@ check-cert404:
 # ---------------------------------------------------------------------------
 # Check B: enrollment pattern nested lists
 # ---------------------------------------------------------------------------
+EP_API_JQ = {Regexes, MetadataFields, PrimaryKeyAlgorithms: .Policies.PrimaryKeyAlgorithms}
+
+## ep-step: copy ep_nested/steps/step$(STEP_N).tf to ep_nested/pattern.tf (the step the next apply/plan uses)
+ep-step:
+	@test -f $(CURDIR)/ep_nested/steps/step$(STEP_N).tf && cp $(CURDIR)/ep_nested/steps/step$(STEP_N).tf $(CURDIR)/ep_nested/pattern.tf && echo "==> ep_nested: step $(STEP_N)"
+
 ep-id:
 	@$(MAKE) -s --no-print-directory scn-output SCN=ep_nested | jq -r '.pattern_id.value'
 
@@ -145,21 +157,23 @@ ep-id:
 check-ep-nested:
 	@$(MAKE) --no-print-directory scn-init SCN=ep_nested
 	@for s in 1 2 3 4 5; do \
-	   $(MAKE) --no-print-directory scn-apply SCN=ep_nested STEP=$$s-apply ARGS="-var step=$$s"; \
-	   $(MAKE) --no-print-directory scn-plan  SCN=ep_nested STEP=$$s-plan  ARGS="-var step=$$s -detailed-exitcode"; \
+	   $(MAKE) --no-print-directory ep-step STEP_N=$$s; \
+	   $(MAKE) --no-print-directory scn-apply SCN=ep_nested STEP=$$s-apply; \
+	   $(MAKE) --no-print-directory scn-plan  SCN=ep_nested STEP=$$s-plan  ARGS=-detailed-exitcode; \
+	   EP=$$($(MAKE) -s --no-print-directory ep-id); $(ROOT_MAKE) api-get-raw API_PATH="EnrollmentPatterns/$$EP" API_JQ="$(EP_API_JQ)" 2>/dev/null > $(OUT)/ep_nested-api-step$$s.json; \
 	 done; true
 	@EP=$$($(MAKE) -s --no-print-directory ep-id) && echo "$$EP" > $(OUT)/ep_nested-id.txt && \
 	 $(ROOT_MAKE) api-get-raw API_PATH="EnrollmentPatterns/$$EP" API_JQ='{Regexes, MetadataFields, PrimaryKeyAlgorithms: .Policies.PrimaryKeyAlgorithms}' 2>/dev/null > $(OUT)/ep_nested-api-after-step5.json; \
 	 echo "==> API after step 5, CN regex entry:"; jq -c '.Regexes[] | select(.SubjectPart=="CN")' $(OUT)/ep_nested-api-after-step5.json
 	@EP=$$(cat $(OUT)/ep_nested-id.txt) && \
 	 $(LAB_ENV) $(UNSET_BASIC) $(TF) -chdir=$(CURDIR)/ep_nested state rm keyfactor_enrollment_pattern.nested > $(OUT)/ep_nested-6-state-rm.log 2>&1 && \
-	 $(LAB_ENV) $(UNSET_BASIC) $(TF) -chdir=$(CURDIR)/ep_nested import -input=false -no-color -var step=5 keyfactor_enrollment_pattern.nested "$$EP" > $(OUT)/ep_nested-7-import.log 2>&1; \
+	 $(LAB_ENV) $(UNSET_BASIC) $(TF) -chdir=$(CURDIR)/ep_nested import -input=false -no-color keyfactor_enrollment_pattern.nested "$$EP" > $(OUT)/ep_nested-7-import.log 2>&1; \
 	 echo "==> import exit $$?"; $(call summary,$(OUT)/ep_nested-7-import.log); grep -n 'Import successful' $(OUT)/ep_nested-7-import.log || true
-	-@$(MAKE) --no-print-directory scn-plan SCN=ep_nested STEP=8-post-import-plan ARGS='-var step=5'
-	-@$(MAKE) --no-print-directory scn-drift-strict SCN=ep_nested STEP=9-strict-drift ARGS='-var step=5'
+	-@$(MAKE) --no-print-directory scn-plan SCN=ep_nested STEP=8-post-import-plan 
+	-@$(MAKE) --no-print-directory scn-drift-strict SCN=ep_nested STEP=9-strict-drift 
 
 check-ep-nested-destroy:
-	@$(MAKE) --no-print-directory scn-destroy SCN=ep_nested STEP=10-destroy ARGS='-var step=5'
+	@$(MAKE) --no-print-directory scn-destroy SCN=ep_nested STEP=10-destroy 
 
 # ---------------------------------------------------------------------------
 # Check F: deployment whose store was deleted outside Terraform
@@ -208,12 +222,27 @@ AUTH_CA_ENV = export KEYFACTOR_SKIP_VERIFY=false KEYFACTOR_AUTH_CA_CERT=$(LAB_CA
 
 ## check-auth-ca: ep_nested plan (its data source reads the lab at plan time) with only KEYFACTOR_AUTH_CA_CERT; then with SSL_CERT_FILE missing
 check-auth-ca: lab-ca-pem
+	@test -f $(CURDIR)/ep_nested/pattern.tf || $(MAKE) --no-print-directory ep-step STEP_N=1
 	@$(MAKE) --no-print-directory scn-init SCN=ep_nested
 	@echo "==> E1: KEYFACTOR_AUTH_CA_CERT only, skip_verify=false"
 	-@$(LAB_ENV) $(AUTH_CA_ENV) $(UNSET_BASIC) env | grep -cE '^KEYFACTOR_(CA_CERT|SKIP_VERIFY=true)' | sed 's/^/    KEYFACTOR_CA_CERT or skip_verify=true set: /'
 	-@$(LAB_ENV) $(AUTH_CA_ENV) $(UNSET_BASIC) $(TF) -chdir=$(CURDIR)/ep_nested plan -input=false -no-color -refresh=true > $(OUT)/auth_ca-1-plan.log 2>&1; echo "    plan exit $$?"; $(call summary,$(OUT)/auth_ca-1-plan.log)
 	@echo "==> E2: same, SSL_CERT_FILE=/nonexistent/rc10-no-such-bundle.pem"
 	-@$(LAB_ENV) $(AUTH_CA_ENV) export SSL_CERT_FILE=/nonexistent/rc10-no-such-bundle.pem && $(UNSET_BASIC) $(TF) -chdir=$(CURDIR)/ep_nested plan -input=false -no-color > $(OUT)/auth_ca-2-plan-no-roots.log 2>&1; echo "    plan exit $$?"; $(call summary,$(OUT)/auth_ca-2-plan-no-roots.log)
+
+# ---------------------------------------------------------------------------
+# Check G: api-ca-gateway-trust with skip-verify (the env file as is) and with TLS verified against the lab CA
+# (a mode-600 copy of the env file with KEYFACTOR_SKIP_VERIFY=false and KEYFACTOR_CA_CERT=LAB_CA_PEM, removed after)
+# ---------------------------------------------------------------------------
+GW_CA_ID ?=
+## check-gateway-trust: root api-ca-gateway-trust CA_ID=GW_CA_ID, skip-verify and verified
+check-gateway-trust: lab-ca-pem
+	@if [ -z "$(GW_CA_ID)" ]; then echo "Usage: make check-gateway-trust GW_CA_ID=<id> KEYFACTOR_ENV_FILE=..."; exit 1; fi
+	@echo "==> G1: env file as is (KEYFACTOR_SKIP_VERIFY=$$(. $(KEYFACTOR_ENV_FILE); echo $${KEYFACTOR_SKIP_VERIFY:-unset}))"
+	-@$(ROOT_MAKE) api-ca-gateway-trust CA_ID=$(GW_CA_ID) > $(OUT)/gateway-trust-skipverify.log 2>&1; echo "    exit $$?"; cut -c1-200 $(OUT)/gateway-trust-skipverify.log
+	@echo "==> G2: TLS verified (KEYFACTOR_SKIP_VERIFY=false, KEYFACTOR_CA_CERT=lab CA)"
+	-@umask 077; V=$(OUT)/env-verified; grep -vE '^(export )?KEYFACTOR_(SKIP_VERIFY|CA_CERT)=' $(KEYFACTOR_ENV_FILE) > $$V; printf 'KEYFACTOR_SKIP_VERIFY=false\nKEYFACTOR_CA_CERT=%s\n' "$(LAB_CA_PEM)" >> $$V; \
+	 $(MAKE) -s --no-print-directory -C $(PROVIDER_ROOT) api-ca-gateway-trust CA_ID=$(GW_CA_ID) KEYFACTOR_ENV_FILE=$$V > $(OUT)/gateway-trust-verified.log 2>&1; echo "    exit $$?"; rm -f $$V; cut -c1-200 $(OUT)/gateway-trust-verified.log
 
 # ---------------------------------------------------------------------------
 # Leftovers: tf-named stores, rc10 patterns/roles/collections/certificates
@@ -224,4 +253,4 @@ leftovers:
 	@echo "roles (tf-/EnrollmentPatternDemo):"; $(ROOT_MAKE) api-get-raw API_PATH='Security/Roles?ReturnLimit=1000' API_JQ='[.[] | select(.Name|test("^tf-|EnrollmentPatternDemo";"i")) | {Id, Name}]' 2>/dev/null | jq -c '.[]'; true
 	@echo "collections ($(RUN_ID)/Demo Collection):"; $(ROOT_MAKE) api-get-raw API_PATH='CertificateCollections' API_JQ='[.[] | select(.Name|test("$(RUN_ID)|^Demo Collection";"i")) | {Id, Name}]' 2>/dev/null | jq -c '.[]'; true
 
-.PHONY: scn-check scn-init scn-plan scn-apply scn-destroy scn-output scn-state-list scn-drift-strict check-keypw check-keypw-destroy cert404-ids check-cert404 ep-id check-ep-nested check-ep-nested-destroy check-deploy-gone check-deploy-gone-cleanup lab-ca-pem check-auth-ca leftovers
+.PHONY: scn-state-rm check-gateway-trust ep-step scn-check scn-init scn-plan scn-apply scn-destroy scn-output scn-state-list scn-drift-strict check-keypw check-keypw-destroy cert404-ids check-cert404 ep-id check-ep-nested check-ep-nested-destroy check-deploy-gone check-deploy-gone-cleanup lab-ca-pem check-auth-ca leftovers

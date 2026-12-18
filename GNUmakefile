@@ -1105,6 +1105,28 @@ api-ca-secret-shape:
 	@$(MAKE) --no-print-directory api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) | \
 	  jq -c '{LogicalName, secrets: ({ExplicitPassword, AuthCertificate, AuthCertificatePassword, ClientSecret} | with_entries(.value |= ({present: (. != null), type: type} + (if type == "object" then {keys: keys, secret_value_present: (has("SecretValue") and .SecretValue != null), secret_value_masked: ((.SecretValue // "") | tostring | test("^\\*+$$"))} elif type == "string" then {masked: test("^\\*+$$"), empty: (. == "")} else {} end))))}'
 
+## api-snapshot-cas: READ-ONLY. Write a normalized snapshot of every CA of a lab to OUT (one JSON array sorted by Id, keys
+##   sorted), to diff before and after a run that must leave the lab's CAs as they were. The write-only secret fields
+##   (ExplicitPassword, AuthCertificatePassword, ClientSecret) are reduced to their shape (present, type, key names,
+##   masked) and every SecretValue is dropped, so the file holds no credential; AuthCertificate keeps its metadata
+##   (Thumbprint, ...), which is what changes when a certificate is replaced. Prints the CA count and the file's sha256.
+## Usage: make api-snapshot-cas OUT=<file> KEYFACTOR_ENV_FILE=~/.env_<lab>
+##        diff <before> <after>      (no output means the CAs are as they were)
+api-snapshot-cas:
+	@if [ -z "$(OUT)" ]; then echo "Usage: make api-snapshot-cas OUT=<file> KEYFACTOR_ENV_FILE=~/.env_<lab>"; exit 1; fi
+	@IDS=$$($(MAKE) --no-print-directory api-list-cas KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) | jq -r '.[].Id') && \
+	 test -n "$$IDS" || { echo "api-snapshot-cas: no CA ids returned"; exit 1; }; \
+	 TMP=$$(mktemp) && chmod 600 "$$TMP" && \
+	 for id in $$IDS; do \
+	   $(MAKE) --no-print-directory api-get-ca CA_ID=$$id KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) | jq -c ' \
+	     def shape: if . == null then null else {present: true, type: type, keys: (if type == "object" then keys else null end), \
+	       masked: ((if type == "object" then (.SecretValue // "") else . end) | tostring | test("^\\*+$$"))} end; \
+	     .ExplicitPassword |= shape | .AuthCertificatePassword |= shape | .ClientSecret |= shape | \
+	     del(.. | .SecretValue?)' >> "$$TMP" || { rm -f "$$TMP"; echo "api-snapshot-cas: GET of CA $$id failed"; exit 1; }; \
+	 done && \
+	 jq -s -S 'sort_by(.Id)' "$$TMP" > "$(OUT)" && rm -f "$$TMP" && chmod 600 "$(OUT)" && \
+	 echo "snapshot: $$(jq length "$(OUT)") CAs -> $(OUT) (sha256 $$(shasum -a 256 "$(OUT)" | cut -c1-12))"
+
 api-list-cas-short:
 	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
 	curl -sk "https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateAuthority" \

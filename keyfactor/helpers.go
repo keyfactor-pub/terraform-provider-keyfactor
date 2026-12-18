@@ -2072,6 +2072,18 @@ var updateStoreResponseCredentialPropertyKeys = map[string]bool{
 // copy of resp is made; the caller's original response (with real
 // credential values) is untouched and still used to build Terraform state.
 func redactUpdateStoreResponseForLogging(resp *api.UpdateStoreResponse) (*api.UpdateStoreResponse, error) {
+	return redactUpdateStoreResponseForLoggingWithSecretNames(resp, nil)
+}
+
+// redactUpdateStoreResponseForLoggingWithSecretNames is redactUpdateStoreResponseForLogging that also redacts the
+// store type's own Secret properties (secretNames, from secretStorePropertyNames), which a property set through
+// `properties` can be (GH-158), and, whatever its name, any property whose value carries a SecretValue (the form
+// Command takes and may echo for a Secret property, as an object or as a JSON string). The fixed
+// updateStoreResponseCredentialPropertyKeys allowlist alone missed both.
+func redactUpdateStoreResponseForLoggingWithSecretNames(
+	resp *api.UpdateStoreResponse,
+	secretNames map[string]bool,
+) (*api.UpdateStoreResponse, error) {
 	if resp == nil {
 		return nil, nil
 	}
@@ -2089,7 +2101,7 @@ func redactUpdateStoreResponseForLogging(resp *api.UpdateStoreResponse) (*api.Up
 
 	redactedAny := false
 	for key := range properties {
-		if updateStoreResponseCredentialPropertyKeys[key] {
+		if updateStoreResponseCredentialPropertyKeys[key] || secretNames[key] || carriesSecretValue(properties[key], maxSecretValueSearchDepth) {
 			properties[key] = redactedSecretLogPlaceholder
 			redactedAny = true
 		}
@@ -2105,6 +2117,44 @@ func redactUpdateStoreResponseForLogging(resp *api.UpdateStoreResponse) (*api.Up
 	redacted.PropertiesString = redactedPropertiesStr
 
 	return &redacted, nil
+}
+
+// maxSecretValueSearchDepth bounds how deep carriesSecretValue looks into nested objects, arrays and
+// JSON-encoded strings.
+const maxSecretValueSearchDepth = 8
+
+// carriesSecretValue reports whether a decoded store property value holds a SecretValue: an object with a
+// "SecretValue" key (any letter case) at any depth, including {"value":{"SecretValue":...}}, or a string that is
+// such an object encoded as JSON.
+func carriesSecretValue(v interface{}, depth int) bool {
+	if depth <= 0 {
+		return false
+	}
+	switch t := v.(type) {
+	case map[string]interface{}:
+		for k, inner := range t {
+			if strings.EqualFold(k, "SecretValue") || carriesSecretValue(inner, depth-1) {
+				return true
+			}
+		}
+	case []interface{}:
+		for _, inner := range t {
+			if carriesSecretValue(inner, depth-1) {
+				return true
+			}
+		}
+	case string:
+		trimmed := strings.TrimSpace(t)
+		if !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[") {
+			return false
+		}
+		var decoded interface{}
+		if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil {
+			return false
+		}
+		return carriesSecretValue(decoded, depth-1)
+	}
+	return false
 }
 
 // certificatesOrphanSearchPageSize is the page size requested on each call

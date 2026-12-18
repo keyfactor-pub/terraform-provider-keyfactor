@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -73,7 +74,7 @@ func (r resourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Schema
 			"properties": {
 				Type:        types.MapType{ElemType: types.StringType},
 				Optional:    true,
-				Description: "Certificate properties specific to certificate store type configured as key-value pairs. NOTE: Special properties `ServerUsername` and `ServerPassword` are required for some store types and should not be declared in this attribute and have their own dedicated values. A property that the store type defines with type `Secret` is sent to Command as a secret value; the string is not interpreted, and a Command PAM provider reference is not supported in it. See store type documentation for more information.",
+				Description: "Certificate properties specific to certificate store type configured as key-value pairs. NOTE: Special properties `ServerUsername` and `ServerPassword` are required for some store types and should not be declared in this attribute and have their own dedicated values. A property that the store type defines with type `Secret` is sent to Command as a secret value; the string is not interpreted, and a Command PAM provider reference is not supported in it. This attribute is not sensitive: the value of a `Secret` property set here appears in plan output and is stored in plain text in the Terraform state, and the provider warns at apply when a `Secret` property is set. Passing the value from a variable marked `sensitive = true` keeps it out of the plan diff display, but not out of the state, so protect the state accordingly. Set `ServerPassword` through `server_password`, which is sensitive, and `ServerUsername` through `server_username`. See store type documentation for more information.",
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"agent_identifier": {
@@ -313,6 +314,7 @@ func (r resourceCertificateStore) Create(
 	// Secret properties (the store type's Secret-typed properties and the server_username / server_password
 	// attributes) are sent as {"value":{"SecretValue":"..."}}, see buildStoreProperties (GH-158).
 	propsInterface := buildStoreProperties(plan, properties, csType)
+	response.Diagnostics.Append(secretStorePropertyWarning(properties, csType)...)
 
 	schedule, err := createInventorySchedule(plan.InventorySchedule.Value) // TODO: Implement inventory schedule
 	if err != nil {
@@ -699,6 +701,7 @@ func (r resourceCertificateStore) Update(
 	// attributes) are sent as {"value":{"SecretValue":"..."}}, see buildStoreProperties (GH-158). Create calls
 	// the same helper.
 	properties := buildStoreProperties(plan, existingProperties, csType)
+	response.Diagnostics.Append(secretStorePropertyWarning(existingProperties, csType)...)
 
 	propertiesStr, psErr := mapToEscapedJSONString(properties)
 	if psErr != nil {
@@ -793,7 +796,7 @@ func (r resourceCertificateStore) Update(
 	// Command by this point, so a failure to redact for logging purposes
 	// must NOT abort the rest of Update (which still needs to persist state)
 	// -- it only means this one Trace line is skipped.
-	if redactedUpdateResponse, redactRespErr := redactUpdateStoreResponseForLogging(updateResponse); redactRespErr != nil {
+	if redactedUpdateResponse, redactRespErr := redactUpdateStoreResponseForLoggingWithSecretNames(updateResponse, secretStorePropertyNames(csType)); redactRespErr != nil {
 		tflog.Warn(ctx, fmt.Sprintf("Could not redact UpdateStoreResponse for logging, omitting response log entry: %s", redactRespErr.Error()))
 	} else {
 		tflog.Trace(ctx, fmt.Sprintf("UpdateStoreResponse: %v", *redactedUpdateResponse))
@@ -1264,6 +1267,43 @@ func secretStorePropertyNames(csType *api.CertificateStoreType) map[string]bool 
 		}
 	}
 	return names
+}
+
+// secretStorePropertyWarning returns a warning when the `properties` attribute sets a property that the store type
+// defines as Secret. `properties` is not a sensitive attribute, so such a value appears in plan output and is
+// stored in plain text in the state. Only the property names are reported, never a value. It is raised at apply
+// (Create and Update), which is where the provider already reads the store type's property definitions: doing the
+// lookup at plan time would add a Command API call to every plan of every certificate store.
+func secretStorePropertyWarning(configured map[string]string, csType *api.CertificateStoreType) diag.Diagnostics {
+	var diags diag.Diagnostics
+	secretNames := secretStorePropertyNames(csType)
+	var keys []string
+	for k := range configured {
+		if secretNames[k] {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return diags
+	}
+	sort.Strings(keys)
+	storeType := ""
+	if csType != nil {
+		storeType = csType.ShortName
+	}
+	diags.AddWarning(
+		"Secret store properties are not sensitive in `properties`",
+		fmt.Sprintf(
+			"The `properties` attribute sets %s, which store type %q defines as Secret. `properties` is not a "+
+				"sensitive attribute, so these values appear in plan output and are stored in plain text in the "+
+				"Terraform state. Passing them from a variable marked `sensitive = true` keeps them out of the plan "+
+				"diff display, but they are still written to the state in plain text, so protect the state "+
+				"accordingly. Set `ServerPassword` through the sensitive `server_password` attribute instead of "+
+				"`properties`.",
+			"`"+strings.Join(keys, "`, `")+"`", storeType,
+		),
+	)
+	return diags
 }
 
 // buildStoreProperties returns the Properties of a store create or update request. configured is the properties

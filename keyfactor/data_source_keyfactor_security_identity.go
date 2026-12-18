@@ -48,7 +48,10 @@ func (r dataSourceSecurityIdentityType) GetSchema(_ context.Context) (tfsdk.Sche
 				Description: "A Boolean that indicates whether the security identity's audit XML is valid (true) or not (false). A security identity may become invalid if Keyfactor Command determines that it appears to have been tampered with.",
 			},
 		},
-		Description: "Reads an existing Keyfactor Command security identity (user or group) by account name, including its assigned roles.",
+		Description: "Reads an existing Keyfactor Command security identity (user or group) by account name, including its assigned roles." +
+			" Possible limitation (unverified): the identity is looked up in the list returned by a single, unpaged" +
+			" `GET /Security/Identities` request. If Keyfactor Command pages that response, an identity that is not on the first" +
+			" page could be reported as not found.",
 	}, nil
 }
 

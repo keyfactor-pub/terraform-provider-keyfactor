@@ -26,6 +26,8 @@ Use one ` + "`keyfactor_enrollment_pattern_role_binding`" + ` resource per (enro
 ~> **Important:** Enrollment Patterns and this resource are only available in Keyfactor Command v25.0+
 
 ~> **Concurrency note:** Command's enrollment pattern PUT endpoint replaces the full role list atomically at the server; there is no per-role sub-endpoint. This resource uses a GET-modify-PUT-verify retry loop (up to ` + fmt.Sprint(reconcileMaxAttempts) + ` attempts with jittered backoff) to reduce — but not eliminate — the lost-update window when two bindings for the same pattern are applied concurrently. For best results, avoid running more than one ` + "`terraform apply`" + ` concurrently against the same enrollment pattern.
+
+~> **Limitation (removing a role):** removal reads the pattern, removes the role, PUTs the whole pattern back, then reads it again to verify. If another writer's PUT, based on an older copy of the pattern, lands after that verify read, it can put the removed role back. Terraform still reports success and drops the binding from state, so the role keeps access to the pattern without Terraform knowing. To avoid this, don't manage one pattern's roles from both ` + "`keyfactor_enrollment_pattern.associated_role_names`" + ` and ` + "`keyfactor_enrollment_pattern_role_binding`" + ` resources, and don't run concurrent applies that change the same pattern's roles. After removing access, re-run ` + "`terraform plan`" + ` (or ` + "`terraform apply`" + `), or check the pattern's roles in Command.
 `,
 		Attributes: map[string]tfsdk.Attribute{
 			"id": {

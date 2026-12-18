@@ -63,7 +63,12 @@ func (r resourceSecurityIdentityType) GetSchema(_ context.Context) (tfsdk.Schema
 			},
 		},
 		Description: "IMPORTANT: This endpoint is for managing legacy formatted Active Directory identities only and" +
-			" is retained for backwards compatibility. New applications should use the Security Claims resource for both Active Directory and other identity providers.",
+			" is retained for backwards compatibility. New applications should use the Security Claims resource for both Active Directory and other identity providers." +
+			" Possible limitation (unverified): the provider finds the identity by listing all identities with a single, unpaged" +
+			" `GET /Security/Identities` request, and removes the identity from state when it is not in that list (the next plan" +
+			" then shows it being created again). If Keyfactor Command pages that response, an identity that is not on the first" +
+			" page could be reported as missing. If a plan unexpectedly wants to re-create an identity that still exists in Command," +
+			" check this before applying.",
 		DeprecationMessage: "This endpoint is for managing legacy formatted Active Directory identities only and is retained for backwards compatibility. New applications should use the Security Claims resource for both Active Directory and other identity providers.",
 	}, nil
 }

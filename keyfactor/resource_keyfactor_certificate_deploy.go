@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"sort"
 	"strings"
@@ -50,6 +51,25 @@ func isStoreNotFoundError(err error) bool {
 	}
 	return isNotFoundError(err) ||
 		storeNotFoundStatusPrefix.MatchString(err.Error()) ||
+		strings.Contains(strings.ToLower(err.Error()), storeNotFoundMessageFragment)
+}
+
+// isStoreConfirmedNotFoundError reports whether err, returned by GET CertificateStores/{id}, confirms the store
+// no longer exists in Command: a typed HTTP 404 (httpStatusCoder) whose message is Command's own store
+// not-found wording (storeNotFoundMessageFragment, observed on Command 25.5.1 and 26.2.2). Both are required,
+// which makes it stricter than isStoreNotFoundError: a 404 without Command's message (a proxy's or IIS's 404
+// page for a wrong API path, reported as "404 - Unknown error connecting to Keyfactor ...") says nothing
+// about the store, and treating it as gone would drop every store from the state. Command's wording on any
+// other status is not trusted either.
+func isStoreConfirmedNotFoundError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var coder httpStatusCoder
+	if !errors.As(err, &coder) || coder.HTTPStatusCode() != http.StatusNotFound {
+		return false
+	}
+	return isStoreNotFoundError(err) &&
 		strings.Contains(strings.ToLower(err.Error()), storeNotFoundMessageFragment)
 }
 

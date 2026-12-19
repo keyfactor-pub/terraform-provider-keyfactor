@@ -2333,8 +2333,7 @@ func (r resourceEnrollmentPattern) ValidateConfig(
 ) {
 	LogFunctionEntry(ctx, "resourceEnrollmentPattern.ValidateConfig")
 
-	var config KeyfactorEnrollmentPatternState
-	diags := request.Config.Get(ctx, &config)
+	config, diags := enrollmentPatternValidateConfigInputs(ctx, request.Config)
 	response.Diagnostics.Append(diags...)
 	if response.Diagnostics.HasError() {
 		return
@@ -2343,6 +2342,42 @@ func (r resourceEnrollmentPattern) ValidateConfig(
 	response.Diagnostics.Append(validateEnrollmentPatternConfigConstraints(config)...)
 
 	LogFunctionExit(ctx, "resourceEnrollmentPattern.ValidateConfig")
+}
+
+// enrollmentPatternValidateConfigInputs reads only the attributes that
+// validateEnrollmentPatternConfigConstraints checks, each into its own
+// attr.Value-typed field (types.Bool / types.Set), and leaves every other
+// field of the returned model at its Go zero value.
+//
+// It deliberately does NOT decode the whole configuration with
+// request.Config.Get into KeyfactorEnrollmentPatternState: that model holds
+// regexes, metadata_fields, policies and the policies.*_key_algorithms lists
+// as Go slices/struct pointers, which cannot represent an unknown value.
+// During `terraform validate` (and the validate step of plan) input
+// variables, locals derived from them, and values chained from other
+// resources are unknown, so a variable-driven list made the whole decode
+// fail with "Value Conversion Error ... unhandled unknown value" before any
+// check ran. Reading the root attributes individually keeps an unknown in
+// those lists from affecting validation at all; an unknown value in one of
+// the checked attributes stays Unknown in its types.* field, which the
+// constraint checks already skip. Terraform calls ValidateConfig again once
+// the values are known.
+func enrollmentPatternValidateConfigInputs(ctx context.Context, config tfsdk.Config) (KeyfactorEnrollmentPatternState, diag.Diagnostics) {
+	var (
+		out   KeyfactorEnrollmentPatternState
+		diags diag.Diagnostics
+	)
+	// A null or wholly unknown configuration has nothing to check yet.
+	if config.Raw.IsNull() || !config.Raw.IsKnown() {
+		return out, diags
+	}
+	diags.Append(config.GetAttribute(ctx, path.Root("restrict_cas"), &out.RestrictCAs)...)
+	diags.Append(config.GetAttribute(ctx, path.Root("certificate_authority_ids"), &out.CertificateAuthorityIds)...)
+	diags.Append(config.GetAttribute(ctx, path.Root("use_ad_permissions"), &out.UseADPermissions)...)
+	diags.Append(config.GetAttribute(ctx, path.Root("associated_role_names"), &out.AssociatedRoleNames)...)
+	diags.Append(config.GetAttribute(ctx, path.Root("force_template_default"), &out.ForceTemplateDefault)...)
+	diags.Append(config.GetAttribute(ctx, path.Root("template_default"), &out.TemplateDefault)...)
+	return out, diags
 }
 
 // validateEnrollmentPatternConfigConstraints enforces two cross-field

@@ -430,6 +430,21 @@ func (r resourceCertificateStore) Read(
 	tflog.SetField(ctx, "id", certificateStoreId)
 
 	sResp, err := r.p.client.GetCertificateStoreByID(certificateStoreId)
+	if isStoreConfirmedNotFoundError(err) {
+		// The store was deleted from Command outside Terraform. Remove it from the state so the next plan
+		// re-creates it, as keyfactor_certificate does for a deleted certificate. Any other failed read stays a
+		// hard error below. (ImportState does its own read and still fails for an id that does not exist.)
+		tflog.Warn(ctx, fmt.Sprintf("Certificate store '%s' was not found in Keyfactor Command, removing it from the state: %s", certificateStoreId, err))
+		response.Diagnostics.AddWarning(
+			"Certificate store not found",
+			fmt.Sprintf(
+				"Certificate store '%s' no longer exists in Keyfactor Command (%s). It has been removed from the "+
+					"Terraform state, and the next plan will create it again.", certificateStoreId, err,
+			),
+		)
+		response.State.RemoveResource(ctx)
+		return
+	}
 	if err != nil {
 		response.Diagnostics.AddError(
 			ERR_SUMMARY_CERT_STORE_READ,

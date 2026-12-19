@@ -346,6 +346,41 @@ testunit-repro-ep-readonly-objects:
 	@echo "==> Re-running the regression tests on fixed code (expected to PASS)"
 	go test ./keyfactor/ -run '$(EP_READONLY_TESTS)' -v -count=1 -timeout 5m
 
+## testunit-repro-ep-validate-unknown: Reproduce the keyfactor_enrollment_pattern
+## ValidateConfig "Value Conversion Error ... unhandled unknown value" with
+## variable-driven regexes/metadata_fields/policies.*_key_algorithms by checking
+## out the pre-fix resource file from 5a094d2, confirming the new regression
+## tests FAIL, then restoring HEAD's file and re-running them.
+EP_VALIDATE_UNKNOWN_TESTS := TestUnitEnrollmentPattern(ValidateConfigToleratesUnknownLists|ValidateConfigConstraintsFireWithUnknownLists|ValidateConfigSkipsUnknownCheckedInputs|PlanToleratesUnknownLists)
+testunit-repro-ep-validate-unknown:
+	@echo "==> Checking out pre-fix keyfactor/resource_keyfactor_enrollment_pattern.go from 5a094d2"
+	git checkout 5a094d2 -- keyfactor/resource_keyfactor_enrollment_pattern.go
+	@echo "==> Running the regression tests (expected to FAIL on pre-fix code)"
+	-GOWORK=off GOFLAGS=-mod=mod go test ./keyfactor/ -run '$(EP_VALIDATE_UNKNOWN_TESTS)' -v -count=1 -timeout 5m
+	@echo "==> Restoring the fixed file from HEAD"
+	git checkout HEAD -- keyfactor/resource_keyfactor_enrollment_pattern.go
+	@echo "==> Re-running the regression tests on fixed code (expected to PASS)"
+	GOWORK=off GOFLAGS=-mod=mod go test ./keyfactor/ -run '$(EP_VALIDATE_UNKNOWN_TESTS)' -v -count=1 -timeout 5m
+
+## offline-validate-ep-unknown: Build the provider (module mode) into a scratch dir and run
+## `terraform validate` (dev_overrides, no init, no credentials, no lab) on
+## terraform/offline_checks/ep_validate_unknown, whose enrollment pattern takes regexes,
+## metadata_fields and policies.*_key_algorithms from variables/locals (unknown during validate).
+## Fails if validate fails or reports "unhandled unknown value".
+OFFLINE_CHECK_DIR ?= $(CURDIR)/terraform/offline_checks/ep_validate_unknown
+OFFLINE_BIN ?= $(patsubst %/,%,$(or $(TMPDIR),/tmp))/tfpk-offline-validate-bin
+offline-validate-ep-unknown:
+	@mkdir -p $(OFFLINE_BIN)
+	@echo "==> Building provider into $(OFFLINE_BIN) (GOWORK=off GOFLAGS=-mod=readonly)"
+	GOWORK=off GOFLAGS=-mod=readonly GOBIN=$(OFFLINE_BIN) go install .
+	@terraform/harness/gen-terraformrc.sh "$(OFFLINE_BIN)" "$(OFFLINE_BIN)/.terraformrc.dev"
+	@echo "==> terraform validate $(OFFLINE_CHECK_DIR)"
+	@TF_CLI_CONFIG_FILE=$(OFFLINE_BIN)/.terraformrc.dev terraform -chdir=$(OFFLINE_CHECK_DIR) validate -no-color > $(OFFLINE_BIN)/validate.log 2>&1; rc=$$?; \
+	 grep -nE 'Error: |Success!|unhandled unknown' $(OFFLINE_BIN)/validate.log | cut -c1-200; \
+	 if grep -q 'unhandled unknown value' $(OFFLINE_BIN)/validate.log; then echo "FAIL: unhandled unknown value"; exit 1; fi; \
+	 if [ $$rc -ne 0 ]; then echo "FAIL: terraform validate exit $$rc (log $(OFFLINE_BIN)/validate.log)"; exit $$rc; fi; \
+	 echo "PASS: terraform validate with variable-driven lists"
+
 ## testunit-repro-collection-query-drift: Reproduce the keyfactor_certificate_collection
 ## out-of-band query edit bug (hidden drift, then "inconsistent result after apply" on the
 ## next unrelated update) by checking out the pre-fix resource file from 05a9f7d,
@@ -1848,7 +1883,7 @@ api-get-cert-store:
 		-K "$$KFAUTH" | jq .
 
 .PHONY: release-harness release-harness-dev build release install test testacc testunit testunit-record testunit-record-one testunit-record-csr testunit-record-cert-import testunit-record-keytypes testunit-record-keytypes-pfx testunit-record-keytypes-csr testunit-record-application testunit-record-pam-provider testunit-record-pam-provider-type testunit-record-security-identity testunit-record-security-role testunit-record-cert-store-type testunit-record-cert-store-types testunit-record-cert-store-ds-guid testunit-record-agent-ds testunit-record-permission-set testunit-record-oauth-claim testunit-record-oauth-role testunit-record-oauth-role-ds testunit-record-oauth-role-claim-assoc testunit-record-enrollment-pattern testunit-record-application-schedules testunit-record-cert-authority testunit-record-cert-template testunit-record-cert-deploy testunit-record-template-role-binding testunit-record-template-role-binding-import testunit-record-cert-store-import testunit-record-oauth-role-import testunit-record-oauth-role-claim-assoc-import testunit-record-oauth-role-claim-assoc-multi testunit-record-oauth-role-nil testunit-record-oauth-claim-nil testunit-record-all testunit-check testunit-regenerate-synthetic testunit-ca testint testint-check testint-run testint-debug testint-debug-run testint-deploy-regression api-probe-mgmt-job-schedule api-probe-store-schedule-cause api-probe-store-create-cause api-probe-removal-methods api-list-stores-without-schedule testint-pam testint-ca testint-template testint-keytypes-pfx testint-keytypes-csr testint-oauth-access-token testint-ca-snapshot testint-ca-diff testall lint check vet fmtcheck fmt tag setversion vendor vendor-dev showlines api-list-applications api-list-cas api-get-ca api-list-cas-short api-update-ca api-ca-schema-diff api-ca-gap-fields api-get-application api-create-application api-update-application api-delete-application api-options-application api-list-pam-providers api-get-pam-provider api-delete-pam-provider api-list-pam-provider-types api-get-pam-provider-type api-delete-pam-provider-type api-list-templates api-get-template api-update-template api-list-certs api-get-cert api-download-cert api-inspect-cert-download api-recover-cert api-recover-cert-pfx api-inspect-cert-recover-pfx api-recover-cert-pem api-list-enrollment-patterns api-get-enrollment-pattern api-enroll-pfx-rsa api-enroll-pfx-rsa-2048 api-enroll-pfx-rsa-3072 api-enroll-pfx-rsa-4096 api-enroll-pfx-rsa-8192 api-enroll-pfx-ecc-p256 api-enroll-pfx-ecc-p384 api-enroll-pfx-ecc-p521 api-enroll-pfx-ecc-p256-both api-enroll-pfx-ecc-p384-both api-enroll-pfx-ecc-p521-both api-enroll-pfx-ecc-curve api-enroll-pfx-ecc-keylen api-enroll-pfx-ecc-nokey api-enroll-pfx-ed25519 api-enroll-pfx-ed448 api-enroll-pfx-ed25519-tmpl api-enroll-pfx-ed448-tmpl api-enroll-pfx-ed25519-both api-enroll-pfx-ed448-both api-enroll-pfx-ed25519-altkey api-enroll-pfx-ed448-altkey api-enroll-pfx-ed25519-255 api-enroll-pfx-ed25519-256 api-enroll-pfx-ed448-448 api-enroll-pfx-ed25519-v1 api-enroll-pfx-ed448-v1 api-check-cert-key api-list-agents
-.PHONY: testunit-repro-ep-readonly-objects testunit-repro-collection-query-drift lab-leftovers-ep api-delete-cert api-collection-set-query tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate curl-secrets-selftest
+.PHONY: testunit-repro-ep-readonly-objects testunit-repro-ep-validate-unknown offline-validate-ep-unknown testunit-repro-collection-query-drift lab-leftovers-ep api-delete-cert api-collection-set-query tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate curl-secrets-selftest
 
 
 # ===========================================================================

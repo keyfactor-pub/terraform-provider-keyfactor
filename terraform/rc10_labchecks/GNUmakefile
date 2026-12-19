@@ -24,7 +24,7 @@ LAB_ENV_EXTRA_EXPORTS = TF_VAR_certificate_authority="$(LAB_CA)" TF_VAR_certific
 
 PROVIDER_MODE ?= dev
 
-SCENARIOS       := keypw cert404 ep_nested deploy_store deploy_gone
+SCENARIOS       := keypw cert404 ep_nested deploy_store deploy_gone store404 ep_vars ep_restrict_invalid
 LAB_STATE_EXTRA  = $(foreach s,$(SCENARIOS),--dir "$(CURDIR)/$(s)")
 
 include ../demo-common.mk
@@ -231,6 +231,39 @@ check-auth-ca: lab-ca-pem
 	-@$(LAB_ENV) $(AUTH_CA_ENV) export SSL_CERT_FILE=/nonexistent/rc10-no-such-bundle.pem && $(UNSET_BASIC) $(TF) -chdir=$(CURDIR)/ep_nested plan -input=false -no-color > $(OUT)/auth_ca-2-plan-no-roots.log 2>&1; echo "    plan exit $$?"; $(call summary,$(OUT)/auth_ca-2-plan-no-roots.log)
 
 # ---------------------------------------------------------------------------
+# Store 404 (fix/v2.10-store-read-gone) and EP variable-driven lists (fix/v2.10-ep-validate-unknown)
+# ---------------------------------------------------------------------------
+## check-store404: apply a store, delete it out of band, plan (warning + 1 to add, no error), apply, no-op plan, import of the deleted id must fail, destroy
+check-store404:
+	@$(MAKE) --no-print-directory scn-init SCN=store404
+	@$(MAKE) --no-print-directory scn-apply SCN=store404 STEP=1-create
+	@$(MAKE) -s --no-print-directory scn-output SCN=store404 | jq -r .store_id.value > $(OUT)/store404-id.txt; echo "    store id $$(cat $(OUT)/store404-id.txt)"
+	@$(ROOT_MAKE) api-delete-store-raw STORE_ID=$$(cat $(OUT)/store404-id.txt) > $(OUT)/store404-2-delete.log 2>&1; grep -n HTTP_STATUS $(OUT)/store404-2-delete.log
+	-@$(MAKE) --no-print-directory scn-plan  SCN=store404 STEP=3-plan-gone
+	-@$(MAKE) --no-print-directory scn-apply SCN=store404 STEP=4-apply-recreate
+	-@$(MAKE) --no-print-directory scn-plan  SCN=store404 STEP=5-plan-after-recreate ARGS=-detailed-exitcode
+	@echo "==> store404 import of the deleted id (must fail)"
+	-@$(LAB_ENV) $(UNSET_BASIC) $(TF) -chdir=$(CURDIR)/store404 import -input=false -no-color -var ghost=true 'keyfactor_certificate_store.ghost[0]' $$(cat $(OUT)/store404-id.txt) > $(OUT)/store404-6-import-deleted.log 2>&1; echo "    import exit $$?"; $(call summary,$(OUT)/store404-6-import-deleted.log); grep -n 'Import successful' $(OUT)/store404-6-import-deleted.log || true
+	-@$(MAKE) --no-print-directory scn-destroy SCN=store404 STEP=7-destroy
+
+## check-ep-vars: validate + plan with variable-driven lists, apply, no-op plan, step 2, apply, no-op plan, destroy
+check-ep-vars:
+	@$(MAKE) --no-print-directory scn-init SCN=ep_vars
+	-@$(LAB_ENV) $(UNSET_BASIC) $(TF) -chdir=$(CURDIR)/ep_vars validate -no-color > $(OUT)/ep_vars-0-validate.log 2>&1; echo "    validate exit $$?"; $(call summary,$(OUT)/ep_vars-0-validate.log); grep -n Success $(OUT)/ep_vars-0-validate.log || true
+	-@$(MAKE) --no-print-directory scn-plan  SCN=ep_vars STEP=1-plan  ARGS=-var-file=steps/s1.tfvars
+	-@$(MAKE) --no-print-directory scn-apply SCN=ep_vars STEP=2-apply-s1 ARGS=-var-file=steps/s1.tfvars
+	-@$(MAKE) --no-print-directory scn-plan  SCN=ep_vars STEP=3-plan-s1 ARGS="-var-file=steps/s1.tfvars -detailed-exitcode"
+	-@$(MAKE) --no-print-directory scn-apply SCN=ep_vars STEP=4-apply-s2 ARGS=-var-file=steps/s2.tfvars
+	-@$(MAKE) --no-print-directory scn-plan  SCN=ep_vars STEP=5-plan-s2 ARGS="-var-file=steps/s2.tfvars -detailed-exitcode"
+	-@EP=$$($(MAKE) -s --no-print-directory scn-output SCN=ep_vars | jq -r .pattern_id.value); $(ROOT_MAKE) api-get-raw API_PATH="EnrollmentPatterns/$$EP" API_JQ="$(EP_API_JQ)" 2>/dev/null > $(OUT)/ep_vars-api-s2.json
+	-@$(MAKE) --no-print-directory scn-destroy SCN=ep_vars STEP=6-destroy ARGS=-var-file=steps/s2.tfvars
+
+## check-ep-restrict-invalid: offline, restrict_cas = true with certificate_authority_ids = [] must fail validate
+check-ep-restrict-invalid: terraformrc
+	@mkdir -p $(OUT)
+	-@$(UNSET_BASIC) $(TF) -chdir=$(CURDIR)/ep_restrict_invalid validate -no-color > $(OUT)/ep_restrict_invalid-validate.log 2>&1; echo "    validate exit $$? (nonzero expected)"; $(call summary,$(OUT)/ep_restrict_invalid-validate.log)
+
+# ---------------------------------------------------------------------------
 # Check G: api-ca-gateway-trust with skip-verify (the env file as is) and with TLS verified against the lab CA
 # (a mode-600 copy of the env file with KEYFACTOR_SKIP_VERIFY=false and KEYFACTOR_CA_CERT=LAB_CA_PEM, removed after)
 # ---------------------------------------------------------------------------
@@ -253,4 +286,4 @@ leftovers:
 	@echo "roles (tf-/EnrollmentPatternDemo):"; $(ROOT_MAKE) api-get-raw API_PATH='Security/Roles?ReturnLimit=1000' API_JQ='[.[] | select(.Name|test("^tf-|EnrollmentPatternDemo";"i")) | {Id, Name}]' 2>/dev/null | jq -c '.[]'; true
 	@echo "collections ($(RUN_ID)/Demo Collection):"; $(ROOT_MAKE) api-get-raw API_PATH='CertificateCollections' API_JQ='[.[] | select(.Name|test("$(RUN_ID)|^Demo Collection";"i")) | {Id, Name}]' 2>/dev/null | jq -c '.[]'; true
 
-.PHONY: scn-state-rm check-gateway-trust ep-step scn-check scn-init scn-plan scn-apply scn-destroy scn-output scn-state-list scn-drift-strict check-keypw check-keypw-destroy cert404-ids check-cert404 ep-id check-ep-nested check-ep-nested-destroy check-deploy-gone check-deploy-gone-cleanup lab-ca-pem check-auth-ca leftovers
+.PHONY: check-store404 check-ep-vars check-ep-restrict-invalid scn-state-rm check-gateway-trust ep-step scn-check scn-init scn-plan scn-apply scn-destroy scn-output scn-state-list scn-drift-strict check-keypw check-keypw-destroy cert404-ids check-cert404 ep-id check-ep-nested check-ep-nested-destroy check-deploy-gone check-deploy-gone-cleanup lab-ca-pem check-auth-ca leftovers

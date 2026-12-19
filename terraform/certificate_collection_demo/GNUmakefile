@@ -119,5 +119,37 @@ lab-destroy:
 ## lifecycle: Full lifecycle: apply → update → import-all → post-import-check → reconcile → drift-check → destroy
 lifecycle: terraformrc lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy
 
+## lab-query-oob-check: Out-of-band query edit is drift (opt-in, not part of lifecycle). Leaves the collection in place;
+## run lab-destroy afterwards. Logs in QUERY_OOB_OUT.
+##   1. apply, strict drift-check (0 drift: the GET Content matches the stored PUT/POST Content)
+##   2. change the query through a raw PUT (root make target api-collection-set-query)
+##   3. plan: only `query` (and the computed content it drives) may change
+##   4. apply with a new description: no "inconsistent result", the configured query is restored (API Content)
+##   5. strict drift-check with that description: 0 drift
+QUERY_OOB_OUT   ?= $(CURDIR)/query-oob-out
+QUERY_OOB_QUERY ?= IssuedDN -contains "rc10-oob-edit"
+QUERY_OOB_DESC  ?= Updated by lab-query-oob-check
+lab-query-oob-check: terraformrc
+	@mkdir -p $(QUERY_OOB_OUT) && chmod 700 $(QUERY_OOB_OUT)
+	@echo "==> 1. apply + strict drift-check"
+	@$(LAB_ENV) $(MAKE) --no-print-directory apply SUFFIX=$(SUFFIX) > $(QUERY_OOB_OUT)/1-apply.log 2>&1; echo "    apply exit $$?"
+	-@$(LAB_ENV) $(drift_check_sh_strict_quiet) > $(QUERY_OOB_OUT)/1b-strict.log 2>&1; echo "    strict drift-check exit $$?"; grep -E '^(DRIFT|KNOWN|drift-check)' $(QUERY_OOB_OUT)/1b-strict.log | head -20
+	@$(LAB_ENV) $(UNSET_BASIC) $(TF) output -raw collection_id > $(QUERY_OOB_OUT)/collection-id.txt; echo "    collection id $$(cat $(QUERY_OOB_OUT)/collection-id.txt)"
+	@echo "==> 2. out-of-band query edit (raw PUT)"
+	@$(MAKE) -s --no-print-directory -C $(PROVIDER_ROOT) api-collection-set-query COLLECTION_ID=$$(cat $(QUERY_OOB_OUT)/collection-id.txt) COLLECTION_QUERY='$(QUERY_OOB_QUERY)' KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) > $(QUERY_OOB_OUT)/2-oob-put.log 2>&1; echo "    PUT exit $$?"; cat $(QUERY_OOB_OUT)/2-oob-put.log
+	@echo "==> 3. plan (only query drift expected)"
+	-@$(LAB_ENV) { $(UNSET_BASIC) p=$$(mktemp); $(TF) plan -input=false -no-color -out="$$p" -var="suffix=$(SUFFIX)" > $(QUERY_OOB_OUT)/3-plan.log 2>&1; \
+	   $(TF) show -json "$$p" | jq -c '.resource_changes[] | select(.change.actions != ["no-op"] and .change.actions != ["read"]) | {address, actions: .change.actions, changed_attrs: [ (.change.before // {}) as $$b | (.change.after // {}) as $$a | (.change.after_unknown // {}) as $$u | ($$a|keys[]) | select(($$b[.] != $$a[.]) or ($$u[.] == true)) ]}' > $(QUERY_OOB_OUT)/3-plan-changes.json; rm -f "$$p"; }; \
+	 grep -nE 'Plan: |No changes|Warning: |Error: ' $(QUERY_OOB_OUT)/3-plan.log; cat $(QUERY_OOB_OUT)/3-plan-changes.json; grep -nE '^\s+[~+-] ' $(QUERY_OOB_OUT)/3-plan.log | cut -c1-200
+	@echo "==> 4. apply with description '$(QUERY_OOB_DESC)'"
+	-@$(LAB_ENV) TF_VAR_description_override='$(QUERY_OOB_DESC)' $(MAKE) --no-print-directory apply SUFFIX=$(SUFFIX) > $(QUERY_OOB_OUT)/4-apply.log 2>&1; echo "    apply exit $$?"; grep -nE 'Apply complete|Warning: |Error: |nconsistent' $(QUERY_OOB_OUT)/4-apply.log
+	@$(MAKE) -s --no-print-directory -C $(PROVIDER_ROOT) api-get-raw API_PATH="CertificateCollections/$$(cat $(QUERY_OOB_OUT)/collection-id.txt)" API_JQ='{Id, Name, Description, Content}' KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) 2>/dev/null | tee $(QUERY_OOB_OUT)/4b-api-after-apply.json | jq -c .
+	@echo "==> 5. strict drift-check with the new description"
+	-@$(LAB_ENV) export TF_VAR_description_override='$(QUERY_OOB_DESC)' && $(drift_check_sh_strict_quiet) > $(QUERY_OOB_OUT)/5-strict.log 2>&1; echo "    strict drift-check exit $$?"; grep -E '^(DRIFT|KNOWN|drift-check)' $(QUERY_OOB_OUT)/5-strict.log | head -20
+
+# The strict drift check as one shell group (no leading @), for use after $(LAB_ENV) in a recipe line.
+drift_check_sh_strict_quiet = $(call drift_check_sh,strict,drift-check)
+
 .PHONY: build init validate plan apply import-all post-import-check reconcile drift-check destroy clean all demo-no-destroy \
-        lab-plan lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy lifecycle
+        lab-plan lab-apply lab-update lab-import-all lab-post-import-check lab-reconcile lab-drift-check lab-destroy lifecycle \
+        lab-query-oob-check

@@ -1500,6 +1500,38 @@ api-get-cert:
 		-H "x-keyfactor-api-version: 1" \
 		-K "$$KFAUTH" | jq .
 
+# Delete one certificate from Command outside Terraform (DELETE /Certificates/{id}), to test how a resource handles
+# a certificate that is gone. Guarded: it refuses unless the certificate's IssuedCN starts with CERT_DELETE_CN_PREFIX
+# (default "tf-"), so it cannot remove a certificate a person enrolled. KEYFACTOR_ENV_FILE is REQUIRED.
+#   make api-delete-cert CERT_ID=<id> KEYFACTOR_ENV_FILE=~/.env_<lab>
+CERT_DELETE_CN_PREFIX ?= tf-
+api-delete-cert:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-delete-cert: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	@if [ -z "$(CERT_ID)" ]; then echo "Usage: make api-delete-cert CERT_ID=<id> KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
+	@CN=$$($(MAKE) -s --no-print-directory api-get-raw API_PATH='Certificates/$(CERT_ID)' API_JQ='.IssuedCN // ""' KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) 2>/dev/null | jq -r .) && \
+	 case "$$CN" in \
+	   "$(CERT_DELETE_CN_PREFIX)"*) echo "api-delete-cert: deleting certificate $(CERT_ID) (IssuedCN $$CN)";; \
+	   *) echo "api-delete-cert: refusing: certificate $(CERT_ID) has IssuedCN '$$CN', which does not start with '$(CERT_DELETE_CN_PREFIX)'"; exit 1;; \
+	 esac && \
+	 $(MAKE) -s --no-print-directory api-send-raw API_METHOD=DELETE API_PATH='Certificates/$(CERT_ID)' KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)
+
+# Change a certificate collection's query outside Terraform: GET /CertificateCollections/{id}, then a raw
+# PUT /CertificateCollections with the same Name, Description, DuplicationField, ShowOnDashboard and Favorite and
+# Query=COLLECTION_QUERY. Used to check that the provider reports an out-of-band query edit as drift. GET has no
+# Query field (only the normalized Content), which is why the PUT sends the other fields from the GET.
+# KEYFACTOR_ENV_FILE is REQUIRED.
+#   make api-collection-set-query COLLECTION_ID=<id> COLLECTION_QUERY='CN -contains "oob"' KEYFACTOR_ENV_FILE=~/.env_<lab>
+COLLECTION_ID ?=
+COLLECTION_QUERY ?=
+export COLLECTION_QUERY
+api-collection-set-query:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-collection-set-query: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	@if [ -z "$(COLLECTION_ID)" ] || [ -z "$$COLLECTION_QUERY" ]; then echo "Usage: make api-collection-set-query COLLECTION_ID=<id> COLLECTION_QUERY=<query> KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
+	@set -o pipefail; $(MAKE) -s --no-print-directory api-get-raw API_PATH='CertificateCollections/$(COLLECTION_ID)' KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) 2>/dev/null \
+	 | jq -c --arg q "$$COLLECTION_QUERY" '{Id, Name, Description, Query: $$q, DuplicationField, ShowOnDashboard, Favorite}' \
+	 | $(MAKE) -s --no-print-directory api-send-raw API_METHOD=PUT API_PATH=CertificateCollections KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) \
+	 | jq -c '{Id, Name, Description, Content}'
+
 api-download-cert:
 	@if [ -z "$(CERT_ID)" ]; then echo "Usage: make api-download-cert CERT_ID=<id>"; exit 1; fi
 	@. $(KEYFACTOR_ENV_FILE) && $(KF_API_TOKEN) && \
@@ -1851,7 +1883,7 @@ api-get-cert-store:
 		-K "$$KFAUTH" | jq .
 
 .PHONY: release-harness release-harness-dev build release install test testacc testunit testunit-record testunit-record-one testunit-record-csr testunit-record-cert-import testunit-record-keytypes testunit-record-keytypes-pfx testunit-record-keytypes-csr testunit-record-application testunit-record-pam-provider testunit-record-pam-provider-type testunit-record-security-identity testunit-record-security-role testunit-record-cert-store-type testunit-record-cert-store-types testunit-record-cert-store-ds-guid testunit-record-agent-ds testunit-record-permission-set testunit-record-oauth-claim testunit-record-oauth-role testunit-record-oauth-role-ds testunit-record-oauth-role-claim-assoc testunit-record-enrollment-pattern testunit-record-application-schedules testunit-record-cert-authority testunit-record-cert-template testunit-record-cert-deploy testunit-record-template-role-binding testunit-record-template-role-binding-import testunit-record-cert-store-import testunit-record-oauth-role-import testunit-record-oauth-role-claim-assoc-import testunit-record-oauth-role-claim-assoc-multi testunit-record-oauth-role-nil testunit-record-oauth-claim-nil testunit-record-all testunit-check testunit-regenerate-synthetic testunit-ca testint testint-check testint-run testint-debug testint-debug-run testint-deploy-regression api-probe-mgmt-job-schedule api-probe-store-schedule-cause api-probe-store-create-cause api-probe-removal-methods api-list-stores-without-schedule testint-pam testint-ca testint-template testint-keytypes-pfx testint-keytypes-csr testint-oauth-access-token testint-ca-snapshot testint-ca-diff testall lint check vet fmtcheck fmt tag setversion vendor vendor-dev showlines api-list-applications api-list-cas api-get-ca api-list-cas-short api-update-ca api-ca-schema-diff api-ca-gap-fields api-get-application api-create-application api-update-application api-delete-application api-options-application api-list-pam-providers api-get-pam-provider api-delete-pam-provider api-list-pam-provider-types api-get-pam-provider-type api-delete-pam-provider-type api-list-templates api-get-template api-update-template api-list-certs api-get-cert api-download-cert api-inspect-cert-download api-recover-cert api-recover-cert-pfx api-inspect-cert-recover-pfx api-recover-cert-pem api-list-enrollment-patterns api-get-enrollment-pattern api-enroll-pfx-rsa api-enroll-pfx-rsa-2048 api-enroll-pfx-rsa-3072 api-enroll-pfx-rsa-4096 api-enroll-pfx-rsa-8192 api-enroll-pfx-ecc-p256 api-enroll-pfx-ecc-p384 api-enroll-pfx-ecc-p521 api-enroll-pfx-ecc-p256-both api-enroll-pfx-ecc-p384-both api-enroll-pfx-ecc-p521-both api-enroll-pfx-ecc-curve api-enroll-pfx-ecc-keylen api-enroll-pfx-ecc-nokey api-enroll-pfx-ed25519 api-enroll-pfx-ed448 api-enroll-pfx-ed25519-tmpl api-enroll-pfx-ed448-tmpl api-enroll-pfx-ed25519-both api-enroll-pfx-ed448-both api-enroll-pfx-ed25519-altkey api-enroll-pfx-ed448-altkey api-enroll-pfx-ed25519-255 api-enroll-pfx-ed25519-256 api-enroll-pfx-ed448-448 api-enroll-pfx-ed25519-v1 api-enroll-pfx-ed448-v1 api-check-cert-key api-list-agents
-.PHONY: testunit-repro-ep-readonly-objects testunit-repro-ep-validate-unknown offline-validate-ep-unknown testunit-repro-collection-query-drift lab-leftovers-ep tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate curl-secrets-selftest
+.PHONY: testunit-repro-ep-readonly-objects testunit-repro-ep-validate-unknown offline-validate-ep-unknown testunit-repro-collection-query-drift lab-leftovers-ep api-delete-cert api-collection-set-query tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate curl-secrets-selftest
 
 
 # ===========================================================================

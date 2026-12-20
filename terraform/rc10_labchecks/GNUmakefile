@@ -264,6 +264,21 @@ check-ep-restrict-invalid: terraformrc
 	-@$(UNSET_BASIC) $(TF) -chdir=$(CURDIR)/ep_restrict_invalid validate -no-color > $(OUT)/ep_restrict_invalid-validate.log 2>&1; echo "    validate exit $$? (nonzero expected)"; $(call summary,$(OUT)/ep_restrict_invalid-validate.log)
 
 # ---------------------------------------------------------------------------
+# Create with KeyfactorID 0 (fix/v2.10-create-id0): keypw against a CA/pattern whose enrollment returns no
+# certificate ID. TRACE goes to a mode-600 file created first; only RequestDisposition, DispositionMessage and
+# KeyfactorRequestId values are extracted from it, then it is deleted.
+#   make check-id0 LAB_CA=certinext-caplugin LAB_PATTERN="Lab - AnyCA (DV SSL V2)" KEYFACTOR_ENV_FILE=... OUT=<dir>
+# ---------------------------------------------------------------------------
+check-id0:
+	@$(MAKE) --no-print-directory scn-init SCN=keypw
+	@umask 077; mkdir -p $(OUT); T=$(OUT)/id0-trace.log; : > $$T; chmod 600 $$T; echo "    trace file mode $$(stat -f %Lp $$T)"; \
+	 $(LAB_ENV) $(UNSET_BASIC) TF_LOG=TRACE TF_LOG_PATH=$$T $(TF) -chdir=$(CURDIR)/keypw apply -auto-approve -input=false -no-color -var kp_a=$(KP_A) > $(OUT)/id0-apply.log 2>&1; rc=$$?; \
+	 $(call summary,$(OUT)/id0-apply.log); echo "    apply exit $$rc"; \
+	 grep -oE '\\?"(RequestDisposition|DispositionMessage|KeyfactorRequestId)\\?":(\\?"[^"\\]*\\?"|[0-9]+)' $$T | sed 's/\\//g' | sort | uniq -c > $(OUT)/id0-trace-fields.txt; \
+	 rm -f $$T; echo "    trace deleted (exists: $$([ -e $$T ] && echo yes || echo no))"; cat $(OUT)/id0-trace-fields.txt
+	@echo "==> keypw state after:"; $(MAKE) -s --no-print-directory scn-state-list SCN=keypw | tee $(OUT)/id0-state.txt; echo "    ($$(grep -c . $(OUT)/id0-state.txt) entries)"
+
+# ---------------------------------------------------------------------------
 # Check G: api-ca-gateway-trust with skip-verify (the env file as is) and with TLS verified against the lab CA
 # (a mode-600 copy of the env file with KEYFACTOR_SKIP_VERIFY=false and KEYFACTOR_CA_CERT=LAB_CA_PEM, removed after)
 # ---------------------------------------------------------------------------
@@ -286,4 +301,4 @@ leftovers:
 	@echo "roles (tf-/EnrollmentPatternDemo):"; $(ROOT_MAKE) api-get-raw API_PATH='Security/Roles?ReturnLimit=1000' API_JQ='[.[] | select(.Name|test("^tf-|EnrollmentPatternDemo";"i")) | {Id, Name}]' 2>/dev/null | jq -c '.[]'; true
 	@echo "collections ($(RUN_ID)/Demo Collection):"; $(ROOT_MAKE) api-get-raw API_PATH='CertificateCollections' API_JQ='[.[] | select(.Name|test("$(RUN_ID)|^Demo Collection";"i")) | {Id, Name}]' 2>/dev/null | jq -c '.[]'; true
 
-.PHONY: check-store404 check-ep-vars check-ep-restrict-invalid scn-state-rm check-gateway-trust ep-step scn-check scn-init scn-plan scn-apply scn-destroy scn-output scn-state-list scn-drift-strict check-keypw check-keypw-destroy cert404-ids check-cert404 ep-id check-ep-nested check-ep-nested-destroy check-deploy-gone check-deploy-gone-cleanup lab-ca-pem check-auth-ca leftovers
+.PHONY: check-id0 check-store404 check-ep-vars check-ep-restrict-invalid scn-state-rm check-gateway-trust ep-step scn-check scn-init scn-plan scn-apply scn-destroy scn-output scn-state-list scn-drift-strict check-keypw check-keypw-destroy cert404-ids check-cert404 ep-id check-ep-nested check-ep-nested-destroy check-deploy-gone check-deploy-gone-cleanup lab-ca-pem check-auth-ca leftovers

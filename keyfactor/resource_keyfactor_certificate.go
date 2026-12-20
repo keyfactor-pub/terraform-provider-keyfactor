@@ -2768,6 +2768,39 @@ func (r resourceCommandCertificate) WaitForPendingCert(
 	)
 }
 
+// enrollmentWithoutCertificateIDDetail is the Create error for an enrollment response that carries no certificate
+// ID (KeyfactorID 0). Command answers that way for a request that did not produce a certificate it keeps: one that
+// is still pending, was denied or failed, or was issued by a template or CA configured not to store certificates in
+// Command. Only the subject CN and the response's disposition fields are reported, never key material.
+func enrollmentWithoutCertificateIDDetail(method, commonName string, info api.CertificateInformation) string {
+	if commonName == "" {
+		commonName = "(none)"
+	}
+	disposition := info.RequestDisposition
+	if disposition == "" {
+		disposition = "(none)"
+	}
+	message := info.DispositionMessage
+	if message == "" {
+		message = "(none)"
+	}
+	requestID := "(none)"
+	if info.KeyfactorRequestID != 0 {
+		requestID = fmt.Sprint(info.KeyfactorRequestID)
+	}
+	return fmt.Sprintf(
+		"Keyfactor Command answered the %s enrollment for CN '%s' without a certificate ID (KeyfactorID 0), so "+
+			"there is no certificate for Terraform to manage and nothing was saved to state. "+
+			"Request disposition: %s. Disposition message: %s. Command request ID: %s. "+
+			"A disposition other than ISSUED means the CA did not issue a certificate, for example because the "+
+			"request was denied, failed or is waiting for approval or external validation. An ISSUED disposition "+
+			"without a certificate ID can mean the certificate template or CA is set up not to store issued "+
+			"certificates in Keyfactor Command; Terraform can only manage certificates that Command keeps. "+
+			"Check the request in Keyfactor Command before applying again.",
+		method, commonName, disposition, message, requestID,
+	)
+}
+
 func (r resourceCommandCertificate) HandlePendingCert(
 	ctx context.Context,
 	enrollResponse *api.EnrollResponseV2,
@@ -3402,6 +3435,25 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 				enrolledId,
 			),
 		)
+	}
+
+	// Without a certificate ID there is nothing to track: storing id 0 makes every later plan and destroy fail
+	// with "Could not retrieve certificate '0'" until the resource is removed from state by hand.
+	if enrolledId == 0 {
+		tflog.Error(
+			ctx, "PFX enrollment returned no certificate ID.", map[string]interface{}{
+				"request_disposition": enrollResponse.CertificateInformation.RequestDisposition,
+				"disposition_message": enrollResponse.CertificateInformation.DispositionMessage,
+				"request_id":          enrollResponse.CertificateInformation.KeyfactorRequestID,
+			},
+		)
+		diags.AddError(
+			ERR_SUMMARY_CERTIFICATE_RESOURCE_CREATE,
+			enrollmentWithoutCertificateIDDetail(
+				"PFX", PFXArgs.Subject.SubjectCommonName, enrollResponse.CertificateInformation,
+			),
+		)
+		return nil, diags
 	}
 
 	// Set state
@@ -4057,6 +4109,27 @@ func (r resourceCommandCertificate) enrollCSR(
 		diags.AddError(
 			ERR_SUMMARY_CERTIFICATE_RESOURCE_CREATE,
 			"Could not create certificate in Keyfactor: "+err.Error()+timeoutShapedCreateNote(err, "the certificate"),
+		)
+		return nil, diags
+	}
+
+	// A response without a certificate ID (a PENDING, DENIED or FAILED request, or an ISSUED one that Command did
+	// not keep) leaves nothing to track: storing id 0 makes every later plan and destroy fail.
+	if enrollResponse.CertificateInformation.KeyfactorID == 0 {
+		csrCommonName := ""
+		if parsed, pErr := parseCSRForOrphanRecovery(csr); pErr == nil && parsed.Subject != nil {
+			csrCommonName = parsed.Subject.SubjectCommonName
+		}
+		tflog.Error(
+			ctx, "CSR enrollment returned no certificate ID.", map[string]interface{}{
+				"request_disposition": enrollResponse.CertificateInformation.RequestDisposition,
+				"disposition_message": enrollResponse.CertificateInformation.DispositionMessage,
+				"request_id":          enrollResponse.CertificateInformation.KeyfactorRequestID,
+			},
+		)
+		diags.AddError(
+			ERR_SUMMARY_CERTIFICATE_RESOURCE_CREATE,
+			enrollmentWithoutCertificateIDDetail("CSR", csrCommonName, enrollResponse.CertificateInformation),
 		)
 		return nil, diags
 	}

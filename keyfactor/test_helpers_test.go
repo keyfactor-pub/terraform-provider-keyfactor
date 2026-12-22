@@ -441,24 +441,44 @@ func discoverSecurityIdentity(t *testing.T, client *api.Client) string {
 		t.Skipf("Failed to list security identities for discovery: %s", err)
 	}
 
-	if len(identities) == 0 {
-		t.Skip("No security identities available in the lab")
+	id, ok := pickADSecurityIdentity(identities)
+	if !ok {
+		t.Skipf("No Active Directory security identity (IdentityType User or Group) in the lab (%d identities listed); keyfactor_identity supports only AD identities", len(identities))
 	}
+	// The API returns "DOMAIN\user", we need "DOMAIN\\\\user" for HCL
+	escaped := strings.ReplaceAll(id.AccountName, `\`, `\\`)
+	t.Logf("Discovered security identity: %s (ID: %d, type: %s, valid: %t)", id.AccountName, id.Id, id.IdentityType, id.Valid)
+	return escaped
+}
 
-	// Pick a valid identity
-	for _, id := range identities {
-		if id.Valid && id.AccountName != "" {
-			// The API returns "DOMAIN\user", we need "DOMAIN\\\\user" for HCL
-			escaped := strings.ReplaceAll(id.AccountName, `\`, `\\`)
-			t.Logf("Discovered security identity: %s (ID: %d, type: %s)", id.AccountName, id.Id, id.IdentityType)
-			return escaped
+// isADSecurityIdentityType reports whether a /Security/Identities IdentityType is an
+// Active Directory identity. Command returns "User" or "Group" for AD identities and
+// other values (for example "OAuthClientId") for OAuth identities, which
+// keyfactor_identity cannot create ("This operation only supports Active Directory identities").
+func isADSecurityIdentityType(identityType string) bool {
+	return strings.EqualFold(identityType, "User") || strings.EqualFold(identityType, "Group")
+}
+
+// pickADSecurityIdentity selects an Active Directory identity with a non-empty account
+// name, preferring a valid one. It returns false when the list has no AD identity.
+func pickADSecurityIdentity(identities []api.GetSecurityIdentityResponse) (api.GetSecurityIdentityResponse, bool) {
+	var fallback *api.GetSecurityIdentityResponse
+	for i := range identities {
+		id := identities[i]
+		if id.AccountName == "" || !isADSecurityIdentityType(id.IdentityType) {
+			continue
+		}
+		if id.Valid {
+			return id, true
+		}
+		if fallback == nil {
+			fallback = &identities[i]
 		}
 	}
-
-	// Fall back to first
-	escaped := strings.ReplaceAll(identities[0].AccountName, `\`, `\\`)
-	t.Logf("Discovered identity (fallback): %s", identities[0].AccountName)
-	return escaped
+	if fallback != nil {
+		return *fallback, true
+	}
+	return api.GetSecurityIdentityResponse{}, false
 }
 
 // discoverStoreTypeForAgent returns a store type short name that matches one of

@@ -1059,7 +1059,7 @@ export API_JQ
 api-get-raw:
 	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-get-raw: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
 	@if [ -z "$(API_PATH)" ]; then echo "Usage: make api-get-raw API_PATH=<path below the API root> [API_JQ=<jq filter>] KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && \
+	@RC=1; . $(KEYFACTOR_ENV_FILE) && \
 	$(KF_CURL_AUTH) \
 	URL="https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-KeyfactorAPI}/$(API_PATH)" && \
 	RESPFILE=$$(mktemp) && \
@@ -1080,18 +1080,20 @@ api-get-raw:
 # (tf-int-test-*) and delete it again. KEYFACTOR_ENV_FILE is REQUIRED: there is no default lab.
 #   jq -n '{...}' | make api-send-raw API_METHOD=POST API_PATH=CertificateStores KEYFACTOR_ENV_FILE=~/.env_kfclab
 #   make api-send-raw API_METHOD=DELETE API_PATH=CertificateStores/<guid> KEYFACTOR_ENV_FILE=~/.env_kfclab
+# API_VERSION sets the x-keyfactor-api-version header (default 1); some Command v26 endpoints need 2, e.g. Agents/Approve.
 API_METHOD ?= POST
+API_VERSION ?= 1
 api-send-raw:
 	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-send-raw: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
-	@if [ -z "$(API_PATH)" ]; then echo "Usage: [<json body> |] make api-send-raw API_METHOD=POST|PUT|DELETE API_PATH=<path below the API root> KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && \
+	@if [ -z "$(API_PATH)" ]; then echo "Usage: [<json body> |] make api-send-raw API_METHOD=POST|PUT|DELETE API_PATH=<path below the API root> [API_VERSION=<x-keyfactor-api-version, default 1>] KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
+	@RC=1; . $(KEYFACTOR_ENV_FILE) && \
 	$(KF_CURL_AUTH) \
 	RESPFILE=$$(mktemp) && BODYFILE=$$(mktemp) && \
 	if [ "$(API_METHOD)" = "DELETE" ] || [ "$(API_METHOD)" = "GET" ]; then : > "$$BODYFILE"; else cat > "$$BODYFILE"; fi && \
 	HTTP_STATUS=$$(curl -s $$CURL_TLS -o "$$RESPFILE" -w "%{http_code}" -X "$(API_METHOD)" \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-KeyfactorAPI}/$(API_PATH)" \
 		-H "x-keyfactor-requested-with: APIClient" \
-		-H "x-keyfactor-api-version: 1" \
+		-H "x-keyfactor-api-version: $(API_VERSION)" \
 		-H "Content-Type: application/json" \
 		-K "$$KFCFG" \
 		$$([ -s "$$BODYFILE" ] && echo "--data-binary @$$BODYFILE")) && \

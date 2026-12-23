@@ -347,7 +347,7 @@
 
 # v2.9.1
 
-## Template Role Bindings 
+## Template Role Bindings
 
 ### Fixes
 

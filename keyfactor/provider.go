@@ -346,6 +346,8 @@ at https://support.keyfactor.com/ and Keyfactor will address issues as resources
 
 | Keyfactor Command Version | Terraform Provider Version |
 |---------------------------|----------------------------|
+| 26.x                      | 2.10.x                     |
+| 25.x                      | 2.10.x                     |
 | 25.x                      | 2.9.x                      |
 | 12.x                      | 2.2.x                      |
 | 11.x                      | 2.2.x                      |

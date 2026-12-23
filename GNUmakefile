@@ -1059,7 +1059,7 @@ export API_JQ
 api-get-raw:
 	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-get-raw: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
 	@if [ -z "$(API_PATH)" ]; then echo "Usage: make api-get-raw API_PATH=<path below the API root> [API_JQ=<jq filter>] KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && \
+	@RC=1; . $(KEYFACTOR_ENV_FILE) && \
 	$(KF_CURL_AUTH) \
 	URL="https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-KeyfactorAPI}/$(API_PATH)" && \
 	RESPFILE=$$(mktemp) && \
@@ -1080,18 +1080,20 @@ api-get-raw:
 # (tf-int-test-*) and delete it again. KEYFACTOR_ENV_FILE is REQUIRED: there is no default lab.
 #   jq -n '{...}' | make api-send-raw API_METHOD=POST API_PATH=CertificateStores KEYFACTOR_ENV_FILE=~/.env_kfclab
 #   make api-send-raw API_METHOD=DELETE API_PATH=CertificateStores/<guid> KEYFACTOR_ENV_FILE=~/.env_kfclab
+# API_VERSION sets the x-keyfactor-api-version header (default 1); some Command v26 endpoints need 2, e.g. Agents/Approve.
 API_METHOD ?= POST
+API_VERSION ?= 1
 api-send-raw:
 	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-send-raw: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
-	@if [ -z "$(API_PATH)" ]; then echo "Usage: [<json body> |] make api-send-raw API_METHOD=POST|PUT|DELETE API_PATH=<path below the API root> KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
-	@. $(KEYFACTOR_ENV_FILE) && \
+	@if [ -z "$(API_PATH)" ]; then echo "Usage: [<json body> |] make api-send-raw API_METHOD=POST|PUT|DELETE API_PATH=<path below the API root> [API_VERSION=<x-keyfactor-api-version, default 1>] KEYFACTOR_ENV_FILE=<env file>"; exit 1; fi
+	@RC=1; . $(KEYFACTOR_ENV_FILE) && \
 	$(KF_CURL_AUTH) \
 	RESPFILE=$$(mktemp) && BODYFILE=$$(mktemp) && \
 	if [ "$(API_METHOD)" = "DELETE" ] || [ "$(API_METHOD)" = "GET" ]; then : > "$$BODYFILE"; else cat > "$$BODYFILE"; fi && \
 	HTTP_STATUS=$$(curl -s $$CURL_TLS -o "$$RESPFILE" -w "%{http_code}" -X "$(API_METHOD)" \
 		"https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-KeyfactorAPI}/$(API_PATH)" \
 		-H "x-keyfactor-requested-with: APIClient" \
-		-H "x-keyfactor-api-version: 1" \
+		-H "x-keyfactor-api-version: $(API_VERSION)" \
 		-H "Content-Type: application/json" \
 		-K "$$KFCFG" \
 		$$([ -s "$$BODYFILE" ] && echo "--data-binary @$$BODYFILE")) && \
@@ -1515,6 +1517,26 @@ api-delete-cert:
 	 esac && \
 	 $(MAKE) -s --no-print-directory api-send-raw API_METHOD=DELETE API_PATH='Certificates/$(CERT_ID)' KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)
 
+# Delete one leftover security identity from Command outside Terraform (DELETE /Security/Identities/{id}), e.g. one a
+# failed post-test destroy left behind. Guarded: it looks the identity up in GET /Security/Identities and refuses unless
+# exactly one identity has that Id and its AccountName starts with "tf-int-" or "tf-demo-", so it cannot remove an
+# identity a person created. The DELETE's HTTP status is printed (HTTP_STATUS: on stderr); a non-2xx answer prints
+# Command's body and exits non-zero. KEYFACTOR_ENV_FILE is REQUIRED.
+#   make api-delete-security-identity ID=<id> KEYFACTOR_ENV_FILE=~/.env_<lab>
+ID ?=
+api-delete-security-identity:
+	@if [ "$(origin KEYFACTOR_ENV_FILE)" = "file" ]; then echo "api-delete-security-identity: pass KEYFACTOR_ENV_FILE=<env file of the lab> explicitly (there is no default lab)"; exit 1; fi
+	@case "$(ID)" in ''|*[!0-9]*) echo "Usage: make api-delete-security-identity ID=<numeric id> KEYFACTOR_ENV_FILE=<env file>"; exit 1;; esac
+	@NAMES=$$($(MAKE) -s --no-print-directory api-get-raw API_PATH='Security/Identities' API_JQ='[.[] | select(.Id == $(ID)) | .AccountName // ""]' KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE) 2>/dev/null) || { echo "api-delete-security-identity: GET Security/Identities failed; refusing"; exit 1; }; \
+	 COUNT=$$(printf '%s' "$$NAMES" | jq 'length') && \
+	 if [ "$$COUNT" != "1" ]; then echo "api-delete-security-identity: refusing: $$COUNT identities have Id $(ID)"; exit 1; fi && \
+	 NAME=$$(printf '%s' "$$NAMES" | jq -r '.[0]') && \
+	 case "$$NAME" in \
+	   tf-int-*|tf-demo-*) echo "api-delete-security-identity: deleting security identity $(ID) (AccountName $$NAME)";; \
+	   *) echo "api-delete-security-identity: refusing: identity $(ID) has AccountName '$$NAME', which does not start with 'tf-int-' or 'tf-demo-'"; exit 1;; \
+	 esac && \
+	 $(MAKE) -s --no-print-directory api-send-raw API_METHOD=DELETE API_PATH='Security/Identities/$(ID)' KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)
+
 # Change a certificate collection's query outside Terraform: GET /CertificateCollections/{id}, then a raw
 # PUT /CertificateCollections with the same Name, Description, DuplicationField, ShowOnDashboard and Favorite and
 # Query=COLLECTION_QUERY. Used to check that the provider reports an out-of-band query edit as drift. GET has no
@@ -1883,7 +1905,7 @@ api-get-cert-store:
 		-K "$$KFAUTH" | jq .
 
 .PHONY: release-harness release-harness-dev build release install test testacc testunit testunit-record testunit-record-one testunit-record-csr testunit-record-cert-import testunit-record-keytypes testunit-record-keytypes-pfx testunit-record-keytypes-csr testunit-record-application testunit-record-pam-provider testunit-record-pam-provider-type testunit-record-security-identity testunit-record-security-role testunit-record-cert-store-type testunit-record-cert-store-types testunit-record-cert-store-ds-guid testunit-record-agent-ds testunit-record-permission-set testunit-record-oauth-claim testunit-record-oauth-role testunit-record-oauth-role-ds testunit-record-oauth-role-claim-assoc testunit-record-enrollment-pattern testunit-record-application-schedules testunit-record-cert-authority testunit-record-cert-template testunit-record-cert-deploy testunit-record-template-role-binding testunit-record-template-role-binding-import testunit-record-cert-store-import testunit-record-oauth-role-import testunit-record-oauth-role-claim-assoc-import testunit-record-oauth-role-claim-assoc-multi testunit-record-oauth-role-nil testunit-record-oauth-claim-nil testunit-record-all testunit-check testunit-regenerate-synthetic testunit-ca testint testint-check testint-run testint-debug testint-debug-run testint-deploy-regression api-probe-mgmt-job-schedule api-probe-store-schedule-cause api-probe-store-create-cause api-probe-removal-methods api-list-stores-without-schedule testint-pam testint-ca testint-template testint-keytypes-pfx testint-keytypes-csr testint-oauth-access-token testint-ca-snapshot testint-ca-diff testall lint check vet fmtcheck fmt tag setversion vendor vendor-dev showlines api-list-applications api-list-cas api-get-ca api-list-cas-short api-update-ca api-ca-schema-diff api-ca-gap-fields api-get-application api-create-application api-update-application api-delete-application api-options-application api-list-pam-providers api-get-pam-provider api-delete-pam-provider api-list-pam-provider-types api-get-pam-provider-type api-delete-pam-provider-type api-list-templates api-get-template api-update-template api-list-certs api-get-cert api-download-cert api-inspect-cert-download api-recover-cert api-recover-cert-pfx api-inspect-cert-recover-pfx api-recover-cert-pem api-list-enrollment-patterns api-get-enrollment-pattern api-enroll-pfx-rsa api-enroll-pfx-rsa-2048 api-enroll-pfx-rsa-3072 api-enroll-pfx-rsa-4096 api-enroll-pfx-rsa-8192 api-enroll-pfx-ecc-p256 api-enroll-pfx-ecc-p384 api-enroll-pfx-ecc-p521 api-enroll-pfx-ecc-p256-both api-enroll-pfx-ecc-p384-both api-enroll-pfx-ecc-p521-both api-enroll-pfx-ecc-curve api-enroll-pfx-ecc-keylen api-enroll-pfx-ecc-nokey api-enroll-pfx-ed25519 api-enroll-pfx-ed448 api-enroll-pfx-ed25519-tmpl api-enroll-pfx-ed448-tmpl api-enroll-pfx-ed25519-both api-enroll-pfx-ed448-both api-enroll-pfx-ed25519-altkey api-enroll-pfx-ed448-altkey api-enroll-pfx-ed25519-255 api-enroll-pfx-ed25519-256 api-enroll-pfx-ed448-448 api-enroll-pfx-ed25519-v1 api-enroll-pfx-ed448-v1 api-check-cert-key api-list-agents
-.PHONY: testunit-repro-ep-readonly-objects testunit-repro-ep-validate-unknown offline-validate-ep-unknown testunit-repro-collection-query-drift lab-leftovers-ep api-delete-cert api-collection-set-query tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate curl-secrets-selftest
+.PHONY: testunit-repro-ep-readonly-objects testunit-repro-ep-validate-unknown offline-validate-ep-unknown testunit-repro-collection-query-drift lab-leftovers-ep api-delete-cert api-delete-security-identity api-collection-set-query tfdocs tfdocs-validate tfdocs-preview docs-check docs-review-status docs-review-scope docs-review-mark install-githooks test-docs-gate curl-secrets-selftest
 
 
 # ===========================================================================

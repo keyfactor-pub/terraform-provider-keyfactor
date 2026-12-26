@@ -1,0 +1,20 @@
+{
+  "format_version": "1.2",
+  "planned_values": {},
+  "resource_changes": [
+    {
+      "address": "keyfactor_certificate_authority.demo",
+      "mode": "managed",
+      "type": "keyfactor_certificate_authority",
+      "name": "demo",
+      "change": {
+        "actions": ["update"],
+        "before": {"id": "2", "key_retention": "2", "client_secret": null, "description": "same"},
+        "after": {"id": "2", "key_retention": "AfterExpiration", "client_secret": "SUPERSECRET-CLIENT-1", "description": "same"},
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {"client_secret": true}
+      }
+    }
+  ]
+}

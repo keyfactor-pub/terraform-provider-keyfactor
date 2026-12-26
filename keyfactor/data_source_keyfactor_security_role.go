@@ -24,7 +24,7 @@ func (r dataSourceSecurityRoleType) GetSchema(_ context.Context) (tfsdk.Schema, 
 			"name": {
 				Type:        types.StringType,
 				Required:    true,
-				Description: "An string associated with a Keyfactor security role.",
+				Description: "A string associated with a Keyfactor security role.",
 			},
 			"description": {
 				Type:        types.StringType,

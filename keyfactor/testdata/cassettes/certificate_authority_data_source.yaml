@@ -7,7 +7,12 @@ interactions:
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
+        form:
+            PageReturned:
+                - "1"
+            ReturnLimit:
+                - "100"
         headers:
             Accept:
                 - application/json
@@ -17,43 +22,48 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/CertificateAuthority
+        url: https://command.lab.local/KeyfactorAPI/CertificateAuthority?PageReturned=1&ReturnLimit=100
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1333
-        body: '[{"Id":1,"LogicalName":"Sub-CA","HostName":"http://ejbca-ca.int25-4-1.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":"","DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{\"syncExternal\":false}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":true,"AllowedRequesters":["InstanceOwner"],"FullScan":{"Interval":{"Minutes":60}},"IncrementalScan":{"Interval":{"Minutes":10}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.kftestlab.com/oauth2/token","ClientId":"upsilon-nu-omega-tau-40459","Scope":"","Audience":"","ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-03-19T20:20:03.2630000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}]'
+        content_length: 9534
+        body: '[{"Id":1,"LogicalName":"Lab-EJBCA-Int-CA","HostName":"http://ejbca.keyfactor-lab.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"MbMVehtX5QGS5oBOlC4dwAdNfS3KJAlGtgEtrwbV","Scope":"","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":2,"LogicalName":"OpenBao PKI","HostName":"https://gateway-gateway-openbao.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"openbao","ConfigurationTenant":"openbao","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-openbao-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":3,"LogicalName":"OpenBao Root CA","HostName":"https://gateway-gateway-openbao.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"openbao","ConfigurationTenant":"openbao","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-openbao-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":4,"LogicalName":"markmonitor-caplugin","HostName":"https://gateway-gateway-markmonitor.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"markmonitor-caplugin","ConfigurationTenant":"markmonitor-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-markmonitor-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":5,"LogicalName":"certinext-caplugin","HostName":"https://gateway-gateway-certinext.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-caplugin","ConfigurationTenant":"certinext-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":8,"LogicalName":"certinext-alt","HostName":"https://gateway-gateway-certinext.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-caplugin","ConfigurationTenant":"certinext-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":18,"LogicalName":"certinext-262-a","HostName":"https://gateway-gateway-certinext-262.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-262-a","ConfigurationTenant":"certinext-262-a","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-262-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":null,"CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}]'
         headers:
             Api-Supported-Versions:
                 - "1.0"
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1333"
+                - "9534"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 19 Mar 2026 20:27:24 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "40"
+                - Mon, 14 Dec 2026 23:46:19 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - d5d7a211-9c71-4719-bb7d-8a958fde48c5
+                - 84d1addf-ee4a-41ed-951c-29c91a01287d
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
             X-Total-Count:
-                - "1"
+                - "7"
         status: 200 OK
         code: 200
-        duration: 861.646985ms
+        duration: 5.044881083s
     - id: 1
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
+        form:
+            PageReturned:
+                - "1"
+            ReturnLimit:
+                - "100"
         headers:
             Accept:
                 - application/json
@@ -63,43 +73,48 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/CertificateAuthority
+        url: https://command.lab.local/KeyfactorAPI/CertificateAuthority?PageReturned=1&ReturnLimit=100
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1333
-        body: '[{"Id":1,"LogicalName":"Sub-CA","HostName":"http://ejbca-ca.int25-4-1.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":"","DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{\"syncExternal\":false}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":true,"AllowedRequesters":["InstanceOwner"],"FullScan":{"Interval":{"Minutes":60}},"IncrementalScan":{"Interval":{"Minutes":10}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.kftestlab.com/oauth2/token","ClientId":"upsilon-nu-omega-tau-40459","Scope":"","Audience":"","ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-03-19T20:20:03.2630000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}]'
+        content_length: 9534
+        body: '[{"Id":1,"LogicalName":"Lab-EJBCA-Int-CA","HostName":"http://ejbca.keyfactor-lab.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"MbMVehtX5QGS5oBOlC4dwAdNfS3KJAlGtgEtrwbV","Scope":"","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":2,"LogicalName":"OpenBao PKI","HostName":"https://gateway-gateway-openbao.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"openbao","ConfigurationTenant":"openbao","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-openbao-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":3,"LogicalName":"OpenBao Root CA","HostName":"https://gateway-gateway-openbao.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"openbao","ConfigurationTenant":"openbao","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-openbao-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":4,"LogicalName":"markmonitor-caplugin","HostName":"https://gateway-gateway-markmonitor.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"markmonitor-caplugin","ConfigurationTenant":"markmonitor-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-markmonitor-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":5,"LogicalName":"certinext-caplugin","HostName":"https://gateway-gateway-certinext.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-caplugin","ConfigurationTenant":"certinext-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":8,"LogicalName":"certinext-alt","HostName":"https://gateway-gateway-certinext.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-caplugin","ConfigurationTenant":"certinext-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":18,"LogicalName":"certinext-262-a","HostName":"https://gateway-gateway-certinext-262.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-262-a","ConfigurationTenant":"certinext-262-a","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-262-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":null,"CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}]'
         headers:
             Api-Supported-Versions:
                 - "1.0"
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1333"
+                - "9534"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 19 Mar 2026 20:27:25 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "44"
+                - Mon, 14 Dec 2026 23:46:24 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 37de903c-cfa2-4f04-ba3c-b27912b67c2b
+                - f9dcd9c9-0512-4496-82ab-38357d93b953
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
             X-Total-Count:
-                - "1"
+                - "7"
         status: 200 OK
         code: 200
-        duration: 139.49986ms
+        duration: 37.046125ms
     - id: 2
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
+        form:
+            PageReturned:
+                - "1"
+            ReturnLimit:
+                - "100"
         headers:
             Accept:
                 - application/json
@@ -109,43 +124,48 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/CertificateAuthority
+        url: https://command.lab.local/KeyfactorAPI/CertificateAuthority?PageReturned=1&ReturnLimit=100
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1333
-        body: '[{"Id":1,"LogicalName":"Sub-CA","HostName":"http://ejbca-ca.int25-4-1.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":"","DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{\"syncExternal\":false}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":true,"AllowedRequesters":["InstanceOwner"],"FullScan":{"Interval":{"Minutes":60}},"IncrementalScan":{"Interval":{"Minutes":10}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.kftestlab.com/oauth2/token","ClientId":"upsilon-nu-omega-tau-40459","Scope":"","Audience":"","ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-03-19T20:20:03.2630000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}]'
+        content_length: 9534
+        body: '[{"Id":1,"LogicalName":"Lab-EJBCA-Int-CA","HostName":"http://ejbca.keyfactor-lab.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"MbMVehtX5QGS5oBOlC4dwAdNfS3KJAlGtgEtrwbV","Scope":"","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":2,"LogicalName":"OpenBao PKI","HostName":"https://gateway-gateway-openbao.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"openbao","ConfigurationTenant":"openbao","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-openbao-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":3,"LogicalName":"OpenBao Root CA","HostName":"https://gateway-gateway-openbao.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"openbao","ConfigurationTenant":"openbao","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-openbao-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":4,"LogicalName":"markmonitor-caplugin","HostName":"https://gateway-gateway-markmonitor.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"markmonitor-caplugin","ConfigurationTenant":"markmonitor-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-markmonitor-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":5,"LogicalName":"certinext-caplugin","HostName":"https://gateway-gateway-certinext.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-caplugin","ConfigurationTenant":"certinext-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":8,"LogicalName":"certinext-alt","HostName":"https://gateway-gateway-certinext.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-caplugin","ConfigurationTenant":"certinext-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":18,"LogicalName":"certinext-262-a","HostName":"https://gateway-gateway-certinext-262.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-262-a","ConfigurationTenant":"certinext-262-a","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-262-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":null,"CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}]'
         headers:
             Api-Supported-Versions:
                 - "1.0"
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1333"
+                - "9534"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 19 Mar 2026 20:27:26 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "41"
+                - Mon, 14 Dec 2026 23:46:25 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - befe2ee3-b698-4c1a-9f8f-24a457653780
+                - dfcc815f-760c-49b9-a26f-27f2a5ccd69d
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
             X-Total-Count:
-                - "1"
+                - "7"
         status: 200 OK
         code: 200
-        duration: 139.076171ms
+        duration: 27.153708ms
     - id: 3
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
+        form:
+            PageReturned:
+                - "1"
+            ReturnLimit:
+                - "100"
         headers:
             Accept:
                 - application/json
@@ -155,43 +175,48 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/CertificateAuthority
+        url: https://command.lab.local/KeyfactorAPI/CertificateAuthority?PageReturned=1&ReturnLimit=100
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1333
-        body: '[{"Id":1,"LogicalName":"Sub-CA","HostName":"http://ejbca-ca.int25-4-1.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":"","DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{\"syncExternal\":false}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":true,"AllowedRequesters":["InstanceOwner"],"FullScan":{"Interval":{"Minutes":60}},"IncrementalScan":{"Interval":{"Minutes":10}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.kftestlab.com/oauth2/token","ClientId":"upsilon-nu-omega-tau-40459","Scope":"","Audience":"","ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-03-19T20:20:03.2630000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}]'
+        content_length: 9534
+        body: '[{"Id":1,"LogicalName":"Lab-EJBCA-Int-CA","HostName":"http://ejbca.keyfactor-lab.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"MbMVehtX5QGS5oBOlC4dwAdNfS3KJAlGtgEtrwbV","Scope":"","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":2,"LogicalName":"OpenBao PKI","HostName":"https://gateway-gateway-openbao.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"openbao","ConfigurationTenant":"openbao","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-openbao-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":3,"LogicalName":"OpenBao Root CA","HostName":"https://gateway-gateway-openbao.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"openbao","ConfigurationTenant":"openbao","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-openbao-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":4,"LogicalName":"markmonitor-caplugin","HostName":"https://gateway-gateway-markmonitor.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"markmonitor-caplugin","ConfigurationTenant":"markmonitor-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-markmonitor-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":5,"LogicalName":"certinext-caplugin","HostName":"https://gateway-gateway-certinext.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-caplugin","ConfigurationTenant":"certinext-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":8,"LogicalName":"certinext-alt","HostName":"https://gateway-gateway-certinext.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-caplugin","ConfigurationTenant":"certinext-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":18,"LogicalName":"certinext-262-a","HostName":"https://gateway-gateway-certinext-262.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-262-a","ConfigurationTenant":"certinext-262-a","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-262-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":null,"CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}]'
         headers:
             Api-Supported-Versions:
                 - "1.0"
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1333"
+                - "9534"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 19 Mar 2026 20:27:26 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "40"
+                - Mon, 14 Dec 2026 23:46:25 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 769b15a4-afdc-4ce5-9a1f-f5503f7bb159
+                - 11b81760-5eab-4802-8a28-795ec949df79
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
             X-Total-Count:
-                - "1"
+                - "7"
         status: 200 OK
         code: 200
-        duration: 140.957735ms
+        duration: 31.495791ms
     - id: 4
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
+        form:
+            PageReturned:
+                - "1"
+            ReturnLimit:
+                - "100"
         headers:
             Accept:
                 - application/json
@@ -201,43 +226,43 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/CertificateAuthority
+        url: https://command.lab.local/KeyfactorAPI/CertificateAuthority?PageReturned=1&ReturnLimit=100
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1333
-        body: '[{"Id":1,"LogicalName":"Sub-CA","HostName":"http://ejbca-ca.int25-4-1.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":"","DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{\"syncExternal\":false}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":true,"AllowedRequesters":["InstanceOwner"],"FullScan":{"Interval":{"Minutes":60}},"IncrementalScan":{"Interval":{"Minutes":10}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.kftestlab.com/oauth2/token","ClientId":"upsilon-nu-omega-tau-40459","Scope":"","Audience":"","ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-03-19T20:20:03.2630000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}]'
+        content_length: 9534
+        body: '[{"Id":1,"LogicalName":"Lab-EJBCA-Int-CA","HostName":"http://ejbca.keyfactor-lab.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"MbMVehtX5QGS5oBOlC4dwAdNfS3KJAlGtgEtrwbV","Scope":"","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":2,"LogicalName":"OpenBao PKI","HostName":"https://gateway-gateway-openbao.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"openbao","ConfigurationTenant":"openbao","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-openbao-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":3,"LogicalName":"OpenBao Root CA","HostName":"https://gateway-gateway-openbao.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"openbao","ConfigurationTenant":"openbao","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-openbao-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":4,"LogicalName":"markmonitor-caplugin","HostName":"https://gateway-gateway-markmonitor.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"markmonitor-caplugin","ConfigurationTenant":"markmonitor-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-markmonitor-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":5,"LogicalName":"certinext-caplugin","HostName":"https://gateway-gateway-certinext.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-caplugin","ConfigurationTenant":"certinext-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":8,"LogicalName":"certinext-alt","HostName":"https://gateway-gateway-certinext.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-caplugin","ConfigurationTenant":"certinext-caplugin","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true},{"Id":18,"LogicalName":"certinext-262-a","HostName":"https://gateway-gateway-certinext-262.lab.local/AnyGatewayREST/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"certinext-262-a","ConfigurationTenant":"certinext-262-a","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"anygateway-gateway-certinext-262-client","Scope":"keyfactor-anyca-gateway","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":null,"CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}]'
         headers:
             Api-Supported-Versions:
                 - "1.0"
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1333"
+                - "9534"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 19 Mar 2026 20:27:27 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "39"
+                - Mon, 14 Dec 2026 23:46:25 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - c226764b-97d4-45bb-84af-6b05e9435dab
+                - 675baae3-67d0-4917-b379-502da31a2167
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
             X-Total-Count:
-                - "1"
+                - "7"
         status: 200 OK
         code: 200
-        duration: 147.212015ms
+        duration: 29.8195ms
     - id: 5
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -247,41 +272,41 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/CertificateAuthority/1
+        url: https://command.lab.local/KeyfactorAPI/CertificateAuthority/1
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1331
-        body: '{"Id":1,"LogicalName":"Sub-CA","HostName":"http://ejbca-ca.int25-4-1.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":"","DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{\"syncExternal\":false}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":true,"AllowedRequesters":["InstanceOwner"],"FullScan":{"Interval":{"Minutes":60}},"IncrementalScan":{"Interval":{"Minutes":10}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.kftestlab.com/oauth2/token","ClientId":"upsilon-nu-omega-tau-40459","Scope":"","Audience":"","ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-03-19T20:20:03.2630000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}'
+        content_length: 1325
+        body: '{"Id":1,"LogicalName":"Lab-EJBCA-Int-CA","HostName":"http://ejbca.keyfactor-lab.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"MbMVehtX5QGS5oBOlC4dwAdNfS3KJAlGtgEtrwbV","Scope":"","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1331"
+                - "1325"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 19 Mar 2026 20:27:27 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "38"
+                - Mon, 14 Dec 2026 23:46:25 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 0ec99397-9cf6-457e-b1ed-e78f1e7865d8
+                - 6d5931c8-ab1e-4637-8e07-72de531a7b64
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 154.127961ms
+        duration: 19.7465ms
     - id: 6
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -291,41 +316,41 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/CertificateAuthority/1
+        url: https://command.lab.local/KeyfactorAPI/CertificateAuthority/1
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1331
-        body: '{"Id":1,"LogicalName":"Sub-CA","HostName":"http://ejbca-ca.int25-4-1.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":"","DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{\"syncExternal\":false}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":true,"AllowedRequesters":["InstanceOwner"],"FullScan":{"Interval":{"Minutes":60}},"IncrementalScan":{"Interval":{"Minutes":10}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.kftestlab.com/oauth2/token","ClientId":"upsilon-nu-omega-tau-40459","Scope":"","Audience":"","ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-03-19T20:20:03.2630000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}'
+        content_length: 1325
+        body: '{"Id":1,"LogicalName":"Lab-EJBCA-Int-CA","HostName":"http://ejbca.keyfactor-lab.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"MbMVehtX5QGS5oBOlC4dwAdNfS3KJAlGtgEtrwbV","Scope":"","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1331"
+                - "1325"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 19 Mar 2026 20:27:28 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "35"
+                - Mon, 14 Dec 2026 23:46:25 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - ec560174-5b0d-4d66-b21a-3f7c2827ea06
+                - c267fb4a-aa7b-4807-b015-6cd958b98529
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 131.704438ms
+        duration: 21.538083ms
     - id: 7
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -335,41 +360,41 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/CertificateAuthority/1
+        url: https://command.lab.local/KeyfactorAPI/CertificateAuthority/1
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1331
-        body: '{"Id":1,"LogicalName":"Sub-CA","HostName":"http://ejbca-ca.int25-4-1.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":"","DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{\"syncExternal\":false}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":true,"AllowedRequesters":["InstanceOwner"],"FullScan":{"Interval":{"Minutes":60}},"IncrementalScan":{"Interval":{"Minutes":10}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.kftestlab.com/oauth2/token","ClientId":"upsilon-nu-omega-tau-40459","Scope":"","Audience":"","ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-03-19T20:20:03.2630000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}'
+        content_length: 1325
+        body: '{"Id":1,"LogicalName":"Lab-EJBCA-Int-CA","HostName":"http://ejbca.keyfactor-lab.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"MbMVehtX5QGS5oBOlC4dwAdNfS3KJAlGtgEtrwbV","Scope":"","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1331"
+                - "1325"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 19 Mar 2026 20:27:29 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "36"
+                - Mon, 14 Dec 2026 23:46:25 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 195431c0-3bd7-478e-9eb7-c0e6830d0588
+                - 73fbd937-be8a-4194-9529-17fb4582fdca
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 167.787178ms
+        duration: 20.687625ms
     - id: 8
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -379,41 +404,41 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/CertificateAuthority/1
+        url: https://command.lab.local/KeyfactorAPI/CertificateAuthority/1
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1331
-        body: '{"Id":1,"LogicalName":"Sub-CA","HostName":"http://ejbca-ca.int25-4-1.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":"","DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{\"syncExternal\":false}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":true,"AllowedRequesters":["InstanceOwner"],"FullScan":{"Interval":{"Minutes":60}},"IncrementalScan":{"Interval":{"Minutes":10}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.kftestlab.com/oauth2/token","ClientId":"upsilon-nu-omega-tau-40459","Scope":"","Audience":"","ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-03-19T20:20:03.2630000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}'
+        content_length: 1325
+        body: '{"Id":1,"LogicalName":"Lab-EJBCA-Int-CA","HostName":"http://ejbca.keyfactor-lab.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"MbMVehtX5QGS5oBOlC4dwAdNfS3KJAlGtgEtrwbV","Scope":"","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1331"
+                - "1325"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 19 Mar 2026 20:27:29 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "35"
+                - Mon, 14 Dec 2026 23:46:25 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - d17f0f8f-4fc0-4132-b7c2-a8c60a5d9092
+                - 5ef23158-8195-497a-8193-0ca229df11a6
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 129.380135ms
+        duration: 21.324625ms
     - id: 9
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -423,31 +448,31 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/CertificateAuthority/1
+        url: https://command.lab.local/KeyfactorAPI/CertificateAuthority/1
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1331
-        body: '{"Id":1,"LogicalName":"Sub-CA","HostName":"http://ejbca-ca.int25-4-1.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":"","DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{\"syncExternal\":false}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":null,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":true,"AllowedRequesters":["InstanceOwner"],"FullScan":{"Interval":{"Minutes":60}},"IncrementalScan":{"Interval":{"Minutes":10}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.kftestlab.com/oauth2/token","ClientId":"upsilon-nu-omega-tau-40459","Scope":"","Audience":"","ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-03-19T20:20:03.2630000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}'
+        content_length: 1325
+        body: '{"Id":1,"LogicalName":"Lab-EJBCA-Int-CA","HostName":"http://ejbca.keyfactor-lab.svc.cluster.local:8082/ejbca","Delegate":false,"UseCAConnector":false,"ConnectorPool":null,"DelegateEnrollment":false,"ForestRoot":"ejbca","ConfigurationTenant":"ejbca","Remote":false,"Agent":null,"AgentName":null,"AgentUsername":null,"Standalone":false,"MonitorThresholds":false,"IssuanceMax":null,"IssuanceMin":null,"DenialMax":0,"FailureMax":null,"RFCEnforcement":false,"Properties":"{}","AllowedEnrollmentTypes":3,"KeyRetention":1,"KeyRetentionDays":0,"ExplicitCredentials":false,"SubscriberTerms":false,"ExplicitUser":null,"ExplicitPassword":null,"UseAllowedRequesters":false,"AllowedRequesters":[],"FullScan":{"Interval":{"Minutes":720}},"IncrementalScan":{"Interval":{"Minutes":5}},"ThresholdCheck":null,"CAType":1,"AuthCertificate":null,"EnforceUniqueDN":false,"AllowOneClickRenewals":true,"NewEndEntityOnRenewAndReissue":true,"TokenURL":"https://auth.lab.local/application/o/token/","ClientId":"MbMVehtX5QGS5oBOlC4dwAdNfS3KJAlGtgEtrwbV","Scope":"","Audience":null,"ClientSecret":{"SecretValue":"********************","Parameters":{},"Provider":null},"LastScan":"2026-12-14T23:45:00.1800000","CertificateCleanupEnabled":null,"TimeAfterExpiration":null,"TimeAfterExpirationUnits":null,"DeleteWithArchivedKey":null,"UseForEnrollment":true}'
         headers:
             Api-Supported-Versions:
                 - "1.0"
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1331"
+                - "1325"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Thu, 19 Mar 2026 20:27:30 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "36"
+                - Mon, 14 Dec 2026 23:46:26 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - bc415956-bab0-4f71-acea-549454bf950c
+                - 11a76aea-249b-4283-a28b-1c5f50751653
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 147.388662ms
+        duration: 21.487417ms

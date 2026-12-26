@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
-	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v24/api/keyfactor/v1"
+	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -44,7 +44,7 @@ func (m useStateOrNullModifier) Modify(_ context.Context, req tfsdk.ModifyAttrib
 	if req.AttributeConfig.IsUnknown() {
 		return
 	}
-	// When state is unknown, we have nothing useful — leave plan as-is.
+	// When state is unknown, we have nothing useful : leave plan as-is.
 	if req.AttributeState.IsUnknown() {
 		return
 	}
@@ -64,7 +64,7 @@ func (m useStateOrNullModifier) Modify(_ context.Context, req tfsdk.ModifyAttrib
 // without the framework rejecting it as "Provider produced inconsistent
 // result after apply" (the stale prior value would otherwise be pinned as
 // the "planned" value, which the real post-apply value legitimately no
-// longer matches). See dev-harness Gap B / GH issue #195 follow-up.
+// longer matches).
 type displayNameFollowsFriendlyNameModifier struct{}
 
 func (m displayNameFollowsFriendlyNameModifier) Description(_ context.Context) string {
@@ -283,7 +283,7 @@ type resourceCertificateTemplateType struct{}
 
 func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Schema, diag.Diagnostics) {
 	return tfsdk.Schema{
-		Description: "Manages a Keyfactor Command Certificate Template. Templates are created/deleted by importing from the CA — this resource only manages template settings (Update + Import). Setting `allowed_enrollment_types=0` effectively disables enrollment for the template.",
+		Description: "Manages a Keyfactor Command Certificate Template. Templates are created/deleted by importing from the CA; this resource only manages template settings (Update + Import). Setting `allowed_enrollment_types=0` effectively disables enrollment for the template.",
 		Attributes: map[string]tfsdk.Attribute{
 			// Identity
 			"id": {
@@ -345,7 +345,7 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 			"configuration_tenant": {
 				Type:          types.StringType,
 				Computed:      true,
-				Description:   "Configuration tenant. Read-only.",
+				Description:   "Configuration tenant the template belongs to, as reported by Command. Read-only: it cannot be set in configuration.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"key_archival": {
@@ -367,7 +367,7 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 				Type:          types.Int64Type,
 				Optional:      true,
 				Computed:      true,
-				Description:   "Key retention policy: 0=None, 1=SettingDriven, 2=Always, 3=Never.",
+				Description:   "Key retention policy: 0=None (Command also calls this Disabled), 1=Indefinite, 2=AfterExpiration, 3=FromIssuance.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"key_retention_days": {
@@ -381,21 +381,21 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 				Type:          types.Int64Type,
 				Optional:      true,
 				Computed:      true,
-				Description:   "Bitmask of allowed enrollment types: 0=none (disabled), 1=PFX, 2=CSR, 3=both. Setting to 0 effectively disables the template. Deprecated in Command v25+ (use enrollment patterns).",
+				Description:   "Bitmask of allowed enrollment types: 1=PFX enrollment, 2=CSR enrollment, 4=CSR generation. Add the values to combine them (0=none, 3=PFX and CSR enrollment, 7=all three). Setting to 0 effectively disables the template. Command deprecates this template field in v25+ in favor of enrollment patterns.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"use_allowed_requesters": {
 				Type:          types.BoolType,
 				Optional:      true,
 				Computed:      true,
-				Description:   "Whether to restrict enrollment to specific requesters. Deprecated in Command v25+ (use keyfactor_template_role_binding instead).",
+				Description:   "Whether to restrict enrollment to specific requesters. Deprecated in Command v25+: only affects the template's default enrollment pattern (for per-pattern roles use keyfactor_enrollment_pattern or keyfactor_enrollment_pattern_role_binding). See PUT /Templates docs: https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"allowed_requesters": {
 				Type:          types.ListType{ElemType: types.StringType},
 				Optional:      true,
 				Computed:      true,
-				Description:   "List of security roles allowed to enroll. Deprecated in Command v25+ (use keyfactor_template_role_binding instead). Computed because Update() preserves the server's current value when this attribute is left undeclared (see preserveUndeclaredTemplateFields) -- an undeclared value is not necessarily null.",
+				Description:   "List of security roles allowed to enroll. Deprecated in Command v25+: only affects the template's default enrollment pattern (for per-pattern roles use keyfactor_enrollment_pattern or keyfactor_enrollment_pattern_role_binding). Computed because Update() preserves the server's current value when this attribute is left undeclared (see preserveUndeclaredTemplateFields) -- an undeclared value is not necessarily null. See PUT /Templates docs: https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm",
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 			},
 			"requires_approval": {
@@ -433,27 +433,31 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 			"template_regexes": {
 				Optional:      true,
 				Computed:      true,
-				Description:   "Subject field regex validation rules. Deprecated in Command v25+. Computed because Update() preserves the server's current value when this attribute is left undeclared (see preserveUndeclaredTemplateFields) -- an undeclared value is not necessarily null.",
+				Description:   "Subject field regex validation rules. Deprecated in Command v25+. Computed: leaving this attribute undeclared preserves the template's current server-side value rather than clearing it.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"subject_part": {
-							Type:     types.StringType,
-							Required: true,
+							Description: "Subject part the regex applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`).",
+							Type:        types.StringType,
+							Required:    true,
 						},
 						"regex": {
-							Type:     types.StringType,
-							Required: true,
+							Description: "Regular expression that the value of the subject part must match.",
+							Type:        types.StringType,
+							Required:    true,
 						},
 						"error": {
-							Type:     types.StringType,
-							Optional: true,
-							Computed: true,
+							Description: "Error message shown when the value does not match the regex.",
+							Type:        types.StringType,
+							Optional:    true,
+							Computed:    true,
 						},
 						"case_sensitive": {
-							Type:     types.BoolType,
-							Optional: true,
-							Computed: true,
+							Description: "Whether the regex match is case sensitive.",
+							Type:        types.BoolType,
+							Optional:    true,
+							Computed:    true,
 						},
 					},
 				),
@@ -461,17 +465,19 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 			"template_defaults": {
 				Optional:      true,
 				Computed:      true,
-				Description:   "Default values for subject fields. Deprecated in Command v25+. Computed because Update() preserves the server's current value when this attribute is left undeclared (see preserveUndeclaredTemplateFields) -- an undeclared value is not necessarily null.",
+				Description:   "Default values for subject fields. Deprecated in Command v25+. Computed: leaving this attribute undeclared preserves the template's current server-side value rather than clearing it.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"subject_part": {
-							Type:     types.StringType,
-							Required: true,
+							Description: "Subject part the default value applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`).",
+							Type:        types.StringType,
+							Required:    true,
 						},
 						"value": {
-							Type:     types.StringType,
-							Required: true,
+							Description: "Default value for the subject part.",
+							Type:        types.StringType,
+							Required:    true,
 						},
 					},
 				),
@@ -479,18 +485,20 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 			"enrollment_fields": {
 				Optional:      true,
 				Computed:      true,
-				Description:   "Custom enrollment fields for CSR/PFX enrollment. Deprecated in Command v25+. Computed because Update() preserves the server's current value when this attribute is left undeclared (see preserveUndeclaredTemplateFields) -- an undeclared value is not necessarily null.",
+				Description:   "Custom enrollment fields for CSR/PFX enrollment. Deprecated in Command v25+. Computed: leaving this attribute undeclared preserves the template's current server-side value rather than clearing it.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"id": {
+							Description:   "Keyfactor Command ID of the enrollment field.",
 							Type:          types.Int64Type,
 							Computed:      true,
 							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 						},
 						"name": {
-							Type:     types.StringType,
-							Required: true,
+							Description: "Name of the custom enrollment field.",
+							Type:        types.StringType,
+							Required:    true,
 						},
 						"data_type": {
 							Type:        types.Int64Type,
@@ -498,8 +506,9 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 							Description: "1=String, 2=MultiValue.",
 						},
 						"options": {
-							Type:     types.ListType{ElemType: types.StringType},
-							Optional: true,
+							Description: "Allowed values for the field when `data_type` is multi-value.",
+							Type:        types.ListType{ElemType: types.StringType},
+							Optional:    true,
 						},
 					},
 				),
@@ -507,11 +516,12 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 			"metadata_fields": {
 				Optional:      true,
 				Computed:      true,
-				Description:   "Metadata field associations for this template. Computed because Update() preserves the server's current value when this attribute is left undeclared (see preserveUndeclaredTemplateFields) -- an undeclared value is not necessarily null.",
+				Description:   "Metadata field associations for this template. Computed: leaving this attribute undeclared preserves the template's current server-side value rather than clearing it.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{useStateOrNullModifier{}},
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"id": {
+							Description:   "Keyfactor Command ID of the template metadata field association.",
 							Type:          types.Int64Type,
 							Computed:      true,
 							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
@@ -522,14 +532,16 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 							Description: "ID of the metadata field definition.",
 						},
 						"default_value": {
-							Type:     types.StringType,
-							Optional: true,
-							Computed: true,
+							Description: "Default value for the metadata field.",
+							Type:        types.StringType,
+							Optional:    true,
+							Computed:    true,
 						},
 						"validation": {
-							Type:     types.StringType,
-							Optional: true,
-							Computed: true,
+							Description: "Regular expression used to validate values of the metadata field.",
+							Type:        types.StringType,
+							Optional:    true,
+							Computed:    true,
 						},
 						"enrollment": {
 							Type:          types.Int64Type,
@@ -539,14 +551,16 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 							PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 						},
 						"message": {
-							Type:     types.StringType,
-							Optional: true,
-							Computed: true,
+							Description: "Message shown when a value fails the validation regex.",
+							Type:        types.StringType,
+							Optional:    true,
+							Computed:    true,
 						},
 						"case_sensitive": {
-							Type:     types.BoolType,
-							Optional: true,
-							Computed: true,
+							Description: "Whether the validation regex is case sensitive.",
+							Type:        types.BoolType,
+							Optional:    true,
+							Computed:    true,
 						},
 					},
 				),
@@ -560,16 +574,19 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"id": {
-							Type:     types.Int64Type,
-							Computed: true,
+							Description: "Keyfactor Command ID of the extended key usage.",
+							Type:        types.Int64Type,
+							Computed:    true,
 						},
 						"oid": {
-							Type:     types.StringType,
-							Computed: true,
+							Description: "Object identifier (OID) of the extended key usage.",
+							Type:        types.StringType,
+							Computed:    true,
 						},
 						"display_name": {
-							Type:     types.StringType,
-							Computed: true,
+							Description: "Display name of the extended key usage.",
+							Type:        types.StringType,
+							Computed:    true,
 						},
 					},
 				),
@@ -581,16 +598,19 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 				Attributes: tfsdk.ListNestedAttributes(
 					map[string]tfsdk.Attribute{
 						"algorithm": {
-							Type:     types.StringType,
-							Computed: true,
+							Description: "Name of the key algorithm as reported by Command (for example `RSA`, `ECDSA`, `Ed25519` or `Ed448`).",
+							Type:        types.StringType,
+							Computed:    true,
 						},
 						"bit_lengths": {
-							Type:     types.ListType{ElemType: types.Int64Type},
-							Computed: true,
+							Description: "Key bit lengths supported for the algorithm.",
+							Type:        types.ListType{ElemType: types.Int64Type},
+							Computed:    true,
 						},
 						"curves": {
-							Type:     types.ListType{ElemType: types.StringType},
-							Computed: true,
+							Description: "Curve OIDs supported for the algorithm, where applicable (for example for `ECDSA`).",
+							Type:        types.ListType{ElemType: types.StringType},
+							Computed:    true,
 						},
 					},
 				),
@@ -603,29 +623,36 @@ func (r resourceCertificateTemplateType) GetSchema(_ context.Context) (tfsdk.Sch
 				Description:   "Manageability level (Command v25+, read-only).",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
+			// The four cleanup attributes carry prior state forward like every other
+			// Optional+Computed scalar above: without a modifier the framework plans
+			// them unknown ("known after apply") on any update that changes something else.
 			"certificate_cleanup_enabled": {
-				Type:        types.BoolType,
-				Optional:    true,
-				Computed:    true,
-				Description: "Whether expired certificate cleanup is enabled (Command v25+).",
+				Type:          types.BoolType,
+				Optional:      true,
+				Computed:      true,
+				Description:   "Whether expired certificate cleanup is enabled (Command v25+).",
+				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"time_after_expiration": {
-				Type:        types.Int64Type,
-				Optional:    true,
-				Computed:    true,
-				Description: "Time after expiration before cleanup eligibility (Command v25+).",
+				Type:          types.Int64Type,
+				Optional:      true,
+				Computed:      true,
+				Description:   "Time after expiration before cleanup eligibility (Command v25+).",
+				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"time_after_expiration_units": {
-				Type:        types.Int64Type,
-				Optional:    true,
-				Computed:    true,
-				Description: "Units for time_after_expiration: 0=Days, 1=Weeks, 2=Months (Command v25+).",
+				Type:          types.Int64Type,
+				Optional:      true,
+				Computed:      true,
+				Description:   "Units for time_after_expiration: 0=Days, 1=Weeks, 2=Months (Command v25+).",
+				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"delete_with_archived_key": {
-				Type:        types.BoolType,
-				Optional:    true,
-				Computed:    true,
-				Description: "Whether to delete certificates with archived keys during cleanup (Command v25+).",
+				Type:          types.BoolType,
+				Optional:      true,
+				Computed:      true,
+				Description:   "Whether to delete certificates with archived keys during cleanup (Command v25+).",
+				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 		},
 	}, nil
@@ -782,7 +809,7 @@ func templateResponseToState(resp *v1.TemplatesTemplateRetrievalResponse) Keyfac
 	}
 
 	// Manageability (v25+)
-	if resp.Manageability.IsSet() && resp.Manageability.Get() != nil {
+	if resp.Manageability != nil {
 		state.Manageability = types.Int64{Value: int64(resp.GetManageability())}
 	} else {
 		state.Manageability = types.Int64{Null: true}
@@ -854,8 +881,8 @@ func templateResponseToState(resp *v1.TemplatesTemplateRetrievalResponse) Keyfac
 		pol.DefaultCertificateOwnerRoleID = nullableInt32ToTfInt64(p.DefaultCertificateOwnerRoleId)
 		pol.DefaultCertificateOwnerRoleName = nullableStringToTfString(p.DefaultCertificateOwnerRoleName)
 
-		if p.KeyInfo != nil {
-			pol.KeyInfo = algorithmDataToKeyInfo(p.KeyInfo)
+		if len(p.PrimaryKeyAlgorithms) > 0 {
+			pol.KeyInfo = algorithmDataToKeyInfo(p.PrimaryKeyAlgorithms)
 		}
 		state.TemplatePolicy = pol
 	}
@@ -925,19 +952,19 @@ func templateResponseToState(resp *v1.TemplatesTemplateRetrievalResponse) Keyfac
 		)
 	}
 
-	// KeyAlgorithms (from KeyAlgorithms.KeyInfo in the SDK struct)
-	if resp.KeyAlgorithms != nil && resp.KeyAlgorithms.KeyInfo != nil {
-		ki := resp.KeyAlgorithms.KeyInfo
-		algEntries := map[string]*v1.CSSCMSDataModelModelsTemplatesAlgorithmsAlgorithmData{
-			"RSA":     ki.RSA,
-			"ECDSA":   ki.ECDSA,
-			"Ed448":   ki.Ed448,
-			"Ed25519": ki.Ed25519,
-		}
-		for _, name := range []string{"RSA", "ECDSA", "Ed448", "Ed25519"} {
-			data := algEntries[name]
-			if data == nil {
-				continue
+	// KeyAlgorithms (from KeyAlgorithms.PrimaryKeyAlgorithms / AlternativeKeyAlgorithms
+	// in the v25+ SDK struct -- the old fixed RSA/ECDSA/Ed448/Ed25519 KeyInfo shape was
+	// replaced by a name-keyed list split into primary and alternative sets; this
+	// "supported key algorithms reported by the CA" attribute represents the full
+	// catalog, so both sets are combined here).
+	if resp.KeyAlgorithms != nil {
+		var combined []v1.EnrollmentPatternsAlgorithmsAlgorithmDataResponse
+		combined = append(combined, resp.KeyAlgorithms.PrimaryKeyAlgorithms...)
+		combined = append(combined, resp.KeyAlgorithms.AlternativeKeyAlgorithms...)
+		for _, data := range combined {
+			name := ""
+			if data.Name.Get() != nil {
+				name = *data.Name.Get()
 			}
 			entry := TemplateKeyAlgorithmEntry{
 				Algorithm: types.String{Value: name},
@@ -965,16 +992,33 @@ func templateResponseToState(resp *v1.TemplatesTemplateRetrievalResponse) Keyfac
 	return state
 }
 
-func algorithmDataToKeyInfo(ki *v1.CSSCMSDataModelModelsTemplatesAlgorithmsKeyInfo) *TemplateKeyInfo {
+// algorithmDataToKeyInfo maps the v25+ name-keyed PrimaryKeyAlgorithms list
+// back onto the pre-v25 fixed RSA/ECDSA/Ed448/Ed25519 TemplateKeyInfo shape
+// exposed by template_policy.key_info. Entries with unrecognized names are
+// dropped (there is no schema slot for them).
+func algorithmDataToKeyInfo(algos []v1.EnrollmentPatternsAlgorithmsAlgorithmDataResponse) *TemplateKeyInfo {
 	result := &TemplateKeyInfo{}
-	result.RSA = algorithmDataToEntry(ki.RSA)
-	result.ECDSA = algorithmDataToEntry(ki.ECDSA)
-	result.Ed448 = algorithmDataToEntry(ki.Ed448)
-	result.Ed25519 = algorithmDataToEntry(ki.Ed25519)
+	for i := range algos {
+		data := &algos[i]
+		name := ""
+		if data.Name.Get() != nil {
+			name = *data.Name.Get()
+		}
+		switch name {
+		case "RSA":
+			result.RSA = algorithmDataToEntry(data)
+		case "ECDSA":
+			result.ECDSA = algorithmDataToEntry(data)
+		case "Ed448":
+			result.Ed448 = algorithmDataToEntry(data)
+		case "Ed25519":
+			result.Ed25519 = algorithmDataToEntry(data)
+		}
+	}
 	return result
 }
 
-func algorithmDataToEntry(data *v1.CSSCMSDataModelModelsTemplatesAlgorithmsAlgorithmData) *TemplateKeyInfoAlgorithm {
+func algorithmDataToEntry(data *v1.EnrollmentPatternsAlgorithmsAlgorithmDataResponse) *TemplateKeyInfoAlgorithm {
 	if data == nil {
 		return nil
 	}
@@ -1022,8 +1066,7 @@ func buildTemplateUpdateRequest(
 		req.AllowedEnrollmentTypes = &et
 	}
 	if !plan.UseAllowedRequesters.Null && !plan.UseAllowedRequesters.Unknown {
-		v := plan.UseAllowedRequesters.Value
-		req.UseAllowedRequesters = &v
+		req.SetUseAllowedRequesters(plan.UseAllowedRequesters.Value)
 	}
 	if !plan.AllowedRequesters.Null && !plan.AllowedRequesters.Unknown {
 		var requesters []string
@@ -1077,7 +1120,7 @@ func buildTemplateUpdateRequest(
 			pol.SetDefaultCertificateOwnerRoleId(int32(p.DefaultCertificateOwnerRoleID.Value))
 		}
 		if p.KeyInfo != nil {
-			pol.KeyInfo = buildKeyInfoRequest(p.KeyInfo)
+			pol.PrimaryKeyAlgorithms = buildKeyInfoRequest(p.KeyInfo)
 		}
 		req.TemplatePolicy = pol
 	}
@@ -1173,7 +1216,7 @@ func buildTemplateUpdateRequest(
 	return req
 }
 
-// preserveUndeclaredTemplateFields extends the #195 read-modify-write
+// preserveUndeclaredTemplateFields extends the read-modify-write
 // pattern -- originally scoped to AllowedRequesters/UseAllowedRequesters
 // only (formerly its own preserveAllowedRequesters helper, folded in here
 // since templateResponseToState already computes the identical
@@ -1185,10 +1228,9 @@ func buildTemplateUpdateRequest(
 // server-side rather than leaving it unchanged. Before this fix, an update
 // that only declared (say) friendly_name silently reset every OTHER
 // undeclared Optional field on the template -- observed live: key_retention
-// "FromIssuance" -> "None" and allow_one_click_renewals true -> false
-// (dev-harness certificate_template_demo finding, completes #195). This
+// "FromIssuance" -> "None" and allow_one_click_renewals true -> false. This
 // mirrors the same systematic sweep already applied to
-// keyfactor_template_role_binding's buildTemplateRoleBindingUpdateArg (#190).
+// keyfactor_template_role_binding's buildTemplateRoleBindingUpdateArg.
 //
 // current must come from a GET performed immediately before this update
 // (see Update()), not this resource's own prior Terraform state -- state
@@ -1209,8 +1251,7 @@ func buildTemplateUpdateRequest(
 // declared `x = []` and intends a clear. The checks below key off nil-ness,
 // not len(), for exactly that reason: a `len(plan.X) == 0` check cannot tell
 // those two cases apart and would silently refill a declared-empty list from
-// the server, so the clear the user asked for would never actually happen
-// (see full-review round 2 finding #1).
+// the server, so the clear the user asked for would never actually happen.
 //
 // Every field TemplatesTemplateUpdateRequest can represent is covered here.
 // KeyType is the one further field GetTemplateResponse (the OLDER client
@@ -1232,8 +1273,7 @@ func preserveUndeclaredTemplateFields(plan *KeyfactorCertificateTemplateState, c
 	// CONFIG actually declares the attribute -- NOT on plan null-ness, unlike
 	// every other field below.
 	//
-	// Why plan null-ness is the wrong signal here (full-review round 5
-	// [HIGH]): allowed_requesters is Optional+Computed with
+	// Why plan null-ness is the wrong signal here: allowed_requesters is Optional+Computed with
 	// useStateOrNullModifier, so when config leaves it undeclared, its plan
 	// value isn't Null -- MarkComputedNilsAsUnknown marks it Unknown
 	// (whenever ANY other attribute on this resource changes), and
@@ -1343,8 +1383,8 @@ func preserveUndeclaredTemplateFields(plan *KeyfactorCertificateTemplateState, c
 }
 
 // preserveTfListEmptyVsNull is the types.List analog of
-// preserveListEmptyVsNull (see resource_keyfactor_certificate_store_type.go,
-// issue #192) for Optional+Computed list attributes backed by types.List --
+// preserveListEmptyVsNull (see resource_keyfactor_certificate_store_type.go)
+// for Optional+Computed list attributes backed by types.List --
 // here, allowed_requesters -- rather than a native Go slice.
 //
 // templateResponseToState maps AllowedRequesters to a known list only when
@@ -1356,8 +1396,7 @@ func preserveUndeclaredTemplateFields(plan *KeyfactorCertificateTemplateState, c
 // disagrees with that always-null response shape and Terraform core rejects
 // the apply with "Provider produced inconsistent result after apply" --
 // permanently, since the next Read reproduces the same null vs. the user's
-// still-declared [] on every subsequent plan (full-review round 2 finding
-// #1b).
+// still-declared [] on every subsequent plan.
 //
 // target is only ever Null or a non-empty known list coming out of
 // templateResponseToState, never a known empty list -- so it is enough to
@@ -1377,20 +1416,30 @@ func preserveTfListEmptyVsNull(target *types.List, reference types.List) {
 	*target = types.List{Elems: []attr.Value{}, ElemType: target.ElemType}
 }
 
-func buildKeyInfoRequest(ki *TemplateKeyInfo) *v1.CSSCMSDataModelModelsTemplatesAlgorithmsKeyInfo {
-	result := &v1.CSSCMSDataModelModelsTemplatesAlgorithmsKeyInfo{}
-	result.RSA = buildAlgorithmDataRequest(ki.RSA)
-	result.ECDSA = buildAlgorithmDataRequest(ki.ECDSA)
-	result.Ed448 = buildAlgorithmDataRequest(ki.Ed448)
-	result.Ed25519 = buildAlgorithmDataRequest(ki.Ed25519)
+// buildKeyInfoRequest maps the pre-v25 fixed RSA/ECDSA/Ed448/Ed25519
+// TemplateKeyInfo shape (template_policy.key_info) onto the v25+ name-keyed
+// PrimaryKeyAlgorithms request list. There is no schema slot for
+// AlternativeKeyAlgorithms, so it is left unset here.
+func buildKeyInfoRequest(ki *TemplateKeyInfo) []v1.EnrollmentPatternsAlgorithmsAlgorithmDataRequestV2 {
+	var result []v1.EnrollmentPatternsAlgorithmsAlgorithmDataRequestV2
+	appendEntry := func(name string, entry *TemplateKeyInfoAlgorithm) {
+		req := buildAlgorithmDataRequest(name, entry)
+		if req != nil {
+			result = append(result, *req)
+		}
+	}
+	appendEntry("RSA", ki.RSA)
+	appendEntry("ECDSA", ki.ECDSA)
+	appendEntry("Ed448", ki.Ed448)
+	appendEntry("Ed25519", ki.Ed25519)
 	return result
 }
 
-func buildAlgorithmDataRequest(entry *TemplateKeyInfoAlgorithm) *v1.CSSCMSDataModelModelsTemplatesAlgorithmsAlgorithmData {
+func buildAlgorithmDataRequest(name string, entry *TemplateKeyInfoAlgorithm) *v1.EnrollmentPatternsAlgorithmsAlgorithmDataRequestV2 {
 	if entry == nil {
 		return nil
 	}
-	data := &v1.CSSCMSDataModelModelsTemplatesAlgorithmsAlgorithmData{}
+	data := &v1.EnrollmentPatternsAlgorithmsAlgorithmDataRequestV2{Name: name}
 	if !entry.BitLengths.Null && !entry.BitLengths.Unknown {
 		var lengths []int64
 		entry.BitLengths.ElementsAs(context.Background(), &lengths, false)
@@ -1459,7 +1508,7 @@ func (r resourceCertificateTemplate) Read(
 	// Reconcile the null-vs-empty shape of the writable collections against
 	// prior state rather than trusting the server response's shape alone --
 	// see preserveTfListEmptyVsNull/preserveListEmptyVsNull's doc comments
-	// (full-review round 2 finding #1b) for why templateResponseToState
+	// for why templateResponseToState
 	// cannot, by itself, tell "declared empty" apart from "undeclared" once
 	// the server reports zero entries.
 	preserveTfListEmptyVsNull(&newState.AllowedRequesters, state.AllowedRequesters)
@@ -1495,8 +1544,7 @@ func (r resourceCertificateTemplate) Update(
 	}
 	// CONFIG (not plan, not state) is the only reliable signal for "did the
 	// user actually declare this attribute" -- see preserveUndeclaredTemplateFields's
-	// allowed_requesters/use_allowed_requesters handling below and full-review
-	// round 5 [HIGH]: an Optional+Computed attribute's plan value can be a
+	// allowed_requesters/use_allowed_requesters handling below: an Optional+Computed attribute's plan value can be a
 	// known, non-null, but STALE value (pinned from prior state by a plan
 	// modifier) even when config never declared it at all.
 	var config KeyfactorCertificateTemplateState
@@ -1524,8 +1572,8 @@ func (r resourceCertificateTemplate) Update(
 	// can already be stale. Read-modify-write against a fresh GET immediately
 	// before this update -- the same "fetch current, then carry forward what
 	// this apply doesn't intend to change" pattern used by
-	// addAllowedRequesterToTemplate/removeRoleFromTemplate (#190) -- is what
-	// actually reflects the current server value. Fixes #195; extended by
+	// addAllowedRequesterToTemplate/removeRoleFromTemplate -- is what
+	// actually reflects the current server value. Extended by
 	// preserveUndeclaredTemplateFields (see its doc comment) to every other
 	// writable field, not just allowed_requesters.
 	//
@@ -1536,7 +1584,7 @@ func (r resourceCertificateTemplate) Update(
 	// plan.TemplatePolicy == nil, but preserveUndeclaredTemplateFields also
 	// fills nested-null template_policy fields when TemplatePolicy itself is
 	// non-nil) -- a plan fully declared except for one nested template_policy
-	// field would skip the fetch and silently lose that field, the same #195
+	// field would skip the fetch and silently lose that field, the same
 	// bug class the gate existed to prevent. The fetch is now unconditional:
 	// one extra cheap GET in the (rare, for a resource with this many optional
 	// fields) fully-declared case, in exchange for removing that drift hazard
@@ -1576,8 +1624,7 @@ func (r resourceCertificateTemplate) Update(
 	// declared `x = []` (a real clear, sent above) must read back as a known
 	// empty list to match the plan's known-empty value, not collapse to null
 	// the way an always-empty-on-clear server response otherwise would. See
-	// preserveTfListEmptyVsNull/preserveListEmptyVsNull's doc comments
-	// (full-review round 2 finding #1b).
+	// preserveTfListEmptyVsNull/preserveListEmptyVsNull's doc comments.
 	preserveTfListEmptyVsNull(&newState.AllowedRequesters, plan.AllowedRequesters)
 	preserveListEmptyVsNull(&newState.TemplateRegexes, plan.TemplateRegexes)
 	preserveListEmptyVsNull(&newState.TemplateDefaults, plan.TemplateDefaults)
@@ -1594,10 +1641,10 @@ func (r resourceCertificateTemplate) Delete(
 	request tfsdk.DeleteResourceRequest,
 	response *tfsdk.DeleteResourceResponse,
 ) {
-	// Templates cannot be deleted via API — just remove from state.
+	// Templates cannot be deleted via API : just remove from state.
 	tflog.Info(
 		ctx,
-		"Delete called on certificate template — removing from state only. Templates must be removed from the CA directly.",
+		"Delete called on certificate template : removing from state only. Templates must be removed from the CA directly.",
 	)
 }
 

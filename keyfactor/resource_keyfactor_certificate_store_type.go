@@ -458,7 +458,7 @@ func certStoreTypeDefToState(resp *api.CertificateStoreType) KeyfactorCertStoreT
 	// preserveListEmptyVsNull so that "declared empty in config" reads back
 	// as [] while "left unset" still reads back as null -- see
 	// preserveListEmptyVsNull's doc comment for why that distinction cannot
-	// be made from the server response alone. See issue #192.
+	// be made from the server response alone.
 	if resp.Properties != nil {
 		state.Properties = make([]CertStoreTypeProperty, 0, len(*resp.Properties))
 		for _, p := range *resp.Properties {
@@ -512,8 +512,8 @@ func certStoreTypeDefToState(resp *api.CertificateStoreType) KeyfactorCertStoreT
 // certStoreTypeDefToState therefore cannot, by itself, tell "user wrote
 // entry_parameters = []" apart from "user never mentioned entry_parameters"
 // -- both produce an empty API response. Left alone this collapses either
-// into a permanent mismatch against a numeric-empty config (issue #192,
-// "Provider produced inconsistent result after apply") or spurious drift on
+// into a permanent mismatch against a numeric-empty config
+// ("Provider produced inconsistent result after apply") or spurious drift on
 // every refresh of an undeclared attribute.
 //
 // The fix: after computing state from the server response, if the resulting
@@ -573,7 +573,16 @@ func certStoreTypeDefToAPIRequest(plan KeyfactorCertStoreTypeDef) api.Certificat
 		},
 	}
 
-	if len(plan.Properties) > 0 {
+	// Properties / EntryParameters: distinguish an explicit empty list (the user
+	// wrote `properties = []` / `entry_parameters = []` -- send an empty list so
+	// Update clears the existing definitions server-side) from an attribute that
+	// is null/unset (nil slice -- omit the field so existing definitions are
+	// left untouched). The request fields are pointers with omitempty, so a
+	// pointer to a zero-length slice serializes as [] while a nil pointer is
+	// omitted. A bare `len(x) > 0` guard collapsed both cases into "omit", so an
+	// explicit empty list silently no-op'd. (Unknown never reaches here: the
+	// nullIfUnknownListModifier plan modifier turns it into null.)
+	if plan.Properties != nil {
 		props := make([]api.StoreTypePropertyDefinition, len(plan.Properties))
 		for i, p := range plan.Properties {
 			props[i] = api.StoreTypePropertyDefinition{
@@ -588,7 +597,7 @@ func certStoreTypeDefToAPIRequest(plan KeyfactorCertStoreTypeDef) api.Certificat
 		req.Properties = &props
 	}
 
-	if len(plan.EntryParameters) > 0 {
+	if plan.EntryParameters != nil {
 		eps := make([]api.EntryParameter, len(plan.EntryParameters))
 		for i, ep := range plan.EntryParameters {
 			eps[i] = api.EntryParameter{
@@ -656,7 +665,7 @@ func (r resourceCertStoreTypeDef) Create(ctx context.Context, request tfsdk.Crea
 	// by itself tell us whether the user declared an empty list or left the
 	// attribute unset. Reconcile against the plan so a config-declared empty
 	// list reads back as [] while an undeclared attribute stays null. See
-	// preserveListEmptyVsNull and issue #192.
+	// preserveListEmptyVsNull's doc comment.
 	preserveListEmptyVsNull(&state.Properties, plan.Properties)
 	preserveListEmptyVsNull(&state.EntryParameters, plan.EntryParameters)
 
@@ -711,8 +720,8 @@ func (r resourceCertStoreTypeDef) Read(ctx context.Context, request tfsdk.ReadRe
 		newState.StorePathValue = state.StorePathValue
 	}
 
-	// See the identical reconciliation in Create for why this is necessary
-	// (issue #192): reconcile against prior state rather than the server
+	// See the identical reconciliation in Create for why this is necessary:
+	// reconcile against prior state rather than the server
 	// response's shape alone.
 	preserveListEmptyVsNull(&newState.Properties, state.Properties)
 	preserveListEmptyVsNull(&newState.EntryParameters, state.EntryParameters)
@@ -770,8 +779,8 @@ func (r resourceCertStoreTypeDef) Update(ctx context.Context, request tfsdk.Upda
 		newState.StorePathValue = plan.StorePathValue
 	}
 
-	// See the identical reconciliation in Create for why this is necessary
-	// (issue #192): reconcile against plan rather than the server response's
+	// See the identical reconciliation in Create for why this is necessary:
+	// reconcile against plan rather than the server response's
 	// shape alone.
 	preserveListEmptyVsNull(&newState.Properties, plan.Properties)
 	preserveListEmptyVsNull(&newState.EntryParameters, plan.EntryParameters)
@@ -799,7 +808,11 @@ func (r resourceCertStoreTypeDef) Delete(ctx context.Context, request tfsdk.Dele
 
 	tflog.Info(ctx, fmt.Sprintf("Deleting certificate store type %d", id))
 
-	_, err = r.p.client.DeleteCertificateStoreType(id)
+	// A 5xx or SQL deadlock from Command is retried a bounded number of times; see retryOnTransientServerError.
+	err = retryOnTransientServerError(ctx, fmt.Sprintf("certificate store type %d", id), func() error {
+		_, delErr := r.p.client.DeleteCertificateStoreType(id)
+		return delErr
+	})
 	if err != nil {
 		response.Diagnostics.AddError(
 			"Error deleting certificate store type",

@@ -1,7 +1,7 @@
 # Return all certificate store types
 data "keyfactor_certificate_store_types" "all" {}
 
-# Filter by short name prefix
+# Filter by short name (case-insensitive substring match)
 data "keyfactor_certificate_store_types" "k8s" {
   short_name_filter = "K8S"
 }

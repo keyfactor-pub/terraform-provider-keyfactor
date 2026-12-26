@@ -41,7 +41,7 @@ output "ca_hostname" {
 - `agent_name` (String) Name of the orchestrator agent managing this CA.
 - `agent_username` (String) Username of the orchestrator agent managing this CA.
 - `allow_one_click_renewals` (Boolean) A Boolean that sets whether the CA will allow One-Click Renewal on certificates.
-- `allowed_enrollment_types` (Number) An integer that sets the type(s) of enrollment that are allowed through Keyfactor Command for the certificate authority: 0=none, 1=PFX, 2=CSR, 3=both.
+- `allowed_enrollment_types` (Number) An integer that sets the type(s) of enrollment that are allowed through Keyfactor Command for the certificate authority: 0=none, 1=PFX enrollment, 2=CSR enrollment, 3=PFX and CSR enrollment.
 - `allowed_requesters` (List of String) An array of strings indicating Keyfactor Command security roles that are allowed to enroll for certificates via Keyfactor Command for this CA. Applies to standalone CAs only.
 - `audience` (String) For HTTPS CAs, a string specifying the audience to include in token requests to the identity provider.
 - `auth_certificate_issued_dn` (String) Issued DN of the authentication certificate.
@@ -86,5 +86,3 @@ output "ca_hostname" {
 - `use_allowed_requesters` (Boolean) A Boolean that sets whether the allowed requesters option is enabled. Applies to standalone CAs only.
 - `use_ca_connector` (Boolean) A Boolean that sets whether communications are done via a CA Connector Client.
 - `use_for_enrollment` (Boolean) Whether this CA is available for certificate enrollment.
-
-

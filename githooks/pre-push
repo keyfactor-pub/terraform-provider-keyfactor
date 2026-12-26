@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Versioned pre-push hook (opt in per clone with `make install-githooks`).
+# Fails the push if the provider docs are stale: regenerates docs/ with the
+# pinned tfplugindocs, validates, and requires docs/ and examples/ to match
+# HEAD. The Claude review marker is NOT required here (see "Docs gate" in
+# CLAUDE.md); bypass in an emergency with `git push --no-verify` (CI still
+# runs the same check).
+set -u
+
+# Nothing to check when only deleting remote refs (all local shas are zeros).
+only_deletes=1
+while read -r _ local_sha _ _; do
+  case "$local_sha" in
+    "" | *[!0]*) only_deletes=0 ;;
+  esac
+done
+[ "$only_deletes" -eq 1 ] && exit 0
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+[ -f GNUmakefile ] && grep -q '^docs-check:' GNUmakefile || exit 0 # branch predates the docs gate
+
+echo "pre-push: make docs-check (regenerating and validating provider docs)..."
+if ! make --no-print-directory docs-check >"${TMPDIR:-/tmp}/docs-check.$$.log" 2>&1; then
+  tail -n 40 "${TMPDIR:-/tmp}/docs-check.$$.log"
+  rm -f "${TMPDIR:-/tmp}/docs-check.$$.log"
+  echo >&2
+  echo "pre-push: push blocked, docs are stale or invalid. Run 'make tfdocs', review and commit the result." >&2
+  echo "          (git push --no-verify skips this hook; CI runs the same check.)" >&2
+  exit 1
+fi
+rm -f "${TMPDIR:-/tmp}/docs-check.$$.log"
+echo "pre-push: docs OK"

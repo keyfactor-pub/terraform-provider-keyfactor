@@ -109,7 +109,9 @@ Environment variables: `KEYFACTOR_AUTH_KRB_REALM`, `KEYFACTOR_AUTH_KRB_USERNAME`
 
 | Keyfactor Command Version | Terraform Provider Version |
 |---------------------------|----------------------------|
-| 25.x                      | 2.5.x                      |
+| 26.x                      | 2.10.x                     |
+| 25.x                      | 2.10.x                     |
+| 25.x                      | 2.9.x                      |
 | 24.x                      | 2.5.x                      |
 | 12.x                      | 2.2.x                      |
 | 11.x                      | 2.2.x                      |

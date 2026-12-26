@@ -53,5 +53,3 @@ output "provider_type" {
 - `provider_type_id` (String) GUID of the PAM provider type.
 - `provider_type_name` (String) Name of the PAM provider type.
 - `remote` (Boolean) Whether the PAM provider runs remotely.
-
-

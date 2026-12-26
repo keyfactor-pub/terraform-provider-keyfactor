@@ -3,12 +3,18 @@
 page_title: "keyfactor_template_role_binding Resource - terraform-provider-keyfactor"
 subcategory: ""
 description: |-
-  Grants a Keyfactor security role enrollment permissions on one or more certificate templates by managing the template's allowed requesters list via the "/Templates" PUT API. On Keyfactor Command v25.0+, enrollment patterns provide an additional enrollment-configuration layer alongside certificate templates.
+  Grants a Keyfactor security role enrollment permissions on one or more certificate templates by managing the template's allowed requesters list via the /Templates PUT API. On Keyfactor Command v25.0+, enrollment patterns provide an additional enrollment-configuration layer alongside certificate templates.
+  Deprecation (Command 25.1.1+): AllowedRequesters and UseAllowedRequesters on PUT /Templates are deprecated since Command 25.1.1 and may be removed in a future release; Command replaces them with enrollment patterns' associated roles. Command documents the template-level list as populated from the default enrollment policy, which this provider maps to the template's default enrollment pattern. This resource never updates the associated roles of other enrollment patterns. For per-pattern role management, use keyfactor_enrollment_pattern (its associated_role_names) or keyfactor_enrollment_pattern_role_binding. See the Command PUT /Templates documentation https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm.
+  Known limitation: the template model this resource uses cannot carry CertificateCleanupEnabled, TimeAfterExpiration, TimeAfterExpirationUnits, DeleteWithArchivedKey, AllowOneClickRenewals or TemplateDefaults, so they are omitted from the full PUT /Templates each apply sends, and Command's PUT Templates documentation says omitted fields are cleared. On Command 25.5.1 this was observed for AllowOneClickRenewals (true to false). If a template needs those settings, re-apply them after a binding change.
 ---
 
 # keyfactor_template_role_binding (Resource)
 
-Grants a Keyfactor security role enrollment permissions on one or more certificate templates by managing the template's allowed requesters list via the "/Templates" PUT API. On Keyfactor Command v25.0+, enrollment patterns provide an additional enrollment-configuration layer alongside certificate templates.
+Grants a Keyfactor security role enrollment permissions on one or more certificate templates by managing the template's allowed requesters list via the `/Templates` PUT API. On Keyfactor Command v25.0+, enrollment patterns provide an additional enrollment-configuration layer alongside certificate templates.
+
+**Deprecation (Command 25.1.1+):** `AllowedRequesters` and `UseAllowedRequesters` on `PUT /Templates` are deprecated since Command 25.1.1 and may be removed in a future release; Command replaces them with enrollment patterns' associated roles. Command documents the template-level list as populated from the default enrollment policy, which this provider maps to the template's default enrollment pattern. This resource never updates the associated roles of other enrollment patterns. For per-pattern role management, use `keyfactor_enrollment_pattern` (its `associated_role_names`) or `keyfactor_enrollment_pattern_role_binding`. See the Command [PUT /Templates documentation](https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm).
+
+**Known limitation:** the template model this resource uses cannot carry `CertificateCleanupEnabled`, `TimeAfterExpiration`, `TimeAfterExpirationUnits`, `DeleteWithArchivedKey`, `AllowOneClickRenewals` or `TemplateDefaults`, so they are omitted from the full `PUT /Templates` each apply sends, and Command's PUT Templates documentation says omitted fields are cleared. On Command 25.5.1 this was observed for `AllowOneClickRenewals` (`true` to `false`). If a template needs those settings, re-apply them after a binding change.
 
 ## Example Usage
 
@@ -25,7 +31,7 @@ resource "keyfactor_template_role_binding" "kf_terraform_role_attachment" {
 
 ### Required
 
-- `role_name` (String) An string associated with a Keyfactor security role being attached. This is just the name field found on Keyfactor.
+- `role_name` (String) A string associated with a Keyfactor security role being attached. This is just the name field found on Keyfactor. Changing this to a different role forces the binding to be replaced; a change that only differs in letter case (Command matches role names case-insensitively) is applied in place.
 
 ### Optional
 
@@ -34,5 +40,3 @@ resource "keyfactor_template_role_binding" "kf_terraform_role_attachment" {
 ### Read-Only
 
 - `id` (String) ID of template role binding.
-
-

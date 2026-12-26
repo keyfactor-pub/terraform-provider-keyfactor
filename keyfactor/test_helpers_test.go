@@ -34,7 +34,7 @@ import (
 	circlEd448 "github.com/cloudflare/circl/sign/ed448"
 
 	"github.com/Keyfactor/keyfactor-auth-client-go/auth_providers"
-	"github.com/Keyfactor/keyfactor-go-client-sdk/v24"
+	"github.com/Keyfactor/keyfactor-go-client-sdk/v25"
 	"github.com/Keyfactor/keyfactor-go-client/v3/api"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
@@ -164,6 +164,47 @@ func discoverTemplate(t *testing.T, client *api.Client) string {
 	return templates[0].CommonName
 }
 
+// discoverTemplateID is discoverTemplate's numeric-ID counterpart, for
+// callers that need template_id directly (e.g. keyfactor_enrollment_pattern,
+// whose template_id attribute is an integer, not a name). Applies the exact
+// same selection logic as discoverTemplate (env var override, then prefer a
+// non-approval template, then fall back to the first available) so the two
+// helpers always agree on which template they picked when called in the
+// same test.
+func discoverTemplateID(t *testing.T, client *api.Client) int {
+	t.Helper()
+
+	if name := os.Getenv("KEYFACTOR_CERTIFICATE_TEMPLATE_NAME"); name != "" {
+		templates, err := client.GetTemplates()
+		if err != nil {
+			t.Fatalf("Failed to list templates for discovery: %s", err)
+		}
+		for _, tmpl := range templates {
+			if tmpl.CommonName == name {
+				t.Logf("Using template ID from env-selected template: %s (ID: %d)", name, tmpl.Id)
+				return tmpl.Id
+			}
+		}
+		t.Fatalf("KEYFACTOR_CERTIFICATE_TEMPLATE_NAME=%q did not match any template returned by GetTemplates", name)
+	}
+
+	templates, err := client.GetTemplates()
+	if err != nil {
+		t.Fatalf("Failed to list templates for discovery: %s", err)
+	}
+	if len(templates) == 0 {
+		t.Skip("No certificate templates available in the lab")
+	}
+	for _, tmpl := range templates {
+		if !tmpl.RequiresApproval && tmpl.CommonName != "" {
+			t.Logf("Discovered template ID: %s (ID: %d)", tmpl.CommonName, tmpl.Id)
+			return tmpl.Id
+		}
+	}
+	t.Logf("Discovered template ID (fallback): %s (ID: %d)", templates[0].CommonName, templates[0].Id)
+	return templates[0].Id
+}
+
 // discoverCA returns the certificate authority string for enrollment.
 // Checks KEYFACTOR_CERTIFICATE_CA_DOMAIN + KEYFACTOR_CERTIFICATE_CA_NAME first,
 // then discovers from the lab. Returns the full "domain\\name" or just "name".
@@ -192,10 +233,157 @@ func discoverCA(t *testing.T, client *api.Client) string {
 	return ca.LogicalName
 }
 
+// caTenant is the part of a certificate authority that the tenant-aware CA discovery looks at.
+type caTenant struct {
+	LogicalName         string
+	ConfigurationTenant string
+}
+
+// caNameTokens returns the lowercase alphanumeric words of s that are at least three characters long.
+func caNameTokens(s string) map[string]bool {
+	tokens := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9')
+	}) {
+		if len(w) >= 3 {
+			tokens[w] = true
+		}
+	}
+	return tokens
+}
+
+// pickCAForTenant returns the logical name of a CA whose ConfigurationTenant is tenant (case-insensitive), and
+// whether there is one. An empty tenant matches nothing: there is nothing to match.
+//
+// A tenant can hold several CAs, and Command's API does not say which of them has a template mapping for the
+// template (the gateway holds it): enrolling through the wrong one fails with "CA 'OpenBao PKI' does not have a
+// template mapping for certificate profile 'lab-root-role'". So among the CAs of the tenant the one whose name
+// shares the most words with hint (the pattern and template names: "OpenBao Root CA" for "AnyCA
+// (lab-root-role)") wins; on a tie preferred wins when it is one of them, else the first in the given order.
+func pickCAForTenant(cas []caTenant, tenant, preferred, hint string) (string, bool) {
+	if tenant == "" {
+		return "", false
+	}
+	hintTokens := caNameTokens(hint)
+	best, bestScore := "", -1
+	for _, c := range cas {
+		if !strings.EqualFold(c.ConfigurationTenant, tenant) || c.LogicalName == "" {
+			continue
+		}
+		score := 0
+		for w := range caNameTokens(c.LogicalName) {
+			if hintTokens[w] {
+				score++
+			}
+		}
+		if score > bestScore || (score == bestScore && preferred != "" && c.LogicalName == preferred) {
+			best, bestScore = c.LogicalName, score
+		}
+	}
+	return best, best != ""
+}
+
+// discoverCAForEnrollmentPattern is discoverCA for a test that enrolls through an enrollment pattern (or the
+// pattern's template) and also sets certificate_authority: it returns a CA of the pattern's template's
+// configuration tenant. discoverCA takes the first CA of the lab whatever its tenant, and on a lab with several
+// backends (kfclab: EJBCA, OpenBao and AnyCA gateway CAs) that is not the backend of the pattern discoverEnrollmentPattern
+// picks, so Command refuses the enrollment: "The configuration tenant is mismatched between the template, '7',
+// and the CA, 'ejbca'".
+//
+// defaultCA is what discoverCA returned and is kept when the KEYFACTOR_CERTIFICATE_CA_DOMAIN / _NAME override
+// is set (the override wins), when there is no pattern, when the template reports no tenant (a single-backend
+// lab), or when no CA of the tenant can be found (logged; the enrollment then fails with Command's own error).
+// A CA the pattern restricts to is preferred; within a tenant the CA whose name best matches the pattern and template names wins (pickCAForTenant), then defaultCA if it fits, then the first CA of the tenant.
+func discoverCAForEnrollmentPattern(t *testing.T, client *api.Client, defaultCA, patternName string) string {
+	t.Helper()
+
+	if os.Getenv("KEYFACTOR_CERTIFICATE_CA_DOMAIN") != "" && os.Getenv("KEYFACTOR_CERTIFICATE_CA_NAME") != "" {
+		return defaultCA
+	}
+	if patternName == "" {
+		return defaultCA
+	}
+
+	patterns, err := client.GetEnrollmentPatterns()
+	if err != nil {
+		t.Logf("Warning: could not list enrollment patterns to match the CA tenant (%s); keeping CA %s", err, defaultCA)
+		return defaultCA
+	}
+	listCAs := func() ([]caTenant, error) {
+		sdkClient := keyfactor.NewAPIClientWithAuth(client.AuthClient)
+		caList, _, listErr := sdkClient.V1.CertificateAuthorityApi.NewGetCertificateAuthorityRequest(context.Background()).Execute()
+		if listErr != nil {
+			return nil, listErr
+		}
+		cas := make([]caTenant, 0, len(caList))
+		for _, c := range caList {
+			cas = append(cas, caTenant{LogicalName: c.GetLogicalName(), ConfigurationTenant: c.GetConfigurationTenant()})
+		}
+		return cas, nil
+	}
+	return chooseCAForEnrollmentPattern(t.Logf, patterns, patternName, defaultCA, listCAs)
+}
+
+// chooseCAForEnrollmentPattern is the selection of discoverCAForEnrollmentPattern over the patterns the lab
+// reported and a function that lists its CAs (only called when the pattern does not settle it). It returns
+// defaultCA unless the pattern's template has a configuration tenant and a CA of that tenant is found.
+func chooseCAForEnrollmentPattern(
+	logf func(format string, args ...any),
+	patterns []api.EnrollmentPatternResponse,
+	patternName, defaultCA string,
+	listCAs func() ([]caTenant, error),
+) string {
+	var pattern *api.EnrollmentPatternResponse
+	for i := range patterns {
+		if patterns[i].Name == patternName {
+			pattern = &patterns[i]
+			break
+		}
+	}
+	if pattern == nil || pattern.Template == nil || pattern.Template.ConfigurationTenant == "" {
+		return defaultCA
+	}
+	tenant := pattern.Template.ConfigurationTenant
+	// The pattern and template names say which of the tenant's CAs maps the template (see pickCAForTenant).
+	hint := strings.Join([]string{pattern.Name, pattern.Template.TemplateName, pattern.Template.CommonName}, " ")
+
+	// A pattern that restricts its CAs says which CAs it accepts.
+	if pattern.RestrictCAs {
+		var restricted []caTenant
+		for _, c := range pattern.CertificateAuthorities {
+			restricted = append(restricted, caTenant{LogicalName: c.LogicalName, ConfigurationTenant: c.ConfigurationTenant})
+		}
+		if name, ok := pickCAForTenant(restricted, tenant, defaultCA, hint); ok {
+			logf("CA %s matches the configuration tenant %q of enrollment pattern %q (restricted CAs)", name, tenant, patternName)
+			return name
+		}
+	}
+
+	cas, err := listCAs()
+	if err != nil {
+		logf("Warning: could not list certificate authorities to match the tenant %q (%s); keeping CA %s", tenant, err, defaultCA)
+		return defaultCA
+	}
+	name, ok := pickCAForTenant(cas, tenant, defaultCA, hint)
+	if !ok {
+		logf("Warning: no CA has the configuration tenant %q of enrollment pattern %q; keeping CA %s", tenant, patternName, defaultCA)
+		return defaultCA
+	}
+	if name != defaultCA {
+		logf("CA %s replaces %s: it has the configuration tenant %q of enrollment pattern %q", name, defaultCA, tenant, patternName)
+	}
+	return name
+}
+
 // discoverEnrollmentPattern returns an enrollment pattern name.
-// Checks KEYFACTOR_ENROLLMENT_PATTERN env var first, then discovers from the lab.
-// Prefers the "Default" pattern if present, then a TemplateDefault pattern that
-// isn't backed by a short-lived "lab-role" issuer (see kfclab note below).
+// Checks KEYFACTOR_ENROLLMENT_PATTERN env var first (no probe: the pin wins), then probes the lab: it enrolls a
+// throwaway CSR through each candidate pattern, in the preference order below, and returns the first one the CA
+// accepts (see test_helpers_enrollment_probe_test.go; the result is cached for the test process). The test is
+// skipped when no pattern is accepted. Candidates are ordered by preference:
+// the "Default" pattern, then a TemplateDefault pattern that isn't backed by a short-lived "lab-role" issuer
+// (kfclab: "Lab - AnyCA (lab-role)" is an OpenBao role whose TTL is short enough that certificates enrolled
+// through it can appear expired (is_expired=true) within the few minutes a test takes), then the other
+// TemplateDefault patterns, then the rest (enrollmentPatternRank).
 // Returns empty string if enrollment patterns are not available (pre-v25).
 func discoverEnrollmentPattern(t *testing.T, client *api.Client) string {
 	t.Helper()
@@ -205,56 +393,7 @@ func discoverEnrollmentPattern(t *testing.T, client *api.Client) string {
 		return name
 	}
 
-	patterns, err := client.GetEnrollmentPatterns()
-	if err != nil {
-		// Enrollment patterns are only available in Command v25+
-		t.Logf("Warning: Failed to list enrollment patterns (may require Command v25+): %s", err)
-		return ""
-	}
-
-	if len(patterns) == 0 {
-		t.Logf("Warning: No enrollment patterns available in the lab")
-		return ""
-	}
-
-	// Prefer the "Default" pattern (case-insensitive match on name containing "default")
-	for _, p := range patterns {
-		if strings.EqualFold(p.Name, "Default Pattern") || strings.EqualFold(p.Name, "Default") {
-			t.Logf("Discovered default enrollment pattern: %s (ID: %d)", p.Name, p.ID)
-			return p.Name
-		}
-	}
-
-	// Among TemplateDefault patterns, avoid short-lived "lab-role" backends: on
-	// kfclab, "Lab - AnyCA (lab-role)" is backed by an OpenBao PKI role with a
-	// TTL short enough that certificates enrolled through it can appear expired
-	// (is_expired=true) within the few minutes a test takes to enroll and read
-	// them back. "Lab - AnyCA (lab-root-role)" (or any other pattern whose name
-	// doesn't contain "lab-role") uses a longer-lived backend and is safe for
-	// tests that assert on certificate validity shortly after enrollment.
-	var fallbackTemplateDefault string
-	var fallbackTemplateDefaultID int
-	for _, p := range patterns {
-		if !p.TemplateDefault {
-			continue
-		}
-		lower := strings.ToLower(p.Name)
-		if strings.Contains(lower, "root") || !strings.Contains(lower, "lab-role") {
-			t.Logf("Discovered enrollment pattern (template default, non-short-lived): %s (ID: %d)", p.Name, p.ID)
-			return p.Name
-		}
-		if fallbackTemplateDefault == "" {
-			fallbackTemplateDefault = p.Name
-			fallbackTemplateDefaultID = p.ID
-		}
-	}
-	if fallbackTemplateDefault != "" {
-		t.Logf("Discovered enrollment pattern (template default): %s (ID: %d)", fallbackTemplateDefault, fallbackTemplateDefaultID)
-		return fallbackTemplateDefault
-	}
-
-	t.Logf("Discovered enrollment pattern: %s (ID: %d)", patterns[0].Name, patterns[0].ID)
-	return patterns[0].Name
+	return discoverEnrollmentPatternByProbe(t, client)
 }
 
 // discoverEnrollmentPatternTemplate returns the template short name associated
@@ -287,7 +426,7 @@ func discoverEnrollmentPatternTemplate(t *testing.T, client *api.Client, pattern
 // (in "DOMAIN\\user" format suitable for HCL with escaping).
 // Checks KEYFACTOR_SECURITY_IDENTITY_ACCOUNTNAME env var first, then discovers
 // from the lab by calling GetSecurityIdentities(). NOTE: this returns an identity
-// that ALREADY EXISTS in Keyfactor — use it for data source tests, not resource
+// that ALREADY EXISTS in Keyfactor : use it for data source tests, not resource
 // create tests.
 func discoverSecurityIdentity(t *testing.T, client *api.Client) string {
 	t.Helper()
@@ -302,24 +441,44 @@ func discoverSecurityIdentity(t *testing.T, client *api.Client) string {
 		t.Skipf("Failed to list security identities for discovery: %s", err)
 	}
 
-	if len(identities) == 0 {
-		t.Skip("No security identities available in the lab")
+	id, ok := pickADSecurityIdentity(identities)
+	if !ok {
+		t.Skipf("No Active Directory security identity (IdentityType User or Group) in the lab (%d identities listed); keyfactor_identity supports only AD identities", len(identities))
 	}
+	// The API returns "DOMAIN\user", we need "DOMAIN\\\\user" for HCL
+	escaped := strings.ReplaceAll(id.AccountName, `\`, `\\`)
+	t.Logf("Discovered security identity: %s (ID: %d, type: %s, valid: %t)", id.AccountName, id.Id, id.IdentityType, id.Valid)
+	return escaped
+}
 
-	// Pick a valid identity
-	for _, id := range identities {
-		if id.Valid && id.AccountName != "" {
-			// The API returns "DOMAIN\user", we need "DOMAIN\\\\user" for HCL
-			escaped := strings.ReplaceAll(id.AccountName, `\`, `\\`)
-			t.Logf("Discovered security identity: %s (ID: %d, type: %s)", id.AccountName, id.Id, id.IdentityType)
-			return escaped
+// isADSecurityIdentityType reports whether a /Security/Identities IdentityType is an
+// Active Directory identity. Command returns "User" or "Group" for AD identities and
+// other values (for example "OAuthClientId") for OAuth identities, which
+// keyfactor_identity cannot create ("This operation only supports Active Directory identities").
+func isADSecurityIdentityType(identityType string) bool {
+	return strings.EqualFold(identityType, "User") || strings.EqualFold(identityType, "Group")
+}
+
+// pickADSecurityIdentity selects an Active Directory identity with a non-empty account
+// name, preferring a valid one. It returns false when the list has no AD identity.
+func pickADSecurityIdentity(identities []api.GetSecurityIdentityResponse) (api.GetSecurityIdentityResponse, bool) {
+	var fallback *api.GetSecurityIdentityResponse
+	for i := range identities {
+		id := identities[i]
+		if id.AccountName == "" || !isADSecurityIdentityType(id.IdentityType) {
+			continue
+		}
+		if id.Valid {
+			return id, true
+		}
+		if fallback == nil {
+			fallback = &identities[i]
 		}
 	}
-
-	// Fall back to first
-	escaped := strings.ReplaceAll(identities[0].AccountName, `\`, `\\`)
-	t.Logf("Discovered identity (fallback): %s", identities[0].AccountName)
-	return escaped
+	if fallback != nil {
+		return *fallback, true
+	}
+	return api.GetSecurityIdentityResponse{}, false
 }
 
 // discoverStoreTypeForAgent returns a store type short name that matches one of
@@ -361,19 +520,544 @@ func discoverStoreTypeForAgent(t *testing.T, client *api.Client, agentID string)
 		return capabilities[0]
 	}
 
-	// Find a store type whose short name matches an agent capability
-	for _, cap := range capabilities {
-		for _, st := range *storeTypes {
-			if strings.EqualFold(st.ShortName, cap) {
-				t.Logf("Matched store type %s (short: %s) with agent capability %s", st.Name, st.ShortName, cap)
-				return st.ShortName
-			}
+	// Find a store type whose short name matches an agent capability, preferring one that testAccCertStoreConfig
+	// can configure (a store type that needs a store password or server credentials the config does not supply,
+	// such as the remote-file RF* types, is refused by Command with "A password is required for certificate
+	// stores of type RFDER"). Without such a type the first match is used, as before.
+	if st, usable, ok := pickConfigurableStoreType(deployStoreTypeCandidates(capabilities, *storeTypes)); ok {
+		if !usable {
+			t.Logf("Warning: every store type agent %s supports needs credentials the test config does not supply; using %s", agentID, st.ShortName)
 		}
+		t.Logf("Matched store type %s (short: %s) with an agent capability", st.Name, st.ShortName)
+		return st.ShortName
 	}
 
 	// Fall back to first capability
 	t.Logf("No store type matched agent capabilities, using first capability: %s", capabilities[0])
 	return capabilities[0]
+}
+
+// storeTypeNeedsCredentialsTestConfigLacks reports whether a certificate store of this type needs a store
+// password or server credentials that testAccCertStoreConfig does not supply, so Command refuses the create
+// ("A password is required for certificate stores of type RFDER"). testAccCertStoreConfig builds the K8S store
+// types completely (the server credentials, and a store password for K8SPKCS12 only) and any other type with
+// nothing but the client machine, path and agent. So a type needs more than it gets when
+//   - its PasswordOptions require a store password and it is not K8SPKCS12 (the remote-file RF* types, K8SJKS), or
+//   - it is not a K8S type and defines ServerUsername or ServerPassword as a required property.
+func storeTypeNeedsCredentialsTestConfigLacks(st api.CertificateStoreType) bool {
+	if st.PasswordOptions != nil && st.PasswordOptions.StoreRequired && !strings.EqualFold(st.ShortName, "K8SPKCS12") {
+		return true
+	}
+	if strings.HasPrefix(strings.ToLower(st.ShortName), "k8s") || st.Properties == nil {
+		return false
+	}
+	for _, p := range *st.Properties {
+		if p.Required && (p.Name == "ServerUsername" || p.Name == "ServerPassword") {
+			return true
+		}
+	}
+	return false
+}
+
+// pickConfigurableStoreType returns the first candidate testAccCertStoreConfig can configure (usable is true).
+// If none can, it returns the first candidate with usable false, and ok is false only when there are no
+// candidates. Candidates keep the caller's order, so a lab whose first choice is usable picks what it always did.
+func pickConfigurableStoreType(candidates []api.CertificateStoreType) (st api.CertificateStoreType, usable, ok bool) {
+	if len(candidates) == 0 {
+		return api.CertificateStoreType{}, false, false
+	}
+	for _, c := range candidates {
+		if !storeTypeNeedsCredentialsTestConfigLacks(c) {
+			return c, true, true
+		}
+	}
+	return candidates[0], false, true
+}
+
+// pickStoreTestAgent returns the first approved agent (Status 2), most recently seen first, whose capabilities
+// include a store type testAccCertStoreConfig can configure. discoverAgent takes the most recently seen
+// approved agent whatever it can manage, so a lab with both a K8S orchestrator and a remote-file one picked one
+// or the other from run to run, and the store tests failed whenever the remote-file one checked in last.
+func pickStoreTestAgent(agents []api.Agent, storeTypes []api.CertificateStoreType) (api.Agent, bool) {
+	sorted := append([]api.Agent(nil), agents...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Status != sorted[j].Status {
+			return sorted[i].Status > sorted[j].Status
+		}
+		return sorted[i].LastSeen > sorted[j].LastSeen
+	})
+	for _, agent := range sorted {
+		if agent.Status != 2 {
+			continue
+		}
+		if _, usable, ok := pickConfigurableStoreType(deployStoreTypeCandidates(agent.Capabilities, storeTypes)); ok && usable {
+			return agent, true
+		}
+	}
+	return api.Agent{}, false
+}
+
+// discoverStoreAgent is discoverAgent for the certificate store tests: it prefers an approved agent that can
+// manage a store type testAccCertStoreConfig can configure (see storeTypeNeedsCredentialsTestConfigLacks), and
+// falls back to discoverAgent when there is none. The KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID
+// override still wins.
+func discoverStoreAgent(t *testing.T, client *api.Client) (agentID, clientMachine string) {
+	t.Helper()
+
+	if os.Getenv("KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID") != "" {
+		return discoverAgent(t, client)
+	}
+
+	agents, err := client.GetAgentList()
+	if err != nil {
+		t.Fatalf("Failed to list agents for discovery: %s", err)
+	}
+	storeTypes, err := client.ListCertificateStoreTypes()
+	if err != nil || storeTypes == nil || len(*storeTypes) == 0 {
+		t.Logf("Warning: Could not list store types (%v), using the regular agent discovery", err)
+		return discoverAgent(t, client)
+	}
+
+	agent, ok := pickStoreTestAgent(agents, *storeTypes)
+	if !ok {
+		t.Logf("No approved agent manages a store type the test config can configure, using the regular agent discovery")
+		return discoverAgent(t, client)
+	}
+	t.Logf("Discovered approved agent for store tests: %s (machine: %s, capabilities: %v)", agent.AgentId, agent.ClientMachine, agent.Capabilities)
+	return agent.AgentId, agent.ClientMachine
+}
+
+// parseCommandMajorVersion returns the major version of a Command product version such as "26.2.2.0" (0 when
+// it is empty or does not start with a number).
+func parseCommandMajorVersion(version string) int {
+	major := strings.SplitN(strings.TrimSpace(version), ".", 2)[0]
+	n, err := strconv.Atoi(major)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+// commandMajorVersion is the major version of the Command the client is connected to, as detected when the
+// client authenticated (the x-keyfactor-product-version header); 0 when unknown.
+func commandMajorVersion(client *api.Client) int {
+	if client == nil || client.AuthClient == nil {
+		return 0
+	}
+	return parseCommandMajorVersion(client.AuthClient.GetCommandVersion())
+}
+
+// commandReturnsStoreAgent reports whether the connected Command returns the orchestrator agent of a
+// certificate store (AgentId, AgentAssigned true). Command 25 and earlier do. Command 26 assigns stores to
+// orchestrator pools and returns "AgentId": null, "AgentAssigned": false for every store, so the provider's
+// agent_id is empty and agent_assigned false there.
+func commandReturnsStoreAgent(client *api.Client) bool {
+	return commandMajorVersion(client) < 26
+}
+
+// checkStoreAgentAttr asserts attr of the store (data source) resource name to be value on a Command that
+// returns the agent of a store, and asserts nothing on Command 26+, where Command does not return it.
+func checkStoreAgentAttr(client *api.Client, name, attr, value string) sdkresource.TestCheckFunc {
+	if !commandReturnsStoreAgent(client) {
+		return func(*terraform.State) error { return nil }
+	}
+	return sdkresource.TestCheckResourceAttr(name, attr, value)
+}
+
+// checkStoreAgentAttrSet is checkStoreAgentAttr for an attribute that must merely be set.
+func checkStoreAgentAttrSet(client *api.Client, name, attr string) sdkresource.TestCheckFunc {
+	if !commandReturnsStoreAgent(client) {
+		return func(*terraform.State) error { return nil }
+	}
+	return sdkresource.TestCheckResourceAttrSet(name, attr)
+}
+
+// checkImportedStoreAgentIdentifier asserts the agent_identifier a store has right after import: the agent GUID
+// on a Command that returns the agent of a store, and no value on Command 26+, where import can not learn it.
+func checkImportedStoreAgentIdentifier(client *api.Client, name, agentGUID string) sdkresource.TestCheckFunc {
+	if !commandReturnsStoreAgent(client) {
+		return sdkresource.TestCheckNoResourceAttr(name, "agent_identifier")
+	}
+	return sdkresource.TestCheckResourceAttr(name, "agent_identifier", agentGUID)
+}
+
+// storeTypeRequiresAlias reports whether every entry of a store of this type must carry an alias: the store
+// type's CustomAliasAllowed is "Required" (the API's other values are "Optional" and "Forbidden"; the number 2
+// is accepted as well, in case a Command version reports the enum numerically). Command refuses to schedule a
+// deployment without one: "An alias is required for certificate store with id ...".
+func storeTypeRequiresAlias(st api.CertificateStoreType) bool {
+	switch strings.ToLower(strings.TrimSpace(st.CustomAliasAllowed)) {
+	case "required", "2":
+		return true
+	}
+	return false
+}
+
+// pickStoreTypeWithoutRequiredAlias returns the first candidate that does not require an alias (aliasFree is
+// true). If every candidate requires one it returns the first candidate with aliasFree false, and ok is false
+// only when there are no candidates. Candidates keep the caller's order, so a lab whose first choice is already
+// alias-free picks what it always picked.
+func pickStoreTypeWithoutRequiredAlias(candidates []api.CertificateStoreType) (st api.CertificateStoreType, aliasFree, ok bool) {
+	if len(candidates) == 0 {
+		return api.CertificateStoreType{}, false, false
+	}
+	for _, c := range candidates {
+		if !storeTypeRequiresAlias(c) {
+			return c, true, true
+		}
+	}
+	return candidates[0], false, true
+}
+
+// deployStoreTypeCandidates orders the store types a deployment test may use. With the agent's capabilities,
+// those are the store types whose short name matches a capability, in capability order (what
+// discoverStoreTypeForAgent walks). Without capabilities they are all store types, K8S ones first (what
+// discoverStoreType prefers, since those usually have an active agent in the lab).
+func deployStoreTypeCandidates(capabilities []string, storeTypes []api.CertificateStoreType) []api.CertificateStoreType {
+	var out []api.CertificateStoreType
+	seen := map[string]bool{}
+	add := func(st api.CertificateStoreType) {
+		if key := strings.ToLower(st.ShortName); !seen[key] {
+			seen[key] = true
+			out = append(out, st)
+		}
+	}
+	if len(capabilities) > 0 {
+		for _, capability := range capabilities {
+			for _, st := range storeTypes {
+				if strings.EqualFold(st.ShortName, capability) {
+					add(st)
+				}
+			}
+		}
+		return out
+	}
+	isK8S := func(st api.CertificateStoreType) bool {
+		short := strings.ToLower(st.ShortName)
+		return strings.Contains(short, "k8s") || strings.Contains(short, "kube")
+	}
+	for _, st := range storeTypes {
+		if isK8S(st) {
+			add(st)
+		}
+	}
+	for _, st := range storeTypes {
+		add(st)
+	}
+	return out
+}
+
+// discoverDeployStoreTypeForAgent is discoverStoreTypeForAgent for the deployment tests: they deploy a
+// certificate to the store without naming an alias, which Command refuses for a store type that requires one
+// (K8SPKCS12 does), so it prefers a store type the agent supports that does not require an alias. When the lab
+// has no such type it picks what discoverStoreTypeForAgent would and says so, and the test fails with Command's
+// "An alias is required" error as before. KEYFACTOR_CERTIFICATE_STORE_TYPE still wins over discovery.
+func discoverDeployStoreTypeForAgent(t *testing.T, client *api.Client, agentID string) string {
+	t.Helper()
+
+	if name := os.Getenv("KEYFACTOR_CERTIFICATE_STORE_TYPE"); name != "" {
+		t.Logf("Using store type from env: %s", name)
+		return name
+	}
+
+	var capabilities []string
+	if agents, err := client.GetAgentList(); err != nil {
+		t.Logf("Warning: Failed to get agent list for capability check: %s", err)
+	} else {
+		for _, agent := range agents {
+			if agent.AgentId == agentID {
+				capabilities = agent.Capabilities
+				break
+			}
+		}
+	}
+
+	storeTypes, err := client.ListCertificateStoreTypes()
+	if err != nil || storeTypes == nil || len(*storeTypes) == 0 {
+		t.Logf("Warning: Could not list store types (%v), using the regular store type discovery", err)
+		return discoverStoreTypeForAgent(t, client, agentID)
+	}
+
+	st, usable, ok, notes := pickDeployStoreType(deployStoreTypeCandidates(capabilities, *storeTypes))
+	for _, note := range notes {
+		t.Log(note)
+	}
+	if !ok {
+		t.Logf("No store type matched agent %s capabilities %v, using the regular store type discovery", agentID, capabilities)
+		return discoverStoreTypeForAgent(t, client, agentID)
+	}
+	if !usable {
+		t.Logf("Warning: every store type agent %s supports has a problem for the deployment tests (see above); using %s, and Command will refuse it", agentID, st.ShortName)
+	}
+	t.Logf("Discovered deployment store type %s (CustomAliasAllowed=%q, StorePathValue=%q) for agent %s", st.ShortName, st.CustomAliasAllowed, st.StorePathValue, agentID)
+	return st.ShortName
+}
+
+// storeTypeStorePathRestriction says why the test cannot choose the store path of a store of this type, or ""
+// when it can. The store type's own metadata decides: a store type whose StorePathType is Fixed or Multiple
+// Choice, or which carries a StorePathValue (a single required value such as "/" or "n/a", or a list of choices),
+// accepts only those paths; Command refuses any other: "The certificate store 'Storepath' value '/tf-int-test-...'
+// is not valid. Valid values are '/'." A free-form type has no StorePathType (or "Freeform") and no StorePathValue.
+// The tests make each store unique through its path, which a restricted type does not allow, so they do not use one.
+func storeTypeStorePathRestriction(st api.CertificateStoreType) string {
+	pathType := strings.TrimSpace(st.StorePathType)
+	value := strings.TrimSpace(st.StorePathValue)
+	switch strings.ToLower(pathType) {
+	case "", "freeform", "free form", "free-form", "0":
+		if value == "" {
+			return ""
+		}
+	}
+	return fmt.Sprintf("its store path is restricted (StorePathType=%q, StorePathValue=%q), so a test cannot give each store a unique path", pathType, value)
+}
+
+// deployStoreTypeProblems lists why the deployment tests cannot use a store type, from its own metadata: it needs
+// an alias for every entry (the tests deploy without one), it restricts the store path (see
+// storeTypeStorePathRestriction), or it needs credentials testAccCertStoreConfig does not supply. Empty means usable.
+func deployStoreTypeProblems(st api.CertificateStoreType) []string {
+	var problems []string
+	if storeTypeRequiresAlias(st) {
+		problems = append(problems, fmt.Sprintf("it requires an alias (CustomAliasAllowed=%q) and the tests deploy without one", st.CustomAliasAllowed))
+	}
+	if reason := storeTypeStorePathRestriction(st); reason != "" {
+		problems = append(problems, reason)
+	}
+	if storeTypeNeedsCredentialsTestConfigLacks(st) {
+		problems = append(problems, "it needs a store password or server credentials the test config does not supply")
+	}
+	return problems
+}
+
+// pickDeployStoreType chooses the store type for a deployment test from the candidates (in the caller's order).
+// It returns the first candidate without problems (usable true). When every candidate has some, it still returns
+// the least bad one, so the test fails with Command's own message and not with a missing type: the first that only
+// requires an alias, else the first whose store path is free, else the first candidate. ok is false only when
+// there are no candidates. notes say why each candidate with problems was passed over.
+func pickDeployStoreType(candidates []api.CertificateStoreType) (st api.CertificateStoreType, usable, ok bool, notes []string) {
+	if len(candidates) == 0 {
+		return api.CertificateStoreType{}, false, false, nil
+	}
+	var onlyAlias, freePath *api.CertificateStoreType
+	for i, c := range candidates {
+		problems := deployStoreTypeProblems(c)
+		if len(problems) == 0 {
+			return c, true, true, notes
+		}
+		notes = append(notes, fmt.Sprintf("store type %s skipped: %s", c.ShortName, strings.Join(problems, "; ")))
+		if onlyAlias == nil && len(problems) == 1 && storeTypeRequiresAlias(c) {
+			onlyAlias = &candidates[i]
+		}
+		if freePath == nil && storeTypeStorePathRestriction(c) == "" {
+			freePath = &candidates[i]
+		}
+	}
+	switch {
+	case onlyAlias != nil:
+		return *onlyAlias, false, true, notes
+	case freePath != nil:
+		return *freePath, false, true, notes
+	}
+	return candidates[0], false, true, notes
+}
+
+// deployAgentChoice is the agent a deployment test uses and the store type it uses on that agent.
+type deployAgentChoice struct {
+	Agent     api.Agent
+	StoreType api.CertificateStoreType
+	Fresh     bool // the agent checked in within the staleness window (or its LastSeen could not be read)
+}
+
+// pickDeployAgent chooses the orchestrator agent for the deployment tests: an approved agent (Status 2) that
+// manages a store type the tests can use (see deployStoreTypeProblems). The order is fixed by the agents'
+// identity, not by who checked in last: agents seen within maxStale come first, each group ordered by client
+// machine and then agent ID, so two runs against the same lab choose the same agent whichever heartbeat
+// came later. (discoverAgent takes the most recently seen one, which on a lab with two orchestrators picked one
+// or the other from run to run.) notes say why each agent that was not chosen, or was passed over, was not used.
+func pickDeployAgent(agents []api.Agent, storeTypes []api.CertificateStoreType, now time.Time, maxStale time.Duration) (choice deployAgentChoice, ok bool, notes []string) {
+	sorted := sortAgentsByIdentity(agents)
+	describe := describeAgent
+
+	var usable []deployAgentChoice
+	for _, a := range sorted {
+		if a.Status != 2 {
+			notes = append(notes, fmt.Sprintf("%s skipped: not approved (status %d)", describe(a), a.Status))
+			continue
+		}
+		st, typeUsable, found, typeNotes := pickDeployStoreType(deployStoreTypeCandidates(a.Capabilities, storeTypes))
+		if !found || !typeUsable {
+			reason := "none of its capabilities is a known store type"
+			if found {
+				reason = strings.Join(typeNotes, "; ")
+			}
+			notes = append(notes, fmt.Sprintf("%s skipped: no store type the tests can use: %s", describe(a), reason))
+			continue
+		}
+		fresh := agentIsActive(a, now, maxStale)
+		if !fresh {
+			notes = append(notes, fmt.Sprintf("%s last seen %s, longer ago than %s: used only if no active agent can be", describe(a), a.LastSeen, maxStale))
+		}
+		usable = append(usable, deployAgentChoice{Agent: a, StoreType: st, Fresh: fresh})
+	}
+
+	for i, c := range usable {
+		if c.Fresh {
+			choice, ok = c, true
+			usable = append(usable[:i:i], usable[i+1:]...)
+			break
+		}
+	}
+	if !ok && len(usable) > 0 {
+		choice, ok = usable[0], true
+		usable = usable[1:]
+	}
+	for _, c := range usable {
+		notes = append(notes, fmt.Sprintf("%s not used: it can run the tests too, but %s comes first", describe(c.Agent), describe(choice.Agent)))
+	}
+	return choice, ok, notes
+}
+
+// sortAgentsByIdentity returns the agents ordered by client machine and then agent ID: an order that does not
+// change from one run to the next, unlike who checked in last. It is the order every deterministic agent
+// discovery of the integration tests uses (pickDeployAgent, pickAgentWithCapability).
+func sortAgentsByIdentity(agents []api.Agent) []api.Agent {
+	sorted := append([]api.Agent(nil), agents...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].ClientMachine != sorted[j].ClientMachine {
+			return sorted[i].ClientMachine < sorted[j].ClientMachine
+		}
+		return sorted[i].AgentId < sorted[j].AgentId
+	})
+	return sorted
+}
+
+// agentIsActive reports whether the agent checked in within maxStale of now. A LastSeen that cannot be read counts
+// as active, as it does for requireActiveAgent.
+func agentIsActive(a api.Agent, now time.Time, maxStale time.Duration) bool {
+	seen, err := time.Parse(time.RFC3339Nano, a.LastSeen)
+	return err != nil || now.Sub(seen) <= maxStale
+}
+
+func describeAgent(a api.Agent) string {
+	return fmt.Sprintf("agent %s (machine %s)", a.AgentId, a.ClientMachine)
+}
+
+// pickAgentWithCapability chooses the orchestrator agent for a test that needs one capability (a store type it
+// manages), the same way pickDeployAgent chooses: an approved agent (Status 2) whose capabilities include
+// capability, compared without regard to case; agents seen within maxStale first, then by client machine and agent
+// ID, never by who checked in last. ok is false when no approved agent has the capability. notes say why each agent
+// was not used.
+func pickAgentWithCapability(agents []api.Agent, capability string, now time.Time, maxStale time.Duration) (agent api.Agent, ok bool, notes []string) {
+	var capable []api.Agent
+	for _, a := range sortAgentsByIdentity(agents) {
+		if a.Status != 2 {
+			notes = append(notes, fmt.Sprintf("%s skipped: not approved (status %d)", describeAgent(a), a.Status))
+			continue
+		}
+		has := false
+		for _, c := range a.Capabilities {
+			if strings.EqualFold(c, capability) {
+				has = true
+				break
+			}
+		}
+		if !has {
+			notes = append(notes, fmt.Sprintf("%s skipped: no %s capability (capabilities: %v)", describeAgent(a), capability, a.Capabilities))
+			continue
+		}
+		if !agentIsActive(a, now, maxStale) {
+			notes = append(notes, fmt.Sprintf("%s last seen %s, longer ago than %s: used only if no active agent can be", describeAgent(a), a.LastSeen, maxStale))
+		}
+		capable = append(capable, a)
+	}
+
+	for i, a := range capable {
+		if agentIsActive(a, now, maxStale) {
+			agent, ok = a, true
+			capable = append(capable[:i:i], capable[i+1:]...)
+			break
+		}
+	}
+	if !ok && len(capable) > 0 {
+		agent, ok = capable[0], true
+		capable = capable[1:]
+	}
+	for _, a := range capable {
+		notes = append(notes, fmt.Sprintf("%s not used: it has %s too, but %s comes first", describeAgent(a), capability, describeAgent(agent)))
+	}
+	return agent, ok, notes
+}
+
+// discoverAgentWithCapability is discoverAgent for a test that needs an agent managing one particular store type:
+// it picks an approved agent with that capability the same way on every run (see pickAgentWithCapability), logs why
+// each other agent was not used, and skips the test, saying why, only when no approved agent has the capability.
+// The KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID override still wins; a test that needs the capability checks
+// the pinned agent itself.
+func discoverAgentWithCapability(t *testing.T, client *api.Client, capability string) (agentID, clientMachine string) {
+	t.Helper()
+
+	if os.Getenv("KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID") != "" {
+		return discoverAgent(t, client)
+	}
+
+	agents, err := client.GetAgentList()
+	if err != nil {
+		t.Fatalf("Failed to list agents for discovery: %s", err)
+	}
+	agent, ok, notes := pickAgentWithCapability(agents, capability, time.Now(), deployAgentMaxStale())
+	for _, note := range notes {
+		t.Log(note)
+	}
+	if !ok {
+		t.Skipf("Skipping: no approved orchestrator agent has the %s capability", capability)
+	}
+	t.Logf("Discovered approved agent with the %s capability: %s (machine: %s, capabilities: %v)", capability, agent.AgentId, agent.ClientMachine, agent.Capabilities)
+	return agent.AgentId, agent.ClientMachine
+}
+
+// deployAgentMaxStale is how long ago an agent may have last checked in and still count as active:
+// KEYFACTOR_AGENT_MAX_STALE_HOURS (the value requireActiveAgent uses), default 24 hours.
+func deployAgentMaxStale() time.Duration {
+	hours := 24.0
+	if v := os.Getenv("KEYFACTOR_AGENT_MAX_STALE_HOURS"); v != "" {
+		if h, err := strconv.ParseFloat(v, 64); err == nil && h > 0 {
+			hours = h
+		}
+	}
+	return time.Duration(hours * float64(time.Hour))
+}
+
+// discoverDeployAgent is discoverAgent for the deployment tests: an approved agent that manages a store type the
+// tests can use (alias-free, free-form store path, configurable), chosen the same way on every run (see
+// pickDeployAgent), with the reason for every agent and store type passed over in the log. When no agent has one it
+// logs why and falls back to discoverAgent, so the test fails with Command's own message as before. The
+// KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID override still wins.
+func discoverDeployAgent(t *testing.T, client *api.Client) (agentID, clientMachine string) {
+	t.Helper()
+
+	if os.Getenv("KEYFACTOR_CERTIFICATE_STORE_ORCHESTRATOR_AGENT_ID") != "" {
+		return discoverAgent(t, client)
+	}
+
+	agents, err := client.GetAgentList()
+	if err != nil {
+		t.Fatalf("Failed to list agents for discovery: %s", err)
+	}
+	storeTypes, err := client.ListCertificateStoreTypes()
+	if err != nil || storeTypes == nil || len(*storeTypes) == 0 {
+		t.Logf("Warning: Could not list store types (%v), using the regular agent discovery", err)
+		return discoverAgent(t, client)
+	}
+
+	choice, ok, notes := pickDeployAgent(agents, *storeTypes, time.Now(), deployAgentMaxStale())
+	for _, note := range notes {
+		t.Log(note)
+	}
+	if !ok {
+		t.Logf("Warning: no approved agent manages a store type the deployment tests can use, using the regular agent discovery")
+		return discoverAgent(t, client)
+	}
+	t.Logf("Discovered approved agent for deployment tests: %s (machine: %s, capabilities: %v), store type %s", choice.Agent.AgentId, choice.Agent.ClientMachine, choice.Agent.Capabilities, choice.StoreType.ShortName)
+	return choice.Agent.AgentId, choice.Agent.ClientMachine
 }
 
 // discoverExistingStore returns the details of an existing certificate store in the lab.
@@ -482,7 +1166,7 @@ func discoverApplication(t *testing.T, client *api.Client) string {
 
 	containers, err := client.GetStoreContainers()
 	if err != nil {
-		t.Logf("Failed to list store containers for discovery: %s — tests will run without a container", err)
+		t.Logf("Failed to list store containers for discovery: %s : tests will run without a container", err)
 		return ""
 	}
 
@@ -596,7 +1280,7 @@ func requireActiveAgent(t *testing.T, client *api.Client) {
 
 	agents, err := client.GetAgentList()
 	if err != nil {
-		t.Skipf("WARN: could not list agents (%v) — skipping deploy test", err)
+		t.Skipf("WARN: could not list agents (%v) : skipping deploy test", err)
 		return
 	}
 
@@ -619,23 +1303,23 @@ func requireActiveAgent(t *testing.T, client *api.Client) {
 		best = &agents[0]
 	}
 	if best == nil {
-		t.Skip("WARN: no orchestrator agents registered — skipping deploy test")
+		t.Skip("WARN: no orchestrator agents registered : skipping deploy test")
 		return
 	}
 
 	lastSeen, err := time.Parse(time.RFC3339Nano, best.LastSeen)
 	if err != nil {
-		t.Logf("WARN: could not parse agent LastSeen %q (%v) — proceeding anyway", best.LastSeen, err)
+		t.Logf("WARN: could not parse agent LastSeen %q (%v) : proceeding anyway", best.LastSeen, err)
 		return
 	}
 
 	elapsed := time.Since(lastSeen)
 	threshold := time.Duration(maxStaleHours * float64(time.Hour))
 	if elapsed > threshold {
-		t.Skipf("WARN: agent %s (machine: %s) last seen %.1f hours ago (threshold: %.0fh) — orchestrator appears offline, skipping deploy test",
+		t.Skipf("WARN: agent %s (machine: %s) last seen %.1f hours ago (threshold: %.0fh) : orchestrator appears offline, skipping deploy test",
 			best.AgentId, best.ClientMachine, elapsed.Hours(), maxStaleHours)
 	}
-	t.Logf("Agent %s last seen %.1f minutes ago — proceeding", best.AgentId, elapsed.Minutes())
+	t.Logf("Agent %s last seen %.1f minutes ago : proceeding", best.AgentId, elapsed.Minutes())
 }
 
 // ---------------------------------------------------------------------------
@@ -790,7 +1474,7 @@ func normalizeCassettePath(p string) string {
 }
 
 // makeVCRMatcher builds a cassette.MatcherFunc that matches only on HTTP
-// method, normalised API path, and query string — ignoring host, headers,
+// method, normalised API path, and query string : ignoring host, headers,
 // body, and protocol details. This is intentionally lenient so that cassettes
 // recorded with real lab credentials can be replayed without any network or
 // credentials.
@@ -1254,6 +1938,12 @@ type oauthRoleClaimAssocTestParams struct {
 	RoleName1  string `json:"role_name_1"`
 	RoleName2  string `json:"role_name_2"`
 	ClaimValue string `json:"claim_value"`
+	// AuthScheme is the OAuth provider_authentication_scheme to use for the
+	// claim. Not every lab has a "System" identity provider scheme
+	// registered (kfclab does not; it uses "Active Directory") -- older
+	// cassette .params.json files predate this field and fall back to
+	// "System" for backward compatibility.
+	AuthScheme string `json:"auth_scheme"`
 }
 
 func writeOAuthRoleClaimAssocTestParams(cassettePath string, params oauthRoleClaimAssocTestParams) {
@@ -1266,6 +1956,7 @@ func readOAuthRoleClaimAssocTestParams(cassettePath string) oauthRoleClaimAssocT
 		RoleName1:  "tf-unit-role-assoc-1",
 		RoleName2:  "tf-unit-role-assoc-2",
 		ClaimValue: "tf-unit-claim-assoc",
+		AuthScheme: "System",
 	}
 	data, err := os.ReadFile(cassettePath + ".params.json")
 	if err != nil {
@@ -1274,6 +1965,9 @@ func readOAuthRoleClaimAssocTestParams(cassettePath string) oauthRoleClaimAssocT
 	var params oauthRoleClaimAssocTestParams
 	if json.Unmarshal(data, &params) != nil {
 		return defaults
+	}
+	if params.AuthScheme == "" {
+		params.AuthScheme = "System"
 	}
 	return params
 }
@@ -1464,13 +2158,13 @@ func newVCRProviderFactories(t *testing.T, cassetteName string) (map[string]func
 // cassette interaction can be replayed more than once instead of being
 // consumed after its first match.
 //
-// This is safe — including for polling tests — whenever every repeated,
+// This is safe : including for polling tests : whenever every repeated,
 // identical-URL request in the flow must return the SAME response every time
 // (e.g. a poll loop that always observes the same terminal job/inventory
 // state). Use newVCRProviderFactories (consume-once) instead whenever
 // sequential requests to the same URL must return DIFFERENT responses in
 // order (e.g. an inventory poll that starts "not present" and later becomes
-// "present") — replayable interactions would incorrectly return the first
+// "present") : replayable interactions would incorrectly return the first
 // recorded response forever.
 func newVCRProviderFactoriesReplayable(t *testing.T, cassetteName string) (map[string]func() (tfprotov6.ProviderServer, error), func()) {
 	return newVCRProviderFactoriesOpts(t, cassetteName, true)
@@ -1498,6 +2192,10 @@ func newVCRProviderFactoriesOpts(t *testing.T, cassetteName string, replayable b
 		if err != nil {
 			t.Skipf("No cassette found for %q. Run with RECORD_CASSETTES=1 against a live lab to record.", cassetteName)
 		}
+
+		// Replay only: do not sleep the real poll backoff of the deployment wait between cassette
+		// interactions. Recording (below) keeps the real sleeps so new cassettes capture real timing.
+		fastDeploymentPollsForReplay(t)
 
 		vcrAuth := &vcrAuthConfig{
 			httpClient: r.GetDefaultClient(),
@@ -1613,6 +2311,7 @@ resource "keyfactor_certificate" "test" {
   certificate_authority  = "%s"
   certificate_template   = "%s"
   key_password           = "Tftest123456"
+  use_cn_as_friendly_name          = false
   dns_sans               = ["%s"]%s
 }
 `, cn, ca, templateName, cn, formatLine)
@@ -1662,6 +2361,7 @@ resource "keyfactor_certificate" "test" {
   common_name          = "%s"
   certificate_template = "%s"
   key_password         = "Tftest123456"
+  use_cn_as_friendly_name          = false
 }
 `, cn, templateName)
 }
@@ -1694,13 +2394,14 @@ resource "keyfactor_certificate" "test" {
   certificate_authority            = "%s"
   certificate_enrollment_pattern   = "%s"
   key_password                     = "Tftest123456"%s
+  use_cn_as_friendly_name          = false
 }
 `, cn, ca, enrollmentPattern, formatLine)
 }
 
 // testAccCertPFXConfigBothTemplateAndPattern generates HCL for a PFX certificate
 // resource test that sets BOTH certificate_template and certificate_enrollment_pattern.
-// This tests that the provider allows both to be specified simultaneously (fixes #146).
+// This tests that the provider allows both to be specified simultaneously.
 func testAccCertPFXConfigBothTemplateAndPattern(templateName, enrollmentPattern, ca, cn string) string {
 	return fmt.Sprintf(`
 resource "keyfactor_certificate" "test" {
@@ -1709,6 +2410,7 @@ resource "keyfactor_certificate" "test" {
   certificate_template             = "%s"
   certificate_enrollment_pattern   = "%s"
   key_password                     = "Tftest123456"
+  use_cn_as_friendly_name          = false
 }
 `, cn, ca, templateName, enrollmentPattern)
 }
@@ -1778,19 +2480,30 @@ func skipOnKnownLabConstraint(t *testing.T, patterns ...string) func(error) erro
 		if err == nil {
 			return nil
 		}
-		// Terraform wraps long error messages across multiple lines with
-		// indentation (e.g. "...Subject\n            Alternative Name"), so
-		// collapse all whitespace runs to single spaces before substring
-		// matching — otherwise a multi-word pattern never matches.
-		msg := strings.Join(strings.Fields(err.Error()), " ")
-		for _, p := range patterns {
-			if strings.Contains(msg, strings.Join(strings.Fields(p), " ")) {
-				t.Skipf("[KNOWN LAB CONSTRAINT] skipping due to expected infrastructure limitation: %v", err)
-				return nil
-			}
+		if knownLabConstraintMatches(err, patterns...) {
+			t.Skipf("[KNOWN LAB CONSTRAINT] skipping due to expected infrastructure limitation: %v", err)
+			return nil
 		}
 		return err
 	}
+}
+
+// knownLabConstraintMatches reports whether err contains any of the patterns.
+// Terraform wraps long error messages across multiple lines with
+// indentation (e.g. "...Subject\n            Alternative Name"), so
+// all whitespace runs are collapsed to single spaces before substring
+// matching : otherwise a multi-word pattern never matches.
+func knownLabConstraintMatches(err error, patterns ...string) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.Join(strings.Fields(err.Error()), " ")
+	for _, p := range patterns {
+		if strings.Contains(msg, strings.Join(strings.Fields(p), " ")) {
+			return true
+		}
+	}
+	return false
 }
 
 // testCheckCertPEMIsLeaf returns a TestCheckFunc that parses the PEM certificate
@@ -1798,7 +2511,7 @@ func skipOnKnownLabConstraint(t *testing.T, patterns ...string) func(error) erro
 //
 // Regression guard for the P7B chain-ordering bug: if DownloadCertificate returns
 // the root CA cert as the leaf (certs[0] from a root-first P7B), IsCA will be true
-// and this check will fail — even when subject.subject_common_name is unpopulated
+// and this check will fail : even when subject.subject_common_name is unpopulated
 // (e.g. enrollment-pattern certs).
 func testCheckCertPEMIsLeaf(resourceName, attrName string) sdkresource.TestCheckFunc {
 	return func(s *terraform.State) error {
@@ -1820,7 +2533,7 @@ func testCheckCertPEMIsLeaf(resourceName, attrName string) sdkresource.TestCheck
 		}
 		if cert.IsCA {
 			return fmt.Errorf(
-				"certificate in %q on %s is a CA cert (CN=%q IsCA=true); expected end-entity leaf cert — possible P7B chain ordering bug",
+				"certificate in %q on %s is a CA cert (CN=%q IsCA=true); expected end-entity leaf cert : possible P7B chain ordering bug",
 				attrName, resourceName, cert.Subject.CommonName,
 			)
 		}
@@ -1850,7 +2563,7 @@ func testCheckCertPEMCommonName(resourceName, attrName, expectedCN string) sdkre
 		}
 		if cert.Subject.CommonName != expectedCN {
 			return fmt.Errorf(
-				"certificate CN in %q on %s = %q, want %q — possible P7B chain ordering bug",
+				"certificate CN in %q on %s = %q, want %q : possible P7B chain ordering bug",
 				attrName, resourceName, cert.Subject.CommonName, expectedCN,
 			)
 		}
@@ -1945,6 +2658,10 @@ func testCheckCertPEMKeyType(resourceName, attrName, keyType, curve string) sdkr
 	}
 }
 
+// rootFirstP7BLeafCN is the common name of the leaf certificate in the committed
+// certificate_resource_csr_rootfirst cassette (and of the CSR the test sends).
+const rootFirstP7BLeafCN = "tf-unit-csr-p7bbug.example.com"
+
 // generateRootFirstP7BCassette writes a fully synthetic VCR cassette for a CSR
 // certificate resource test where the Certificates/Download endpoint returns a
 // root-first P7B (CA cert first, end-entity second).
@@ -1954,12 +2671,16 @@ func testCheckCertPEMKeyType(resourceName, attrName, keyType, curve string) sdkr
 // CA. testCheckCertPEMIsLeaf will FAIL against the buggy code and PASS after
 // the fix.
 //
-// Returns the leaf CN so callers can configure the Terraform resource correctly.
+// Returns the leaf CN (always rootFirstP7BLeafCN) so callers can configure the Terraform resource correctly.
+//
+// The cassette is generated with fresh keys, so every run writes a different file. A normal test run therefore does NOT
+// call this: it replays the committed cassette, which carries the same leaf CN. Regenerate it on purpose with
+// REGENERATE_SYNTHETIC_CASSETTES=1 (make testunit-regenerate-synthetic) and commit the result.
 func generateRootFirstP7BCassette(t *testing.T, cassettePath string) string {
 	t.Helper()
 
 	const certID = 9999
-	const leafCN = "tf-unit-csr-p7bbug.example.com"
+	const leafCN = rootFirstP7BLeafCN
 
 	// Generate CA and leaf certs.
 	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -2016,7 +2737,7 @@ func generateRootFirstP7BCassette(t *testing.T, cassettePath string) string {
 	// Leaf cert PEM for enrollment response.
 	leafPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}))
 
-	// Root-first P7B: CA first, leaf second — the bug trigger.
+	// Root-first P7B: CA first, leaf second : the bug trigger.
 	sd, err := pkcs7.NewSignedData([]byte{})
 	if err != nil {
 		t.Fatalf("pkcs7.NewSignedData: %v", err)
@@ -2293,6 +3014,7 @@ resource "keyfactor_certificate" "test" {
   certificate_authority  = "%s"
   certificate_template   = "%s"
   key_password           = "Tftest123456"%s
+  use_cn_as_friendly_name          = false
 }
 `, cn, ca, templateName, extra)
 }
@@ -2332,7 +3054,7 @@ func testAccCertCSRConfigWithFormat(enrollmentPattern, templateName, ca, csr, ce
 		formatLine = fmt.Sprintf("\n  certificate_format             = \"%s\"", certFormat)
 	}
 	if enrollmentPattern != "" {
-		// Enrollment pattern path uses a quoted string — CSR must be single-line.
+		// Enrollment pattern path uses a quoted string : CSR must be single-line.
 		singleLine := strings.ReplaceAll(strings.ReplaceAll(csr, "\r\n", `\n`), "\n", `\n`)
 		return fmt.Sprintf(`
 resource "keyfactor_certificate" "test" {
@@ -2377,6 +3099,35 @@ func k8sStoreCredentials() string {
 	return os.Getenv("KEYFACTOR_K8S_SERVER_PASSWORD")
 }
 
+// k8sInClusterAuth reports whether the lab's K8S orchestrators authenticate with in-cluster pod identity
+// (KEYFACTOR_K8S_IN_CLUSTER_AUTH=1), as kfclab's do: the store has server_username = "kubeconfig" and no
+// server_password at all. Recording a cassette on such a lab needs no kubeconfig, so none can end up in it.
+func k8sInClusterAuth() bool { return os.Getenv("KEYFACTOR_K8S_IN_CLUSTER_AUTH") == "1" }
+
+// k8sCredentialsAvailable reports whether a K8S store test can run: a kubeconfig was supplied, or the lab
+// uses in-cluster pod identity (see k8sInClusterAuth).
+func k8sCredentialsAvailable() bool { return k8sStoreCredentials() != "" || k8sInClusterAuth() }
+
+// k8sServerPasswordAttr renders the server_password attribute of a K8S store config: the kubeconfig as a
+// heredoc, or nothing when there is no kubeconfig and the lab uses in-cluster pod identity.
+func k8sServerPasswordAttr(creds string) string {
+	if creds == "" && k8sInClusterAuth() {
+		return ""
+	}
+	return "  server_password  = <<EOT\n" + creds + "\nEOT\n"
+}
+
+// k8sPKCS12StoreLines returns the store_password line and the CertificateDataFieldName property line of a
+// K8SPKCS12 store config (empty for every other store type). The store type requires both: without the
+// password Command refuses the create with "A password is required for certificate stores of type Kubernetes
+// PKCS12". testAccCertStoreConfig builds them inline; the container / application variants share this.
+func k8sPKCS12StoreLines(storeTypeLower string) (storePasswordLine, certDataFieldLine string) {
+	if storeTypeLower == "k8spkcs12" {
+		return `  store_password   = "Tftest123456"` + "\n", `    CertificateDataFieldName = "pfx"` + "\n"
+	}
+	return "", ""
+}
+
 // testAccCertStoreConfig generates HCL for a certificate store resource test.
 // Includes required credentials and properties for K8S store types.
 func testAccCertStoreConfig(storeType, clientMachine, agentID, storePath string) string {
@@ -2410,15 +3161,12 @@ resource "keyfactor_certificate_store" "test" {
   agent_identifier = "%s"
   store_type       = "%s"
   server_username  = "kubeconfig"
-  server_password  = <<EOT
-%s
-EOT
-  server_use_ssl   = true
+%s  server_use_ssl   = true
 %s  properties = {
     KubeSecretType = "%s"
 %s  }
 }
-`, clientMachine, storePath, agentID, storeType, creds, storePasswordLine, kubeSecretType, certDataFieldLine)
+`, clientMachine, storePath, agentID, storeType, k8sServerPasswordAttr(creds), storePasswordLine, kubeSecretType, certDataFieldLine)
 	}
 
 	return fmt.Sprintf(`
@@ -2429,6 +3177,35 @@ resource "keyfactor_certificate_store" "test" {
   store_type       = "%s"
 }
 `, clientMachine, storePath, agentID, storeType)
+}
+
+// testAccCertStorePath returns a unique store path for storeType, in the path format the store types'
+// tests already use (see testAccCertStoreConfig, which is the other place that knows the difference).
+// name is a short, test-specific label that ends up in the path.
+func testAccCertStorePath(storeType, name string) string {
+	if strings.HasPrefix(strings.ToLower(storeType), "k8s") {
+		return fmt.Sprintf("default/%s-%d", name, time.Now().UnixNano())
+	}
+	return fmt.Sprintf("/%s-%d", name, time.Now().UnixNano())
+}
+
+// testAccCertStoreCredentialsAvailable reports whether testAccCertStoreConfig can build a store for
+// storeType that the lab's orchestrator can reach: a kubeconfig was supplied or the lab uses in-cluster pod
+// identity for the K8S store types (see k8sCredentialsAvailable); any other store type needs nothing here.
+func testAccCertStoreCredentialsAvailable(storeType string) bool {
+	if strings.HasPrefix(strings.ToLower(storeType), "k8s") {
+		return k8sCredentialsAvailable()
+	}
+	return true
+}
+
+// testAccCertStoreConfigWithSchedule is testAccCertStoreConfig with inventory_schedule set to schedule
+// (for example "1m" or "Daily at 12:00:00"). It adds one line to the generated resource, so it follows
+// whatever testAccCertStoreConfig generates for the store type.
+func testAccCertStoreConfigWithSchedule(storeType, clientMachine, agentID, storePath, schedule string) string {
+	const header = "resource \"keyfactor_certificate_store\" \"test\" {\n"
+	cfg := testAccCertStoreConfig(storeType, clientMachine, agentID, storePath)
+	return strings.Replace(cfg, header, header+fmt.Sprintf("  inventory_schedule = %q\n", schedule), 1)
 }
 
 func testAccCertStoreConfigWithInventory(storeType, clientMachine, agentID, storePath string) string {
@@ -2457,16 +3234,13 @@ resource "keyfactor_certificate_store" "test" {
   agent_identifier   = "%s"
   store_type         = "%s"
   server_username    = "kubeconfig"
-  server_password    = <<EOT
-%s
-EOT
-  server_use_ssl     = true
+%s  server_use_ssl     = true
   inventory_schedule = "Daily at 12:00:00"
 %s  properties = {
     KubeSecretType = "%s"
 %s  }
 }
-`, clientMachine, storePath, agentID, storeType, creds, storePasswordLine, kubeSecretType, certDataFieldLine)
+`, clientMachine, storePath, agentID, storeType, k8sServerPasswordAttr(creds), storePasswordLine, kubeSecretType, certDataFieldLine)
 	}
 	return fmt.Sprintf(`
 resource "keyfactor_certificate_store" "test" {
@@ -2500,6 +3274,7 @@ func testAccCertStoreConfigWithAppName(storeType, clientMachine, agentID, storeP
 		case "k8spkcs12":
 			kubeSecretType = "pkcs12"
 		}
+		storePasswordLine, certDataFieldLine := k8sPKCS12StoreLines(stLower)
 		return fmt.Sprintf(`
 resource "keyfactor_certificate_store" "test" {
   client_machine   = "%s"
@@ -2510,12 +3285,12 @@ resource "keyfactor_certificate_store" "test" {
   server_password  = <<EOT
 %s
 EOT
-  server_use_ssl   = true
+%s  server_use_ssl   = true
   properties = {
     KubeSecretType = "%s"
-  }
+%s  }
 }
-`, clientMachine, storePath, agentID, storeType, appLine, creds, kubeSecretType)
+`, clientMachine, storePath, agentID, storeType, appLine, creds, storePasswordLine, kubeSecretType, certDataFieldLine)
 	}
 
 	return fmt.Sprintf(`
@@ -2549,6 +3324,7 @@ func testAccCertStoreConfigWithContainerName(storeType, clientMachine, agentID, 
 		case "k8spkcs12":
 			kubeSecretType = "pkcs12"
 		}
+		storePasswordLine, certDataFieldLine := k8sPKCS12StoreLines(stLower)
 		return fmt.Sprintf(`
 resource "keyfactor_certificate_store" "test" {
   client_machine   = "%s"
@@ -2559,12 +3335,12 @@ resource "keyfactor_certificate_store" "test" {
   server_password  = <<EOT
 %s
 EOT
-  server_use_ssl   = true
+%s  server_use_ssl   = true
   properties = {
     KubeSecretType = "%s"
-  }
+%s  }
 }
-`, clientMachine, storePath, agentID, storeType, containerLine, creds, kubeSecretType)
+`, clientMachine, storePath, agentID, storeType, containerLine, creds, storePasswordLine, kubeSecretType, certDataFieldLine)
 	}
 
 	return fmt.Sprintf(`
@@ -2601,6 +3377,7 @@ resource "keyfactor_application" "test" {
 		case "k8spkcs12":
 			kubeSecretType = "pkcs12"
 		}
+		storePasswordLine, certDataFieldLine := k8sPKCS12StoreLines(stLower)
 		return appBlock + fmt.Sprintf(`
 resource "keyfactor_certificate_store" "test" {
   client_machine   = "%s"
@@ -2612,12 +3389,12 @@ resource "keyfactor_certificate_store" "test" {
   server_password  = <<EOT
 %s
 EOT
-  server_use_ssl   = true
+%s  server_use_ssl   = true
   properties = {
     KubeSecretType = "%s"
-  }
+%s  }
 }
-`, clientMachine, storePath, agentID, storeType, creds, kubeSecretType)
+`, clientMachine, storePath, agentID, storeType, creds, storePasswordLine, kubeSecretType, certDataFieldLine)
 	}
 
 	return appBlock + fmt.Sprintf(`
@@ -2670,6 +3447,26 @@ data "keyfactor_enrollment_pattern" "test" {
 `, identifier)
 }
 
+// testAccEnrollmentPatternDataSourceConfigByTemplateShortName generates HCL
+// for reading an enrollment pattern by template short name (AD common name).
+// When templateDefault is true, template_default = true is also set to filter
+// to the default pattern for the given template.
+func testAccEnrollmentPatternDataSourceConfigByTemplateShortName(templateShortName string, templateDefault bool) string {
+	if templateDefault {
+		return fmt.Sprintf(`
+data "keyfactor_enrollment_pattern" "test" {
+  template_short_name = "%s"
+  template_default    = true
+}
+`, templateShortName)
+	}
+	return fmt.Sprintf(`
+data "keyfactor_enrollment_pattern" "test" {
+  template_short_name = "%s"
+}
+`, templateShortName)
+}
+
 // testAccCertDeployConfig generates HCL for deploying a certificate to a store.
 // certResourceRef and storeResourceRef are Terraform resource references (e.g. "keyfactor_certificate.test").
 func testAccCertDeployConfig(certResourceRef, storeResourceRef string) string {
@@ -2677,6 +3474,18 @@ func testAccCertDeployConfig(certResourceRef, storeResourceRef string) string {
 resource "keyfactor_certificate_deployment" "test" {
   certificate_id       = %s.identifier
   certificate_store_id = %s.id
+}
+`, certResourceRef, storeResourceRef)
+}
+
+// testAccCertDeployConfigFireAndForget generates HCL for deploying a certificate with
+// max_inventory_wait = 0 (fire-and-forget: no inventory polling).
+func testAccCertDeployConfigFireAndForget(certResourceRef, storeResourceRef string) string {
+	return fmt.Sprintf(`
+resource "keyfactor_certificate_deployment" "test" {
+  certificate_id       = %s.identifier
+  certificate_store_id = %s.id
+  max_inventory_wait   = 0
 }
 `, certResourceRef, storeResourceRef)
 }
@@ -2757,6 +3566,7 @@ resource "keyfactor_certificate" "test" {
   certificate_template  = %q
   certificate_format    = "PEM"
   key_password          = "Tftest123456"
+  use_cn_as_friendly_name          = false
   dns_sans              = %s
   ip_sans               = %s
   uri_sans              = %s
@@ -2774,6 +3584,7 @@ resource "keyfactor_certificate" "test" {
   certificate_enrollment_pattern = %q
   certificate_format       = "PEM"
   key_password             = "Tftest123456"
+  use_cn_as_friendly_name          = false
   dns_sans                 = %s
   ip_sans                  = %s
   uri_sans                 = %s
@@ -2791,6 +3602,7 @@ resource "keyfactor_certificate" "test" {
   certificate_template  = %q
   certificate_format    = "PEM"
   key_password          = "Tftest123456"
+  use_cn_as_friendly_name          = false
   locality              = %q
   organization          = %q
   state                 = %q
@@ -2812,6 +3624,7 @@ resource "keyfactor_certificate" "test" {
   certificate_enrollment_pattern = %q
   certificate_format       = "PEM"
   key_password             = "Tftest123456"
+  use_cn_as_friendly_name          = false
   locality                 = %q
   organization             = %q
   state                    = %q
@@ -2869,6 +3682,7 @@ resource "keyfactor_certificate" "test" {
   certificate_template  = %q
   certificate_format    = "PEM"
   key_password          = "Tftest123456"
+  use_cn_as_friendly_name          = false
   metadata              = %s
 }
 `, cn, ca, templateName, hclMetadataMap(metadata))
@@ -2884,6 +3698,7 @@ resource "keyfactor_certificate" "test" {
   certificate_enrollment_pattern = %q
   certificate_format             = "PEM"
   key_password                   = "Tftest123456"
+  use_cn_as_friendly_name          = false
   metadata                       = %s
 }
 `, cn, ca, enrollmentPattern, hclMetadataMap(metadata))
@@ -2899,6 +3714,7 @@ resource "keyfactor_certificate" "test" {
   certificate_enrollment_pattern = %q
   certificate_format             = "PEM"
   key_password                   = "Tftest123456"
+  use_cn_as_friendly_name          = false
   metadata                       = %s
 }
 `, cn, enrollmentPattern, hclMetadataMap(metadata))
@@ -2931,8 +3747,8 @@ func certMetadataConfig(enrollmentPattern, templateName, ca, cn string, metadata
 // ---------------------------------------------------------------------------
 
 // certPFXKeyTypeTestParams extends certPFXTestParams with the key type fields
-// that should be used in the enrollment config. These are not auto-discovered —
-// they are fixed by the test case — so only the lab-dependent fields are stored.
+// that should be used in the enrollment config. These are not auto-discovered :
+// they are fixed by the test case : so only the lab-dependent fields are stored.
 type certPFXKeyTypeTestParams struct {
 	TemplateName      string `json:"template_name"`
 	CA                string `json:"ca"`
@@ -2998,6 +3814,7 @@ resource "keyfactor_certificate" "test" {
   certificate_authority          = %q
   certificate_enrollment_pattern = %q
   key_password                   = "Tftest123456"%s
+  use_cn_as_friendly_name          = false
 }
 `, cn, ca, enrollmentPattern, extra)
 }
@@ -3022,6 +3839,7 @@ resource "keyfactor_certificate" "test" {
   common_name                    = %q
   certificate_enrollment_pattern = %q
   key_password                   = "Tftest123456"%s
+  use_cn_as_friendly_name          = false
 }
 `, cn, enrollmentPattern, extra)
 }
@@ -3055,7 +3873,7 @@ EOT
 }
 
 // ---------------------------------------------------------------------------
-// Certificate Collection helpers (direct REST calls — no client library support)
+// Certificate Collection helpers (direct REST calls : no client library support)
 // ---------------------------------------------------------------------------
 
 // buildCommandURL constructs a full URL for a Command API endpoint using the
@@ -3126,7 +3944,7 @@ func commandHTTPDo(client *api.Client, method, endpoint string, payload interfac
 // pre-marshalled body ([]byte).  queryParams is appended to the URL as a raw
 // query string (e.g. "forceSave=true").  This differs from commandHTTPDo in two
 // ways:
-//  1. The body is sent verbatim — no re-marshalling through Go structs that
+//  1. The body is sent verbatim : no re-marshalling through Go structs that
 //     might drop unknown JSON fields (e.g. UseForEnrollment).
 //  2. Query parameters are set via url.URL.RawQuery so they are never
 //     percent-encoded into the path segment.
@@ -3257,6 +4075,8 @@ type oauthMultiAssocTestParams struct {
 	RoleName    string `json:"role_name"`
 	ClaimValue1 string `json:"claim_value_1"`
 	ClaimValue2 string `json:"claim_value_2"`
+	// AuthScheme: see oauthRoleClaimAssocTestParams.AuthScheme.
+	AuthScheme string `json:"auth_scheme"`
 }
 
 func writeOAuthMultiAssocTestParams(cassettePath string, params oauthMultiAssocTestParams) {
@@ -3269,6 +4089,7 @@ func readOAuthMultiAssocTestParams(cassettePath string) oauthMultiAssocTestParam
 		RoleName:    "tf-unit-role-multi-assoc",
 		ClaimValue1: "tf-unit-claim-multi-1",
 		ClaimValue2: "tf-unit-claim-multi-2",
+		AuthScheme:  "System",
 	}
 	data, err := os.ReadFile(cassettePath + ".params.json")
 	if err != nil {
@@ -3277,6 +4098,9 @@ func readOAuthMultiAssocTestParams(cassettePath string) oauthMultiAssocTestParam
 	var params oauthMultiAssocTestParams
 	if json.Unmarshal(data, &params) != nil {
 		return defaults
+	}
+	if params.AuthScheme == "" {
+		params.AuthScheme = "System"
 	}
 	return params
 }

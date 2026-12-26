@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/Keyfactor/keyfactor-auth-client-go/auth_providers"
-	"github.com/Keyfactor/keyfactor-go-client-sdk/v24"
+	"github.com/Keyfactor/keyfactor-go-client-sdk/v25"
 	"github.com/Keyfactor/keyfactor-go-client/v3/api"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -78,7 +78,7 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Type:     types.NumberType,
 				Optional: true,
 				Description: fmt.Sprintf(
-					"The maximum number of to use when generating a PFX password. "+
+					"The maximum number of special characters to use when generating a PFX password. "+
 						DefaultValMsg, DEFAULT_PFX_PASSWORD_SPECIAL_CHAR_COUNT,
 				),
 			},
@@ -111,22 +111,33 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Optional: true,
 				Description: fmt.Sprintf(
 					"Path to CA certificate to use when connecting to the Keyfactor Command API in PEM"+
-						" format."+EnvVarUsage, auth_providers.EnvKeyfactorCACert,
+						" format. When it is set, the system CA certificates are not used: the provider trusts only this "+
+						"certificate and, with OAuth client credentials authentication, `auth_ca_certificate`, if set. "+EnvVarUsage, auth_providers.EnvKeyfactorCACert,
 				),
 			},
 			"auth_ca_certificate": {
 				Type:     types.StringType,
 				Optional: true,
 				Description: fmt.Sprintf(
-					"Path to CA certificate to use when connecting to a Keyfactor Command identity provider in PEM"+
-						" format."+EnvVarUsage, auth_providers.EnvKeyfactorCACert,
+					"Path to a CA certificate, in PEM format, to trust when connecting to the OAuth identity provider's "+
+						"token endpoint. Only used with OAuth client credentials authentication (it has no effect with "+
+						"`access_token`, basic or Kerberos authentication). The provider uses one trust store for the "+
+						"Keyfactor Command API and the identity provider, so this certificate is trusted for both "+
+						"connections. With `command_ca_certificate` set, the two connections trust only those two "+
+						"certificates. Without `command_ca_certificate`, they trust this certificate and the system CA "+
+						"certificates, which the provider reads from the system PEM bundle file (`SSL_CERT_FILE` when set, "+
+						"else the usual Linux, BSD or macOS location; on macOS it holds the roots Apple ships, not "+
+						"certificates added to a keychain). If no such file can be read (Windows without `SSL_CERT_FILE`), "+
+						"this certificate is not applied, a warning says so, and both connections use the system trust "+
+						"store; set `command_ca_certificate` to apply it. "+EnvVarUsage,
+					auth_providers.EnvAuthCACert,
 				),
 			},
 			"api_path": {
 				Type:     types.StringType,
 				Optional: true,
 				Description: fmt.Sprintf(
-					"Path to Keyfactor Command API."+DefaultValMsg+EnvVarUsage,
+					"Path to Keyfactor Command API. "+DefaultValMsg+" "+EnvVarUsage,
 					auth_providers.DefaultCommandAPIPath, auth_providers.EnvKeyfactorAPIPath,
 				),
 			},
@@ -151,8 +162,13 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Type:      types.StringType,
 				Optional:  true,
 				Sensitive: true,
-				Description: "Application key provisioned by Keyfactor Command instance." +
-					"This can also be set via the `KEYFACTOR_APPKEY` environment variable.",
+				Description: "Deprecated: this attribute has no effect and is not used for authentication. " +
+					"The provider has never implemented API key authentication, and Keyfactor Command does not " +
+					"provide it. The `KEYFACTOR_APPKEY` environment variable is not read either. " +
+					"Authenticate with `username` and `password`, OAuth credentials or Kerberos instead.",
+				DeprecationMessage: "`appkey` has no effect and will be removed in a future major version: the provider does not " +
+					"implement API key authentication and Keyfactor Command does not provide it. Remove it from the provider " +
+					"configuration and authenticate with `username` and `password`, OAuth credentials or Kerberos.",
 			},
 			"domain": {
 				Type:     types.StringType,
@@ -215,9 +231,9 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Description: fmt.Sprintf(
 					"Global timeout, in seconds, for HTTP requests to Keyfactor Command instance. "+
 						"This value is enforced as the HTTP client timeout on every API request the provider "+
-						"makes, not just a subset -- a value that is too small can cause otherwise-valid, "+
+						"makes, not just a subset. A value that is too small can cause otherwise-valid, "+
 						"long-running operations (e.g. PFX enrollment) to fail with a timeout error. "+
-						"Values above %d are clamped to %d. "+EnvVarUsage+DefaultValMsg,
+						"Values above %d are clamped to %d. "+EnvVarUsage+" "+DefaultValMsg,
 					MaxClientTimeoutSeconds, MaxClientTimeoutSeconds,
 					auth_providers.EnvKeyfactorClientTimeout, auth_providers.DefaultClientTimeout,
 				),
@@ -226,8 +242,9 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Type:     types.BoolType,
 				Optional: true,
 				Description: fmt.Sprintf(
-					"Skip TLS verification when connecting to Keyfactor Command API and identity provider."+
-						DefaultValMsg+EnvVarUsage, false, auth_providers.EnvKeyfactorSkipVerify,
+					"Skip TLS verification when connecting to Keyfactor Command API and identity provider. "+
+						"A value set here, `true` or `false`, always takes precedence over the environment variable. "+
+						DefaultValMsg+" "+EnvVarUsage, false, auth_providers.EnvKeyfactorSkipVerify,
 				),
 			},
 			"kerberos_realm": {
@@ -293,7 +310,7 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Optional: true,
 				Description: fmt.Sprintf(
 					"Disable PA-FX-FAST for Active Directory Kerberos compatibility. "+
-						DefaultValMsg, false,
+						DefaultValMsg+" "+EnvVarUsage, false, auth_providers.EnvKeyfactorKrbDisablePAFXFast,
 				),
 			},
 		},
@@ -329,7 +346,10 @@ at https://support.keyfactor.com/ and Keyfactor will address issues as resources
 
 | Keyfactor Command Version | Terraform Provider Version |
 |---------------------------|----------------------------|
+| 26.x                      | 2.10.x                     |
+| 25.x                      | 2.10.x                     |
 | 25.x                      | 2.9.x                      |
+| 24.x                      | 2.5.x                      |
 | 12.x                      | 2.2.x                      |
 | 11.x                      | 2.2.x                      |
 | 10.x                      | 2.0.x                      |
@@ -455,19 +475,23 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 	}
 	ctx = tflog.SetField(ctx, "api_path", apiPath)
 
-	tflog.Debug(ctx, "Resolving TLS skip verify from environment variables")
-	skipVerify, svOk := os.LookupEnv(auth_providers.EnvKeyfactorSkipVerify)
-	var skipVerifyBool bool
-	if c.SkipTLSVerify.Value {
-		tflog.Debug(ctx, "Using TLS skip verify from provider configuration")
-		skipVerifyBool = true
-	} else if svOk {
-		//convert to bool
-		tflog.Debug(ctx, "Using TLS skip verify from environment variables")
-		skipVerify = strings.ToLower(skipVerify)
-		skipVerifyBool = skipVerify == "true" || skipVerify == "1" || skipVerify == "yes" || skipVerify == "y" || skipVerify == "t"
+	// Precedence: provider configuration (true or false) > environment variable > false.
+	tflog.Debug(ctx, "Resolving TLS skip verify from provider configuration and environment variables")
+	skipVerifyEnv, svOk := os.LookupEnv(auth_providers.EnvKeyfactorSkipVerify)
+	skipVerifyBool, skipVerifyLog := resolveSkipTLSVerify(c.SkipTLSVerify, skipVerifyEnv, svOk)
+	tflog.Debug(ctx, skipVerifyLog)
+	if skipVerifyBool {
+		tflog.Warn(ctx, "TLS certificate verification is disabled for connections to Keyfactor Command and its identity provider")
 	}
-	ctx = tflog.SetField(ctx, "skip_verify", skipVerify)
+	// keyfactor-auth-client-go re-reads KEYFACTOR_SKIP_VERIFY on every authentication and lets it override what
+	// is configured here; make it agree with the decision above (see syncSkipVerifyEnv).
+	if svErr := syncSkipVerifyEnv(skipVerifyBool, svOk); svErr != nil {
+		errMsg := fmt.Sprintf("unable to apply `skip_tls_verify` to the %s environment variable: %s", auth_providers.EnvKeyfactorSkipVerify, svErr)
+		tflog.Error(ctx, errMsg)
+		d.AddError("TLS configuration error", errMsg)
+		return nil, d
+	}
+	ctx = tflog.SetField(ctx, "skip_verify", skipVerifyBool)
 
 	tflog.Debug(ctx, "Resolving command client timeout from environment variables")
 	clientTimeoutStr, tOk := os.LookupEnv(auth_providers.EnvKeyfactorClientTimeout)
@@ -487,6 +511,16 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 		caCert = c.CommandCACertificate.Value
 	}
 	ctx = tflog.SetField(ctx, "command_ca_certificate", caCert)
+
+	// Precedence: provider configuration > environment variable. Unlike command_ca_certificate this one is
+	// only used for OAuth, where the identity provider's token endpoint is contacted.
+	tflog.Debug(ctx, "Resolving identity provider CA cert path from environment variables")
+	authCACert, authCAOk := os.LookupEnv(auth_providers.EnvAuthCACert)
+	if !authCAOk || c.AuthCACertificate.Value != "" {
+		tflog.Debug(ctx, "Using identity provider CA cert from provider configuration")
+		authCACert = c.AuthCACertificate.Value
+	}
+	ctx = tflog.SetField(ctx, "auth_ca_certificate", authCACert)
 
 	// Basic auth provider config
 	tflog.Debug(ctx, "Resolving username from environment variables")
@@ -656,6 +690,13 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 	isOAuth := (cOk && csOk && tOk) || atOk
 	ctx = tflog.SetField(ctx, "is_oauth", isOAuth)
 
+	if authCACert != "" && (isKerberos || isBasicAuth || !isOAuth) {
+		// The branches below are tried in this order: Kerberos, basic, then OAuth.
+		msg := "auth_ca_certificate is only used with OAuth authentication and has no effect with the configured authentication method"
+		tflog.Warn(ctx, msg)
+		d.AddWarning("auth_ca_certificate has no effect", msg)
+	}
+
 	tflog.Debug(ctx, "Beginning authentication")
 	if isKerberos {
 		LogFunctionCall(ctx, "krbAuthConfig.Authenticate()")
@@ -708,12 +749,38 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 		LogFunctionExit(ctx, "getServerConfigFromEnv()")
 		return basicAuthNoParamsConfig.GetServerConfig(), d
 	} else if isOAuth {
+		// The identity provider's CA must be trusted by the connection that fetches the token. The auth library
+		// has a single trust store shared by the Command API and the token endpoint, so the CA is added to it
+		// (see authCATrustBundle: with no command_ca_certificate the system roots are kept in it too, so that the
+		// auth CA does not replace the system trust of the Command API connection). With a static access_token
+		// the identity provider is never contacted.
+		oauthCACert := caCert
+		if authCACert != "" {
+			if accessToken != "" {
+				msg := "auth_ca_certificate has no effect when an access token is used: the identity provider is not contacted"
+				tflog.Warn(ctx, msg)
+				d.AddWarning("auth_ca_certificate has no effect", msg)
+			} else {
+				bundle, applied, caDiags := authCATrustBundle(caCert, authCACert, skipVerifyBool)
+				d.Append(caDiags...)
+				if caDiags.HasError() {
+					tflog.Error(ctx, "unable to load the configured CA certificates")
+					return nil, d
+				}
+				if applied {
+					oauthCACert = bundle
+				} else {
+					tflog.Warn(ctx, "auth_ca_certificate not applied: the system root certificates could not be read as PEM and command_ca_certificate is not set")
+				}
+			}
+		}
+
 		LogFunctionCall(ctx, "oAuthNoParamsConfig.Authenticate()")
 		_ = oAuthNoParamsConfig.CommandAuthConfig.
 			WithCommandHostName(hostname).
 			WithCommandAPIPath(apiPath).
 			WithSkipVerify(skipVerifyBool).
-			WithCommandCACert(caCert).
+			WithCommandCACert(oauthCACert).
 			WithClientTimeout(int(clientTimeout))
 		oErr := oAuthNoParamsConfig.
 			WithClientId(clientId).
@@ -870,6 +937,9 @@ func (p *provider) GetResources(_ context.Context) (map[string]tfsdk.ResourceTyp
 		"keyfactor_certificate_authority":                 resourceCertificateAuthorityType{},
 		"keyfactor_certificate_template":                  resourceCertificateTemplateType{},
 		"keyfactor_certificate_store_type":                resourceCertStoreTypeDefType{},
+		"keyfactor_certificate_collection":                resourceCertificateCollectionType{},
+		"keyfactor_enrollment_pattern":                    resourceEnrollmentPatternType{},
+		"keyfactor_enrollment_pattern_role_binding":       resourceEnrollmentPatternRoleBindingType{},
 	}, nil
 }
 
@@ -879,6 +949,7 @@ func (p *provider) GetDataSources(_ context.Context) (map[string]tfsdk.DataSourc
 		"keyfactor_agent":                   dataSourceAgentType{},
 		"keyfactor_agents":                  dataSourceAgentsType{},
 		"keyfactor_certificate":             dataSourceCertificateType{},
+		"keyfactor_certificate_collection":  dataSourceCertificateCollectionType{},
 		"keyfactor_certificate_store":       dataSourceCertificateStoreType{},
 		"keyfactor_certificate_template":    dataSourceCertificateTemplateType{},
 		"keyfactor_enrollment_pattern":      dataSourceEnrollmentPatternType{},

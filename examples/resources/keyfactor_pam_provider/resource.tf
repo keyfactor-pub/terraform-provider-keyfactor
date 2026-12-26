@@ -1,9 +1,15 @@
+# The secret key that the Thycotic parameter below is set to
+variable "thycotic_secret_key" {
+  type      = string
+  sensitive = true
+}
+
 # Look up an existing PAM provider type to get its parameter IDs
 data "keyfactor_pam_provider_type" "thycotic" {
   identifier = "Thycotic"
 }
 
-# PAM provider using a known provider type GUID and parameter IDs
+# PAM provider using the provider type ID looked up by name and parameter IDs
 resource "keyfactor_pam_provider" "example" {
   name             = "My Thycotic Provider"
   provider_type_id = data.keyfactor_pam_provider_type.thycotic.id

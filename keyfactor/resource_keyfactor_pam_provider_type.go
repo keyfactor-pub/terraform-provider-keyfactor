@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 
-	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v24/api/keyfactor/v1"
+	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -67,7 +67,7 @@ func (r resourcePAMProviderTypeType) GetSchema(_ context.Context) (tfsdk.Schema,
 				}),
 			},
 		},
-		Description: "Manages a Keyfactor Command PAM Provider Type. There is no update endpoint for PAM provider types — any field change forces a new resource (delete + recreate).",
+		Description: "Manages a Keyfactor Command PAM Provider Type. There is no update endpoint for PAM provider types : any field change forces a new resource (delete + recreate).",
 	}, nil
 }
 
@@ -110,14 +110,14 @@ func pamProviderTypeResponseToState(resp *v1.PAMProviderTypeResponse) KeyfactorP
 	}
 	for _, p := range resp.Parameters {
 		// DisplayName is NullableString; InstanceLevel is *bool. When the server omits these
-		// fields, GetDisplayName/GetInstanceLevel return Go zero values ("" / false) — which
+		// fields, GetDisplayName/GetInstanceLevel return Go zero values ("" / false) : which
 		// would cause "inconsistent result after apply" diagnostics for Optional+Computed
 		// schema fields. Map unset/null SDK values to types.Null instead.
 		state.Parameters = append(state.Parameters, KeyfactorPAMProviderTypeParam{
 			ID:            types.Int64{Value: int64(p.GetId())},
 			Name:          types.String{Value: p.GetName()},
 			DisplayName:   nullableStringToTfString(p.DisplayName),
-			DataType:      types.Int64{Value: int64(p.GetDataType())},
+			DataType:      pamParameterDataTypePtrToTfInt64(p.DataType),
 			InstanceLevel: boolPtrToTfBool(p.InstanceLevel),
 		})
 	}
@@ -125,6 +125,19 @@ func pamProviderTypeResponseToState(resp *v1.PAMProviderTypeResponse) KeyfactorP
 }
 
 // nullableStringToTfString is defined in resource_keyfactor_certificate_authority.go and reused here.
+
+// pamParameterDataTypePtrToTfInt64 converts a *CSSCMSDataModelEnumsPamParameterDataType
+// pointer from the SDK response to a types.Int64. DataType is a pointer, same as the
+// sibling DisplayName (NullableString) and InstanceLevel (*bool) fields on this struct:
+// when the server omits the field, the raw GetDataType() getter returns the enum zero
+// value (0), which is itself a valid, meaningful data type value and must not be
+// conflated with "not set." Nil maps to Null instead of a spurious concrete 0.
+func pamParameterDataTypePtrToTfInt64(v *v1.CSSCMSDataModelEnumsPamParameterDataType) types.Int64 {
+	if v == nil {
+		return types.Int64{Null: true}
+	}
+	return types.Int64{Value: int64(*v)}
+}
 
 func readHTTPResponseBody(resp *http.Response) string {
 	if resp == nil {
@@ -215,7 +228,7 @@ func (r resourcePAMProviderType) Read(ctx context.Context, request tfsdk.ReadRes
 		}
 	}
 
-	// Not found — resource was deleted outside Terraform.
+	// Not found : resource was deleted outside Terraform.
 	tflog.Info(ctx, fmt.Sprintf("PAM provider type %q not found, removing from state", state.ID.Value))
 	response.State.RemoveResource(ctx)
 	LogFunctionExit(ctx, "resourcePAMProviderType.Read")

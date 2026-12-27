@@ -86,6 +86,7 @@ func TestUnitGetServerConfig_AuthCAOnlyKeepsSystemRoots(t *testing.T) {
 		env := newFakeOAuthEnv(t, publicCA, idpCA)
 		isolateProviderAuthEnv(t)
 		t.Setenv(envSSLCertFile, filepath.Join(t.TempDir(), "no-such-bundle.pem"))
+		t.Setenv("SSL_CERT_DIR", t.TempDir())
 		cfg := env.config(t)
 		cfg.AuthCACertificate = types.String{Value: idpCAFile}
 

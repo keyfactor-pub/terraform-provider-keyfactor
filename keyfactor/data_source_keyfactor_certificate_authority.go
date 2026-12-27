@@ -377,6 +377,13 @@ func (d dataSourceCertificateAuthority) Read(ctx context.Context, request tfsdk.
 			)
 			return
 		}
+		if resp == nil {
+			response.Diagnostics.Append(nilAPIResponseDiagnostics(
+				"Error reading certificate authority.",
+				fmt.Sprintf("reading certificate authority %d", id),
+			)...)
+			return
+		}
 		state := caResponseToDataSourceState(resp, config.Identifier)
 		diags = response.State.Set(ctx, &state)
 		response.Diagnostics.Append(diags...)

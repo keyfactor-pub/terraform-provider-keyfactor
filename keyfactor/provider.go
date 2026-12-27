@@ -124,12 +124,16 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 						"`access_token`, basic or Kerberos authentication). The provider uses one trust store for the "+
 						"Keyfactor Command API and the identity provider, so this certificate is trusted for both "+
 						"connections. With `command_ca_certificate` set, the two connections trust only those two "+
-						"certificates. Without `command_ca_certificate`, they trust this certificate and the system CA "+
-						"certificates, which the provider reads from the system PEM bundle file (`SSL_CERT_FILE` when set, "+
-						"else the usual Linux, BSD or macOS location; on macOS it holds the roots Apple ships, not "+
-						"certificates added to a keychain). If no such file can be read (Windows without `SSL_CERT_FILE`), "+
-						"this certificate is not applied, a warning says so, and both connections use the system trust "+
-						"store; set `command_ca_certificate` to apply it. "+EnvVarUsage,
+						"certificates. Without `command_ca_certificate`, they trust this certificate and the system root "+
+						"certificates. On Linux and other Unix systems the provider reads those the way Go does: the first "+
+						"system bundle file found (or `SSL_CERT_FILE`) and every certificate file in the system certificate "+
+						"directories (or in the colon-separated `SSL_CERT_DIR`). On macOS and Windows the system trust store "+
+						"cannot be read in full (on macOS it includes certificates added to a keychain), so without "+
+						"`SSL_CERT_FILE` this certificate is not applied, a warning says so, and both connections use the "+
+						"system trust store; with `SSL_CERT_FILE`, the certificates in that file are trusted with it. The same "+
+						"warning is raised if no system root certificate can be read. To apply this certificate in those "+
+						"cases, set `command_ca_certificate`, or set `SSL_CERT_FILE` to a PEM bundle of the root certificates "+
+						"to trust. "+EnvVarUsage,
 					auth_providers.EnvAuthCACert,
 				),
 			},
@@ -770,7 +774,7 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 				if applied {
 					oauthCACert = bundle
 				} else {
-					tflog.Warn(ctx, "auth_ca_certificate not applied: the system root certificates could not be read as PEM and command_ca_certificate is not set")
+					tflog.Warn(ctx, "auth_ca_certificate not applied: command_ca_certificate is not set and the system trust store cannot be kept next to it (macOS without SSL_CERT_FILE, or no system root certificate could be read)")
 				}
 			}
 		}

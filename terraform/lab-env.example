@@ -36,6 +36,9 @@ KFCLAB_SPEC=<path to the lab's kfclab spec yaml>
 # release_validation_demo: which orchestrator agent (client machine name) to use. Without it the demo uses
 # the one approved K8S-capable agent and refuses to guess when a lab has several.
 # KFCLAB_AGENT_NAME=<client machine>
+# `make api-ca-gateway-trust` and ca_secret_probe's VARIANT=live: the CA gateway hosts (a CA's HostName) they may
+# use, separated by spaces or commas. The HostName must also be https. Without it both refuse every CA.
+# KEYFACTOR_GATEWAY_HOST_ALLOWLIST=gateway.example.test
 
 # --- The two labs this repo's demos are run against ------------------------------------------------------
 # Local kind lab (Command v26 on this machine):

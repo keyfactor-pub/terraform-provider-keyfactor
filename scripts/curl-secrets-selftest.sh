@@ -89,6 +89,7 @@ export KEYFACTOR_HOSTNAME=lab.invalid
 export KEYFACTOR_AUTH_TOKEN_URL=https://auth.invalid/token
 export KEYFACTOR_AUTH_CLIENT_ID=selftest-client
 export KEYFACTOR_AUTH_CLIENT_SECRET=$SECRET
+export KEYFACTOR_GATEWAY_HOST_ALLOWLIST=gw.invalid
 ENVFILE
 
 # target + arguments. They cover an inline token request, a token request from the shared enrollment block, a bearer
@@ -142,6 +143,45 @@ else
 fi
 unset STUB_CA_JSON
 
+# api-ca-gateway-trust with a CA Scope that holds a line break, a double quote and a space: it reaches the token
+# request URL-encoded, on the one line of the request's curl config.
+export STUB_CA_JSON='{"HostName":"https://gw.invalid","TokenURL":"https://auth.invalid/token","Scope":"a\nb\"c d"}'
+run_target api-ca-gateway-trust CA_ID=1
+if ! grep -qF 'scope=a%0Ab%22c%20d"' "$work/stdin.log"; then
+	bad "api-ca-gateway-trust: the CA Scope is not URL-encoded in the token request"
+elif grep -q '^b' "$work/stdin.log"; then
+	bad "api-ca-gateway-trust: the CA Scope is not on one line of the token request"
+else
+	note "dynamic: ok  api-ca-gateway-trust encodes the CA Scope"
+fi
+unset STUB_CA_JSON
+
+# api-ca-gateway-trust uses a CA HostName only over https and on a host of KEYFACTOR_GATEWAY_HOST_ALLOWLIST.
+gateway_refused() {
+	label=$1 hostname=$2
+	export STUB_CA_JSON="{\"HostName\":\"$hostname\",\"TokenURL\":\"https://auth.invalid/token\",\"Scope\":\"s\"}"
+	: > "$work/argv.log"; : > "$work/stdin.log"
+	if STUB_ARGV_LOG="$work/argv.log" STUB_STDIN_LOG="$work/stdin.log" STUB_CFG_LOG="$work/cfg.log" STUB_CFG_PATHS="$work/cfg.paths" \
+		STUB_TOKEN="$TOKEN_VALUE" PATH="$work/bin:$PATH" \
+		make --no-print-directory api-ca-gateway-trust CA_ID=1 KEYFACTOR_ENV_FILE="$work/lab.env" > "$work/out.log" 2>&1; then
+		bad "api-ca-gateway-trust: ran with $label"
+	elif grep -q 'other\.invalid' "$work/argv.log"; then
+		bad "api-ca-gateway-trust: contacted the gateway of $label"
+	elif grep -q 'grant_type=client_credentials.*scope=s"' "$work/stdin.log"; then
+		bad "api-ca-gateway-trust: requested a token for $label"
+	elif grep -qF -e "$SECRET" "$work/out.log"; then
+		bad "api-ca-gateway-trust: a credential reached the output"
+	elif ! grep -q "KEYFACTOR_GATEWAY_HOST_ALLOWLIST\|not an https URL" "$work/out.log"; then
+		bad "api-ca-gateway-trust: failed, but not by the gateway check:"; sed 's/^/    /' "$work/out.log" | head -10 >&2
+	else
+		note "dynamic: ok  api-ca-gateway-trust refuses $label"
+	fi
+	unset STUB_CA_JSON
+}
+gateway_refused "a HostName not in the allowlist" 'https://other.invalid'
+gateway_refused "an http HostName" 'http://gw.invalid'
+gateway_refused "a HostName with userinfo" 'https://gw.invalid@other.invalid'
+
 # ---------------------------------------------------------------------------------------------------------------
 # 3. token URL host check (scripts/token-url-host-check.sh), offline
 # ---------------------------------------------------------------------------------------------------------------
@@ -170,6 +210,28 @@ fi
 # Both callers must keep the check.
 grep -q 'token-url-host-check.sh "$$TOK"' GNUmakefile || bad "api-ca-gateway-trust no longer runs token-url-host-check.sh"
 grep -q 'token-url-host-check.sh "$$LIVE_TOK"' terraform/ca_secret_probe/GNUmakefile || bad "ca_secret_probe live_env no longer runs token-url-host-check.sh"
+
+# Gateway URLs (--gateway): https, and a host of KEYFACTOR_GATEWAY_HOST_ALLOWLIST; no default host.
+gw_case() {
+	want=$1 url=$2 allow=$3
+	if KEYFACTOR_AUTH_TOKEN_URL=https://gw.invalid/t KEYFACTOR_TOKEN_URL_HOST_ALLOWLIST=gw.invalid \
+		KEYFACTOR_GATEWAY_HOST_ALLOWLIST="$allow" scripts/token-url-host-check.sh --gateway "$url" 2>/dev/null; then got=accept; else got=refuse; fi
+	[ "$got" = "$want" ] || bad "token-url-host-check --gateway: expected $want for '$url' (allowlist '$allow'), got $got"
+}
+gw_case accept 'https://gw.invalid' 'gw.invalid'
+gw_case accept 'https://GW.invalid.:8443/AnyGateway' 'x.invalid, gw.invalid'
+gw_case refuse 'https://gw.invalid' ''
+gw_case refuse 'http://gw.invalid' 'gw.invalid'
+gw_case refuse 'https://other.invalid' 'gw.invalid'
+gw_case refuse 'https://gw.invalid@other.invalid' 'gw.invalid'
+gw_case refuse 'https://other.invalid#@gw.invalid' 'gw.invalid'
+gw_case refuse 'https://gw.invalid.other.invalid' 'gw.invalid'
+gw_case refuse 'https://other.invalid\@gw.invalid' 'gw.invalid'
+gw_case refuse 'null' 'gw.invalid'
+gw_case refuse '' 'gw.invalid'
+gw_case refuse 'https://other.invalid' '*'
+grep -q 'token-url-host-check.sh --gateway "$$GWHOST"' GNUmakefile || bad "api-ca-gateway-trust no longer runs the gateway check"
+grep -q 'token-url-host-check.sh --gateway "$$LIVE_HOST"' terraform/ca_secret_probe/GNUmakefile || bad "ca_secret_probe live_env no longer runs the gateway check"
 [ "$fail" -eq 0 ] && note "host-check: ok"
 
 if [ "$fail" -ne 0 ]; then

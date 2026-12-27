@@ -222,6 +222,7 @@ func TestUnitGetServerConfig_AuthCACertificate(t *testing.T) {
 	})
 
 	t.Run("only auth CA set: the Command certificate must chain to it too", func(t *testing.T) {
+		asPlatform(t, "linux")
 		// Both servers issued by the IdP CA: works with auth_ca_certificate alone.
 		same := newFakeOAuthEnv(t, idpCA, idpCA)
 		srvCfg, text, failed := run(t, same, func(c *providerData) {

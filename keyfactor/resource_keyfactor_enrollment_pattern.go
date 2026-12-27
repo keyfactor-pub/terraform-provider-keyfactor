@@ -49,7 +49,7 @@ func enrollmentPatternAlgorithmSchema() map[string]tfsdk.Attribute {
 			Type:          types.ListType{ElemType: types.StringType},
 			Optional:      true,
 			Computed:      true,
-			Description:   "Allowed curve names for this algorithm (ECDSA/Ed448/Ed25519 only).",
+			Description:   "Allowed curves for this algorithm, as curve OIDs, for example `1.2.840.10045.3.1.7` for P-256. Command returns curves as OIDs, and the provider sends and reads the values unchanged (it does not convert curve names).",
 			PlanModifiers: []tfsdk.AttributePlanModifier{algorithmEntryStateModifier},
 		},
 	}

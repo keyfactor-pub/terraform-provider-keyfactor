@@ -437,8 +437,8 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 			},
 		},
 		Description: "Used to schedule a certificate deployment(" +
-			"/management) job on Keyfactor Command using the `/OrchestratorJobs/Custom` API to deploy certificates to" +
-			" `keyfactor_certificate_store` resources. " +
+			"/management) job on Keyfactor Command using the `/CertificateStores/Certificates/Add` API to deploy certificates to" +
+			" `keyfactor_certificate_store` resources, and `/CertificateStores/Certificates/Remove` to remove them. " +
 			"*NOTE:* The jobs are run asynchronously, and depend on orchestrator agent check in schedules. The provider waits for the store to show the change (the status of the job in Command only decides what the store cannot), for at most `deployment_timeout` (default " + defaultDeploymentTimeoutString + "); this is a bounded wait, no longer an indefinite one. A set `max_inventory_wait` takes the place of `deployment_timeout` as the bound, and `max_inventory_wait = 0` skips the wait (with a warning). " +
 			"*NOTE:* `lifecycle { create_before_destroy = true }` is not supported for any replacement that keeps the same certificate and " +
 			"alias in the same store (for example a change to `include_private_key`, `redeploy` or `key_password`): creating the replacement " +
@@ -464,8 +464,8 @@ func (r resourceCommandCertificateDeploymentType) GetSchema(_ context.Context) (
 			"That refresh sets `deployment_status` to `confirmed`, `inventory_confirmed` to `true` and `last_job_history_id` to the store's newest successful inventory job " +
 			"(it stays unset if the store has none or its job history cannot be read, and the next refresh that finds the certificate tries again), without a plan change; " +
 			"a refresh that does not find the certificate leaves them unchanged. `last_job_id` is never set by a refresh: it stays unset until the next create or update submits a deployment job.",
-		MarkdownDescription: "\nUsed to schedule a certificate deployment(/management) job on Keyfactor Command using the `/OrchestratorJobs/Custom`\n" +
-			"API to deploy certificates to `keyfactor_certificate_store` resources.\n\n" +
+		MarkdownDescription: "\nUsed to schedule a certificate deployment(/management) job on Keyfactor Command using the `/CertificateStores/Certificates/Add`\n" +
+			"API to deploy certificates to `keyfactor_certificate_store` resources, and `/CertificateStores/Certificates/Remove` to remove them.\n\n" +
 			"!> **Warning:** Orchestrator agent jobs are run asynchronously outside of Terraform, and depend on orchestrator agent check in schedules. A `keyfactor_certificate_deployment` waits for the destination certificate store to show the deployed certificate (its locations or the store inventory; the status of the deployment job in Command only decides what the store cannot), for at most `deployment_timeout` (default `" + defaultDeploymentTimeoutString + "`). If the wait expires on create or update, the deployment is recorded in state with `deployment_status = \"pending\"` and a warning that it is not yet confirmed; on destroy it fails and keeps the deployment in state. A set `max_inventory_wait` takes the place of `deployment_timeout` as the bound, and `max_inventory_wait = 0` skips the wait (with a warning); an expired `max_inventory_wait` on destroy is a warning, not a failure.\n\n" +
 			"~> **Behavior change:** deployment waits are now bounded. Earlier provider versions waited indefinitely for the store inventory to confirm a deployment; they now give up after `deployment_timeout` (default `" + defaultDeploymentTimeoutString + "`). Set a longer `deployment_timeout` if your orchestrators check in slowly.\n\n" +
 			"~> **Note:** `lifecycle { create_before_destroy = true }` is not supported for any replacement that keeps the same certificate and alias in the same store (for example a change to `include_private_key`, `redeploy` or `key_password`). Creating the replacement adopts the existing store entry, and the old instance's delete then removes that entry, leaving the store without the certificate. Use the default replacement order (destroy, then create) for this resource.\n\n" +

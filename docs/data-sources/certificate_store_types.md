@@ -76,7 +76,7 @@ Read-Only:
 - `server_registration` (Number) Server registration type.
 - `server_required` (Boolean) Whether server credentials are required.
 - `short_name` (String) Short/programmatic name.
-- `store_path_type` (String) Store path type hint.
+- `store_path_type` (String) Command does not return a store type's store path type when store types are listed, so this data source reports it as an empty string.
 - `store_path_value` (String) Store path value or template.
 - `supports_add` (Boolean) Whether the store type supports adding certificates.
 - `supports_create` (Boolean) Whether the store type supports creating stores.

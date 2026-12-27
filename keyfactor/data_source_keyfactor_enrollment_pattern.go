@@ -373,8 +373,8 @@ func (r dataSourceEnrollmentPatternType) GetSchema(_ context.Context) (tfsdk.Sch
 					"owner role overrides the global setting), `primary_key_algorithms` (primary, required, key algorithm constraints " +
 					"for enrollment) and `alternative_key_algorithms` (alternative, optional, key algorithm constraints for " +
 					"enrollment). Each key algorithm entry has `name` (algorithm name, for example RSA, ECDSA, Ed448 or Ed25519), " +
-					"`bit_lengths` (allowed key bit lengths for the algorithm) and `curves` (allowed curve names, for ECDSA, Ed448 " +
-					"and Ed25519 only).",
+					"`bit_lengths` (allowed key bit lengths for the algorithm) and `curves` (allowed curves, as the curve OIDs " +
+					"Command returns, for example `1.2.840.10045.3.1.7` for P-256).",
 			},
 			"defaults": {
 				Type: types.ListType{

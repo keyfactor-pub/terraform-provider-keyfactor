@@ -116,7 +116,7 @@ func (r dataSourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Sche
 				Computed:  true,
 				Sensitive: true,
 				Description: "The password to access the contents of the certificate store. In Keyfactor Command this is the certificate store's top-level `Password` field, not a store type property. " +
-					"Command does not return the password when a store is read: this attribute holds the value Command returns in its place, a mask such as `********************`. " +
+					"Command never returns the password itself. Looked up by `client_machine` and `store_path`, this attribute is empty; looked up by `id`, it holds the mask Command returns in the password's place, such as `********************`. " +
 					"Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},

@@ -53,7 +53,7 @@ func (d dataSourceCertStoreTypeDefType) GetSchema(_ context.Context) (tfsdk.Sche
 			"short_name":               {Type: types.StringType, Computed: true, Description: "Short/programmatic name."},
 			"capability":               {Type: types.StringType, Computed: true, Description: "Capability string."},
 			"local_store":              {Type: types.BoolType, Computed: true, Description: "Whether the store is a local store."},
-			"store_path_type":          {Type: types.StringType, Computed: true, Description: "Store path type hint."},
+			"store_path_type":          {Type: types.StringType, Computed: true, Description: "Command does not return a store type's store path type when it is read, so this data source reports it as an empty string."},
 			"store_path_value":         {Type: types.StringType, Computed: true, Description: "Store path value or template."},
 			"private_key_allowed":      {Type: types.StringType, Computed: true, Description: "Whether private keys are allowed: Forbidden, Optional, or Required."},
 			"server_required":          {Type: types.BoolType, Computed: true, Description: "Whether server credentials are required."},

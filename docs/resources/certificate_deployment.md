@@ -3,8 +3,8 @@
 page_title: "keyfactor_certificate_deployment Resource - terraform-provider-keyfactor"
 subcategory: ""
 description: |-
-  Used to schedule a certificate deployment(/management) job on Keyfactor Command using the /OrchestratorJobs/Custom
-  API to deploy certificates to keyfactor_certificate_store resources.
+  Used to schedule a certificate deployment(/management) job on Keyfactor Command using the /CertificateStores/Certificates/Add
+  API to deploy certificates to keyfactor_certificate_store resources, and /CertificateStores/Certificates/Remove to remove them.
   !> Warning: Orchestrator agent jobs are run asynchronously outside of Terraform, and depend on orchestrator agent check in schedules. A keyfactor_certificate_deployment waits for the destination certificate store to show the deployed certificate (its locations or the store inventory; the status of the deployment job in Command only decides what the store cannot), for at most deployment_timeout (default 60m). If the wait expires on create or update, the deployment is recorded in state with deployment_status = "pending" and a warning that it is not yet confirmed; on destroy it fails and keeps the deployment in state. A set max_inventory_wait takes the place of deployment_timeout as the bound, and max_inventory_wait = 0 skips the wait (with a warning); an expired max_inventory_wait on destroy is a warning, not a failure.
   ~> Behavior change: deployment waits are now bounded. Earlier provider versions waited indefinitely for the store inventory to confirm a deployment; they now give up after deployment_timeout (default 60m). Set a longer deployment_timeout if your orchestrators check in slowly.
   ~> Note: lifecycle { create_before_destroy = true } is not supported for any replacement that keeps the same certificate and alias in the same store (for example a change to include_private_key, redeploy or key_password). Creating the replacement adopts the existing store entry, and the old instance's delete then removes that entry, leaving the store without the certificate. Use the default replacement order (destroy, then create) for this resource.
@@ -16,8 +16,8 @@ description: |-
 
 # keyfactor_certificate_deployment (Resource)
 
-Used to schedule a certificate deployment(/management) job on Keyfactor Command using the `/OrchestratorJobs/Custom`
-API to deploy certificates to `keyfactor_certificate_store` resources.
+Used to schedule a certificate deployment(/management) job on Keyfactor Command using the `/CertificateStores/Certificates/Add`
+API to deploy certificates to `keyfactor_certificate_store` resources, and `/CertificateStores/Certificates/Remove` to remove them.
 
 !> **Warning:** Orchestrator agent jobs are run asynchronously outside of Terraform, and depend on orchestrator agent check in schedules. A `keyfactor_certificate_deployment` waits for the destination certificate store to show the deployed certificate (its locations or the store inventory; the status of the deployment job in Command only decides what the store cannot), for at most `deployment_timeout` (default `60m`). If the wait expires on create or update, the deployment is recorded in state with `deployment_status = "pending"` and a warning that it is not yet confirmed; on destroy it fails and keeps the deployment in state. A set `max_inventory_wait` takes the place of `deployment_timeout` as the bound, and `max_inventory_wait = 0` skips the wait (with a warning); an expired `max_inventory_wait` on destroy is a warning, not a failure.
 

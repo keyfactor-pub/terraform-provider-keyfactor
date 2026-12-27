@@ -140,7 +140,7 @@ Required:
 Optional:
 
 - `bit_lengths` (List of Number) Allowed key bit lengths for this algorithm.
-- `curves` (List of String) Allowed curve names for this algorithm (ECDSA/Ed448/Ed25519 only).
+- `curves` (List of String) Allowed curves for this algorithm, as curve OIDs, for example `1.2.840.10045.3.1.7` for P-256. Command returns curves as OIDs, and the provider sends and reads the values unchanged (it does not convert curve names).
 
 
 <a id="nestedatt--policies--primary_key_algorithms"></a>
@@ -153,7 +153,7 @@ Required:
 Optional:
 
 - `bit_lengths` (List of Number) Allowed key bit lengths for this algorithm.
-- `curves` (List of String) Allowed curve names for this algorithm (ECDSA/Ed448/Ed25519 only).
+- `curves` (List of String) Allowed curves for this algorithm, as curve OIDs, for example `1.2.840.10045.3.1.7` for P-256. Command returns curves as OIDs, and the provider sends and reads the values unchanged (it does not convert curve names).
 
 
 

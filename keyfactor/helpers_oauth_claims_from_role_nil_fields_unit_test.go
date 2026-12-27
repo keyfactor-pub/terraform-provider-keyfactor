@@ -112,14 +112,14 @@ func TestUnitMapOAuthSecurityClaimsFromRole_NilIdAndNilProviderStillWarns(t *tes
 		}),
 	)
 
-	require.True(t, ok, "%v", diagnostics)
-	require.Len(t, *result, 1)
-	assert.Equal(t, "", (*result)[0].ProviderAuthenticationScheme)
-	require.Len(t, diagnostics.Warnings(), 1)
-	assert.Equal(t, "OAuth security claim missing provider association", diagnostics.Warnings()[0].Summary())
+	// The behaviour changed in v2.10.0 to fail closed: an error naming the claim (as -1) instead of the warning.
+	assert.False(t, ok, "%v", diagnostics)
+	assert.Nil(t, result)
+	assertMissingSchemeError(t, diagnostics, -1, "OAuthSubject", "subject-b", oauthClaimNoProvider)
+	assert.Empty(t, diagnostics.Warnings())
 }
 
-// A provider that is present but reports no scheme maps to "", as before.
+// A provider that is present but reports no scheme no longer maps to "": since v2.10.0 it fails closed.
 func TestUnitMapOAuthSecurityClaimsFromRole_NilSchemeOnPresentProviderDoesNotPanic(t *testing.T) {
 	result, ok, diagnostics := mapClaims(t, nil,
 		roleClaim(1, func(c *kfv2.SecurityRoleClaimDefinitionsRoleClaimDefinitionResponse) {
@@ -127,9 +127,9 @@ func TestUnitMapOAuthSecurityClaimsFromRole_NilSchemeOnPresentProviderDoesNotPan
 		}),
 	)
 
-	require.True(t, ok, "%v", diagnostics)
-	require.Len(t, *result, 1)
-	assert.Equal(t, "", (*result)[0].ProviderAuthenticationScheme)
+	assert.False(t, ok, "%v", diagnostics)
+	assert.Nil(t, result)
+	assertMissingSchemeError(t, diagnostics, 1, "OAuthSubject", "subject-b", oauthClaimNoScheme)
 }
 
 func TestUnitMapOAuthSecurityClaimsFromRole_NilClaimTypeOrValueIsReportedNotRewritten(t *testing.T) {

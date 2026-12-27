@@ -2,7 +2,6 @@ package keyfactor
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,6 +39,7 @@ import (
 //     eliminated.
 //
 // Ported from #201 (fa557f0), adapted to v2.10's test helpers.
+// The behaviour changed in v2.10.0 to fail closed: Update now stops with an error naming the claim and sends no PUT.
 func TestUnitOAuthSecurityRole_UpdateWarnsOnClaimMissingProvider(t *testing.T) {
 	ctx := context.Background()
 
@@ -142,52 +142,7 @@ func TestUnitOAuthSecurityRole_UpdateWarnsOnClaimMissingProvider(t *testing.T) {
 
 	r.Update(ctx, req, resp)
 
-	if resp.Diagnostics.HasError() {
-		t.Fatalf("Update returned unexpected diagnostic errors: %+v", resp.Diagnostics)
-	}
-
-	foundWarning := false
-	for _, d := range resp.Diagnostics.Warnings() {
-		if d.Summary() == "OAuth security claim missing provider association" {
-			foundWarning = true
-			break
-		}
-	}
-	if !foundWarning {
-		t.Fatalf("expected a warning diagnostic flagging the claim with no Provider sub-object, got: %+v", resp.Diagnostics)
-	}
-
-	// Confirm what was actually sent to Command, so this test fails loudly if
-	// a future change silently starts sending something worse (or if someone
-	// removes the warning while believing the underlying risk was fixed).
-	if len(capturedPutBody) == 0 {
-		t.Fatal("expected the PUT /Security/Roles request body to have been captured")
-	}
-	var putReq struct {
-		Claims []struct {
-			ClaimValue                   string `json:"ClaimValue"`
-			ProviderAuthenticationScheme string `json:"ProviderAuthenticationScheme"`
-		} `json:"Claims"`
-	}
-	if err := json.Unmarshal(capturedPutBody, &putReq); err != nil {
-		t.Fatalf("failed to unmarshal captured PUT body: %v; body: %s", err, string(capturedPutBody))
-	}
-
-	var wellFormedScheme, providerLessScheme string
-	var sawWellFormed, sawProviderLess bool
-	for _, c := range putReq.Claims {
-		switch c.ClaimValue {
-		case "well-formed-subject":
-			wellFormedScheme = c.ProviderAuthenticationScheme
-			sawWellFormed = true
-		case "provider-less-subject":
-			providerLessScheme = c.ProviderAuthenticationScheme
-			sawProviderLess = true
-		}
-	}
-	if !sawWellFormed || !sawProviderLess {
-		t.Fatalf("expected both claims to round-trip into the PUT request, got: %+v", putReq.Claims)
-	}
-	assert.Equal(t, "System", wellFormedScheme, "the claim that DID have a Provider must round-trip its scheme unchanged")
-	assert.Equal(t, "", providerLessScheme, "the claim that Command omitted Provider for is sent with an empty scheme (the SDK request field cannot be omitted) -- this is exactly the risk the warning diagnostic exists to flag")
+	assertMissingSchemeError(t, resp.Diagnostics, 2, "OAuthSubject", "provider-less-subject", oauthClaimNoProvider)
+	assert.Empty(t, resp.Diagnostics.Warnings())
+	assert.Empty(t, capturedPutBody, "no PUT /Security/Roles may be sent")
 }

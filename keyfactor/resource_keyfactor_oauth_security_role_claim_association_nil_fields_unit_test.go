@@ -215,13 +215,16 @@ func assocNilCreate(t *testing.T, m *assocNilMock) *tfsdk.CreateResourceResponse
 
 // Create must carry on when the claim Command returned leaves out an optional
 // field, sending the empty value the request has for it.
+// The behaviour changed in v2.10.0 to fail closed for the four Provider/scheme cases (they keep their names).
 func TestUnitOAuthSecurityRoleClaimAssociation_CreateOptionalClaimFieldsMissing(t *testing.T) {
 	cases := []struct {
-		name         string
-		claimBody    string
-		wantScheme   string
-		wantDesc     string
-		wantProvider bool // a "missing provider association" warning is expected
+		name       string
+		claimBody  string
+		wantScheme string
+		wantDesc   string
+		// failsClosed is the expected missing-scheme cause (oauthClaimNoProvider or oauthClaimNoScheme): Create must
+		// stop with an error naming the claim and send no PUT. "" means Create succeeds.
+		failsClosed string
 	}{
 		{
 			name:       "complete claim round-trips unchanged",
@@ -230,30 +233,24 @@ func TestUnitOAuthSecurityRoleClaimAssociation_CreateOptionalClaimFieldsMissing(
 			wantDesc:   "a test claim",
 		},
 		{
-			name:         "Provider omitted from the body warns and sends an empty scheme",
-			claimBody:    assocNilClaimBody(`"a test claim"`, `"OAuthSubject"`, `"test-subject"`, ""),
-			wantScheme:   "",
-			wantDesc:     "a test claim",
-			wantProvider: true,
+			name:        "Provider omitted from the body warns and sends an empty scheme",
+			claimBody:   assocNilClaimBody(`"a test claim"`, `"OAuthSubject"`, `"test-subject"`, ""),
+			failsClosed: oauthClaimNoProvider,
 		},
 		{
-			name:         "Provider null warns and sends an empty scheme",
-			claimBody:    assocNilClaimBody(`"a test claim"`, `"OAuthSubject"`, `"test-subject"`, "null"),
-			wantScheme:   "",
-			wantDesc:     "a test claim",
-			wantProvider: true,
+			name:        "Provider null warns and sends an empty scheme",
+			claimBody:   assocNilClaimBody(`"a test claim"`, `"OAuthSubject"`, `"test-subject"`, "null"),
+			failsClosed: oauthClaimNoProvider,
 		},
 		{
-			name:       "Provider with a null AuthenticationScheme sends an empty scheme",
-			claimBody:  assocNilClaimBody(`"a test claim"`, `"OAuthSubject"`, `"test-subject"`, `{"Id": "1", "AuthenticationScheme": null, "DisplayName": "x"}`),
-			wantScheme: "",
-			wantDesc:   "a test claim",
+			name:        "Provider with a null AuthenticationScheme sends an empty scheme",
+			claimBody:   assocNilClaimBody(`"a test claim"`, `"OAuthSubject"`, `"test-subject"`, `{"Id": "1", "AuthenticationScheme": null, "DisplayName": "x"}`),
+			failsClosed: oauthClaimNoScheme,
 		},
 		{
-			name:       "Provider without an AuthenticationScheme field sends an empty scheme",
-			claimBody:  assocNilClaimBody(`"a test claim"`, `"OAuthSubject"`, `"test-subject"`, `{"Id": "1"}`),
-			wantScheme: "",
-			wantDesc:   "a test claim",
+			name:        "Provider without an AuthenticationScheme field sends an empty scheme",
+			claimBody:   assocNilClaimBody(`"a test claim"`, `"OAuthSubject"`, `"test-subject"`, `{"Id": "1"}`),
+			failsClosed: oauthClaimNoScheme,
 		},
 		{
 			name:       "null Description is sent as an empty string",
@@ -279,6 +276,18 @@ func TestUnitOAuthSecurityRoleClaimAssociation_CreateOptionalClaimFieldsMissing(
 			}
 			resp := assocNilCreate(t, m)
 
+			var warnings []string
+			for _, w := range resp.Diagnostics.Warnings() {
+				warnings = append(warnings, w.Summary())
+			}
+			if tc.failsClosed != "" {
+				assertMissingSchemeError(t, resp.Diagnostics, assocNilTestClaimId, "OAuthSubject", "test-subject", tc.failsClosed)
+				assert.NotContains(t, warnings, assocMissingProviderSummary, "the claim is no longer sent with a warning")
+				assert.Empty(t, m.puts(), "no PUT may be sent")
+				assert.True(t, resp.State.Raw.IsNull(), "no state may be saved")
+				return
+			}
+
 			require.False(t, resp.Diagnostics.HasError(), "Create returned errors: %+v", resp.Diagnostics)
 
 			puts := m.puts()
@@ -289,20 +298,7 @@ func TestUnitOAuthSecurityRoleClaimAssociation_CreateOptionalClaimFieldsMissing(
 			assert.Equal(t, "test-subject", claims[0].ClaimValue)
 			assert.Equal(t, tc.wantScheme, claims[0].ProviderAuthenticationScheme)
 			assert.Equal(t, tc.wantDesc, claims[0].Description)
-
-			var warnings []string
-			for _, w := range resp.Diagnostics.Warnings() {
-				warnings = append(warnings, w.Summary())
-			}
-			if tc.wantProvider {
-				require.Len(t, warnings, 1, "one warning is expected, got %v", warnings)
-				assert.Equal(t, assocMissingProviderSummary, warnings[0])
-				detail := resp.Diagnostics.Warnings()[0].Detail()
-				assert.Contains(t, detail, fmt.Sprintf("claim ID %d", assocNilTestClaimId), "the warning names the claim")
-				assert.Contains(t, detail, "test-subject")
-			} else {
-				assert.Empty(t, warnings, "no warning is expected")
-			}
+			assert.Empty(t, warnings, "no warning is expected")
 		})
 	}
 }

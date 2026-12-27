@@ -806,11 +806,13 @@ func (r resourceCommandCertificateDeployment) Read(
 		// A certificate that no longer exists in Command cannot be deployed or tracked: drop the
 		// deployment from state so the next plan shows it as missing (Create will then fail loudly
 		// on the missing certificate rather than the resource silently vanishing), exactly as Delete
-		// treats a confirmed-gone object. An agent-shaped "does not exist" is not a missing
-		// certificate (see isAgentMissingNotFoundError), and any other failure (network, auth, 5xx)
-		// says nothing about whether the deployment still exists, so both are reported as errors and
-		// the prior state is left untouched.
-		if isNotFoundError(err) && !isAgentMissingNotFoundError(err) {
+		// treats a confirmed-gone object. Only Command's own answer confirms it (see
+		// deploymentCertificateConfirmedGone): a proxy's 404 page, an OAuth token endpoint's 404 (which
+		// would drop every deployment at once), a transport error whose URL holds certificate id 404, an
+		// agent-shaped "does not exist" and any other failure (network, auth, 5xx) say nothing about
+		// whether the deployment still exists, so they are reported as errors and the prior state is
+		// left untouched.
+		if deploymentCertificateConfirmedGone(ctx, kfClient, args, err) {
 			response.Diagnostics.AddWarning(
 				"Certificate deployment not found.",
 				fmt.Sprintf(

@@ -30,18 +30,20 @@ LIVE_CA_ID ?=
 # holds. Nothing is printed; the values pass only through the environment of the terraform process. The probe
 # creates its own second record and does not modify the existing CA. The existing CA's TokenURL is used only when its host is the
 # host of the env file's KEYFACTOR_AUTH_TOKEN_URL or in KEYFACTOR_TOKEN_URL_HOST_ALLOWLIST, over https
-# (scripts/token-url-host-check.sh): Command would send the lab's client secret to it. Ends with `&&` so it follows $(LAB_ENV)
-# like any other command prefix.
+# (scripts/token-url-host-check.sh): Command would send the lab's client secret to it. The existing CA's HostName is
+# used only over https and when its host is listed in KEYFACTOR_GATEWAY_HOST_ALLOWLIST (env file; see
+# terraform/lab-env.example). Ends with `&&` so it follows $(LAB_ENV) like any other command prefix.
 define live_env
 test -n "$(LIVE_CA_ID)" || { echo "VARIANT=live needs LIVE_CA_ID=<id of the CA whose gateway to use>"; exit 1; } && \
 R=$$($(MAKE) --no-print-directory -C $(PROVIDER_ROOT) api-get-ca CA_ID=$(LIVE_CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)) && \
-LIVE_TOK=$$(jq -r .TokenURL <<<"$$R") && \
+LIVE_TOK=$$(jq -r .TokenURL <<<"$$R") && LIVE_HOST=$$(jq -r .HostName <<<"$$R") && \
+{ KEYFACTOR_GATEWAY_HOST_ALLOWLIST="$${KEYFACTOR_GATEWAY_HOST_ALLOWLIST:-}" $(PROVIDER_ROOT)/scripts/token-url-host-check.sh --gateway "$$LIVE_HOST" || { echo "VARIANT=live: not using the HostName of CA $(LIVE_CA_ID)"; exit 1; }; } && \
 { KEYFACTOR_AUTH_TOKEN_URL="$$KEYFACTOR_AUTH_TOKEN_URL" KEYFACTOR_TOKEN_URL_HOST_ALLOWLIST="$${KEYFACTOR_TOKEN_URL_HOST_ALLOWLIST:-}" $(PROVIDER_ROOT)/scripts/token-url-host-check.sh "$$LIVE_TOK" || { echo "VARIANT=live: not pairing the lab's client secret with the TokenURL of CA $(LIVE_CA_ID)"; exit 1; }; } && \
-export TF_VAR_host_name="$$(jq -r .HostName <<<"$$R")" TF_VAR_token_url="$$LIVE_TOK" \
+export TF_VAR_host_name="$$LIVE_HOST" TF_VAR_token_url="$$LIVE_TOK" \
        TF_VAR_client_id="$$KEYFACTOR_AUTH_CLIENT_ID" TF_VAR_scope="$$(jq -r '.Scope // ""' <<<"$$R")" \
        TF_VAR_audience="$$(jq -r '.Audience // ""' <<<"$$R")" TF_VAR_force_save=false \
        TF_VAR_known_secret="$$KEYFACTOR_AUTH_CLIENT_SECRET" && \
-unset R LIVE_TOK &&
+unset R LIVE_TOK LIVE_HOST &&
 endef
 PRE = $(if $(filter live,$(VARIANT)),$(live_env),)
 

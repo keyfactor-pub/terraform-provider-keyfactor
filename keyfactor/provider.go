@@ -58,7 +58,7 @@ var (
 	PFXPasswordUpperCases   int
 	PFXPasswordSpecialChars int
 	PFXPasswordDigits       int
-	Version                 = "2.8.0"
+	Version                 = "2.10.0"
 )
 
 // GetSchema - Defines provider schema

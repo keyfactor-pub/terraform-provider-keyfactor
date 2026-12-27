@@ -1121,6 +1121,21 @@ func (r resourceCommandCertificateDeployment) Delete(
 	//keyPassword := state.KeyPassword.Value
 	//hid := fmt.Sprintf("%s-%s-%s", certificateId, storeId, certificateAlias)
 
+	ctx = tflog.SetField(ctx, "certificate_id", certificateId)
+	ctx = tflog.SetField(ctx, "certificate_store_id", storeId)
+
+	// skip_removal = true: the certificate stays in the store and the deployment only leaves state, so nothing
+	// is read from Command. This comes before every lookup below (the alias lookup's inventory and certificate
+	// reads, the store read, the inventory read before the removal): a failure of any of them would otherwise fail
+	// a destroy that needs none of them.
+	if !state.SkipRemoval.Null && state.SkipRemoval.Value {
+		ctx = tflog.SetField(ctx, "certificate_alias", certificateAlias)
+		tflog.Info(ctx, "Delete called on certificate deployment resource")
+		tflog.Info(ctx, "Skipping removal of certificate from store 'skip_removal' set to `true`.")
+		response.State.RemoveResource(ctx)
+		return
+	}
+
 	// inventoryRead, listedBefore: the inventory was read before the removal and did (not) list the certificate. The
 	// alias lookup below is such a read; the wait reuses it instead of reading the inventory again.
 	inventoryRead, listedBefore := false, false
@@ -1181,8 +1196,6 @@ func (r resourceCommandCertificateDeployment) Delete(
 		}
 	}
 
-	ctx = tflog.SetField(ctx, "certificate_id", certificateId)
-	ctx = tflog.SetField(ctx, "certificate_store_id", storeId)
 	ctx = tflog.SetField(ctx, "certificate_alias", certificateAlias)
 	tflog.Info(ctx, "Delete called on certificate deployment resource")
 
@@ -1197,12 +1210,6 @@ func (r resourceCommandCertificateDeployment) Delete(
 	// Remove resource from state
 	//convert int64 to int
 	certId := int(certificateId)
-
-	if !state.SkipRemoval.Null && state.SkipRemoval.Value {
-		tflog.Info(ctx, "Skipping removal of certificate from store 'skip_removal' set to `true`.")
-		response.State.RemoveResource(ctx)
-		return
-	}
 
 	tflog.Info(ctx, "Removing certificate from store.")
 	// The store's error is classified here rather than by getStoreIdentity, whose "store not found" also takes a

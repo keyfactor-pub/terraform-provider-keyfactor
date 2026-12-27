@@ -481,24 +481,32 @@ func mapOAuthSecurityClaimsFromRole(
 // oauthClaimWording is the part of the diagnostics of oauthClaimRequestFromFields that depends on what the caller
 // does with the claim, and so on what an incomplete claim or a missing provider puts at risk.
 type oauthClaimWording struct {
-	// missingProviderDetail is the warning detail for a claim Command returned without a Provider sub-object. It is
-	// formatted with the claim's ID, type (%q) and value (%q).
-	missingProviderDetail string
+	// missingSchemeDetail is the error detail for a claim Command returned without a provider authentication scheme:
+	// no Provider sub-object, or a Provider whose AuthenticationScheme is null or empty. It is formatted with the
+	// claim's ID, type (%q), value (%q) and which of the two it was (oauthClaimNoProvider or oauthClaimNoScheme).
+	missingSchemeDetail string
 	// incompleteDetail is the error detail for a claim Command returned without a claim type or a claim value. It is
 	// formatted with the claim's ID and the name of the missing field ("claim type" or "claim value").
 	incompleteDetail string
 }
 
+// The two ways a claim can come back without a provider authentication scheme, for missingSchemeDetail.
+const (
+	oauthClaimNoProvider = "no Provider sub-object"
+	oauthClaimNoScheme   = "a Provider sub-object without an authentication scheme"
+)
+
+// oauthClaimMissingSchemeSummary is the summary of the error for a claim without a provider authentication scheme.
+const oauthClaimMissingSchemeSummary = "OAuth security role claim has no provider authentication scheme."
+
 // oauthRoleRewriteClaimWording is the wording for the claims of a role that a full-replace PUT of the role rewrites
 // (mapOAuthSecurityClaimsFromRole).
 var oauthRoleRewriteClaimWording = oauthClaimWording{
-	missingProviderDetail: "Keyfactor Command returned claim ID %d (type %q, value %q) with no Provider sub-object. " +
-		"This provider is preserving unrelated claims verbatim across a full-replace update, but " +
-		"cannot tell whether this claim genuinely has no provider association or whether Command " +
-		"omitted a real one (a known issue on some Command/identity-provider combinations, e.g. " +
-		"Command 25.5.1 + Authentik OIDC). ProviderAuthenticationScheme will be sent as an empty " +
-		"string for this claim; if it previously had a provider association, this update may clear " +
-		"it. Verify this claim's provider association in Keyfactor Command after applying.",
+	missingSchemeDetail: "Keyfactor Command returned claim ID %d (type %q, value %q) on the security role with %s, so the " +
+		"claim's provider authentication scheme is unknown. The update replaces all of the role's claims, and re-sending " +
+		"this claim with an empty scheme could clear a provider association Command has but left out of its response " +
+		"(a known issue on some Command/identity-provider combinations, e.g. Command 25.5.1 + Authentik OIDC). " +
+		"Nothing was changed. Check the claim's provider in Keyfactor Command.",
 	incompleteDetail: "Keyfactor Command returned claim ID %d on the security role with no %s, so the role's claims cannot " +
 		"be safely rewritten (the update replaces all of them). Nothing was changed. Check the claim in Keyfactor Command.",
 }
@@ -506,12 +514,11 @@ var oauthRoleRewriteClaimWording = oauthClaimWording{
 // oauthClaimToAddWording is the wording for the claim that keyfactor_oauth_security_role_claim_association adds to a
 // role: the claim fetched by ID from /Security/Claims/{id}.
 var oauthClaimToAddWording = oauthClaimWording{
-	missingProviderDetail: "Keyfactor Command returned claim ID %d (type %q, value %q) with no Provider sub-object, so the " +
-		"claim's authentication scheme is unknown. This provider cannot tell whether the claim genuinely has no provider " +
-		"association or whether Command omitted a real one (a known issue on some Command/identity-provider " +
-		"combinations, e.g. Command 25.5.1 + Authentik OIDC). The claim is added to the role with an empty " +
-		"ProviderAuthenticationScheme; if it does have a provider association, the role may end up with the claim " +
-		"without it. Verify the claim on the role in Keyfactor Command after applying.",
+	missingSchemeDetail: "Keyfactor Command returned claim ID %d (type %q, value %q) with %s, so the claim's provider " +
+		"authentication scheme is unknown and the claim cannot be added to the role: adding it with an empty scheme could " +
+		"add it without a provider association Command has but left out of its response (a known issue on some " +
+		"Command/identity-provider combinations, e.g. Command 25.5.1 + Authentik OIDC). Nothing was changed. " +
+		"Check the claim's provider in Keyfactor Command.",
 	incompleteDetail: "Keyfactor Command returned claim ID %d with no %s, so it cannot be added to the role: the request " +
 		"cannot say \"none\", and a blank would add a different claim. Nothing was changed. Check the claim in Keyfactor Command.",
 }
@@ -519,12 +526,12 @@ var oauthClaimToAddWording = oauthClaimWording{
 // oauthClaimRequestFromFields turns the optional fields of one claim, as Command returned them, into the claim
 // definition of a role PUT. The SDK models every one of them as a pointer or nullable value, and Command leaves
 // them out in some configurations, so none may be dereferenced unchecked:
-//   - no Provider sub-object: a warning (a real provider association may have been omitted) and an empty
-//     authentication scheme;
-//   - no authentication scheme in the Provider: an empty scheme;
 //   - no description: "" (the request has a plain string for it, and that is how a claim without one is sent);
 //   - no claim type or claim value: an error and no request. They identify the claim and the request cannot say
-//     "none" for either, so a blank would turn it into a different claim. claimId only names the claim in messages.
+//     "none" for either, so a blank would turn it into a different claim. claimId only names the claim in messages;
+//   - no Provider sub-object, or a Provider whose authentication scheme is null or empty: an error and no request.
+//     The request cannot leave the scheme out, and an empty one may clear a provider association Command has but
+//     omitted from its response, so the claim is not sent with a guessed scheme.
 func oauthClaimRequestFromFields(
 	diagnostics *diag.Diagnostics,
 	claimId int32,
@@ -533,24 +540,6 @@ func oauthClaimRequestFromFields(
 	providerAuthScheme *string,
 	wording oauthClaimWording,
 ) (*kfv2.SecurityRoleClaimDefinitionsRoleClaimDefinitionRequest, bool) {
-	// The Provider sub-object may be missing when the API omits it (the same condition mapOAuthSecurityClaim already
-	// guards against, e.g. Command 25.5.1 + Authentik OIDC). Unlike mapOAuthSecurityClaim (used for Read/state-mapping
-	// of a single claim, where a `local` prior value is available to fall back to), there is no prior-value fallback
-	// here: the claim comes from the server's own just-fetched response, for callers that send it in a full-replace PUT
-	// of a role (mapOAuthSecurityClaimsFromRole for the claims they preserve, and the Create path of
-	// resource_keyfactor_oauth_security_role_claim_association.go for the claim they add). If the omission is a
-	// genuine "no provider" state, substituting "" is correct; if it is the same server-side omission bug the comment
-	// above references, silently substituting "" sends `"ProviderAuthenticationScheme": ""` for a claim that still has
-	// a real provider association, and the PUT is a full replace -- Command could clear that claim's provider. There
-	// is no reliable way to distinguish the two cases from inside this function, so surface a warning instead of
-	// masking the risk.
-	if !providerPresent {
-		diagnostics.AddWarning(
-			"OAuth security claim missing provider association",
-			fmt.Sprintf(wording.missingProviderDetail, claimId, derefOrEmpty(claimType), derefOrEmpty(claimValue)),
-		)
-	}
-
 	// ClaimType and ClaimValue identify the claim and the request cannot say "none" for either. Rewriting the claim
 	// with a blank would turn it into a different claim in the full-replace PUT, and leaving it out would remove it
 	// from the role, so stop and say which claim Command returned incomplete.
@@ -560,6 +549,27 @@ func oauthClaimRequestFromFields(
 	}
 	if claimValue == nil {
 		diagnostics.AddError("OAuth security role claim is incomplete.", fmt.Sprintf(wording.incompleteDetail, claimId, "claim value"))
+		return nil, false
+	}
+
+	// The Provider sub-object, or the scheme inside it, may be missing when the API omits it (the same condition
+	// mapOAuthSecurityClaim guards against, e.g. Command 25.5.1 + Authentik OIDC). Unlike mapOAuthSecurityClaim (used
+	// for Read/state-mapping of a single claim, where a `local` prior value is available to fall back to), there is no
+	// prior-value fallback here: the claim comes from the server's own just-fetched response, for callers that send it
+	// in a full-replace PUT of a role (mapOAuthSecurityClaimsFromRole for the claims they preserve, and the Create path
+	// of resource_keyfactor_oauth_security_role_claim_association.go for the claim they add). The request's scheme is
+	// a plain string, so the only stand-in is "", and sending that for a claim whose provider Command omitted could
+	// clear the claim's provider association. Nothing here can tell an omission from a claim without a provider, so
+	// stop before anything is sent, as for a missing claim type or value.
+	if !providerPresent || providerAuthScheme == nil || strings.TrimSpace(*providerAuthScheme) == "" {
+		what := oauthClaimNoScheme
+		if !providerPresent {
+			what = oauthClaimNoProvider
+		}
+		diagnostics.AddError(
+			oauthClaimMissingSchemeSummary,
+			fmt.Sprintf(wording.missingSchemeDetail, claimId, *claimType, *claimValue, what),
+		)
 		return nil, false
 	}
 
@@ -578,7 +588,7 @@ func oauthClaimRequestFromFields(
 	return &kfv2.SecurityRoleClaimDefinitionsRoleClaimDefinitionRequest{
 		ClaimType:                    *claimTypeEnum,
 		ClaimValue:                   *claimValue,
-		ProviderAuthenticationScheme: derefOrEmpty(providerAuthScheme),
+		ProviderAuthenticationScheme: *providerAuthScheme,
 		// Description is optional in Command; the request has a plain string for it, "" for none.
 		Description: derefOrEmpty(description),
 	}, true

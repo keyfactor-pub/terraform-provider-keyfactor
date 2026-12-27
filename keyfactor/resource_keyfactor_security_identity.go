@@ -882,10 +882,16 @@ func setIdentityRole(
 		return err
 	}
 	var identity api.GetSecurityIdentityResponse
-	for _, identity = range identities {
-		if strings.ToLower(identity.AccountName) == strings.ToLower(identityAccountName) {
+	found := false
+	for _, candidate := range identities {
+		if strings.ToLower(candidate.AccountName) == strings.ToLower(identityAccountName) {
+			identity = candidate
+			found = true
 			break
 		}
+	}
+	if !found {
+		return fmt.Errorf("account %q was not found in the security identity list", identityAccountName)
 	}
 
 	// Now, build a list of the roles associated with the identity. Note that any differences found here will be removals

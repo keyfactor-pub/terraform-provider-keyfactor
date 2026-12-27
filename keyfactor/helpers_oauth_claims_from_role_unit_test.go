@@ -54,39 +54,12 @@ func TestUnitMapOAuthSecurityClaimsFromRole_NilProviderDoesNotPanic(t *testing.T
 		result, ok = mapOAuthSecurityClaimsFromRole(ctx, &diagnostics, remoteState, nil)
 	}()
 
-	if !ok {
-		t.Fatalf("expected mapOAuthSecurityClaimsFromRole to succeed, got diagnostics: %+v", diagnostics)
-	}
-	if diagnostics.HasError() {
-		t.Fatalf("expected no diagnostic errors, got: %+v", diagnostics)
-	}
-	if result == nil || len(*result) != 1 {
-		t.Fatalf("expected exactly one mapped claim, got: %+v", result)
-	}
-
-	mapped := (*result)[0]
-	assert.Equal(t, kfv2.CSSCMSCOREENUMSCLAIMTYPE_OAuthSubject, mapped.ClaimType)
-	assert.Equal(t, claimValue, mapped.ClaimValue)
-	assert.Equal(t, description, mapped.Description)
-	// No Provider sub-object was present on the remote claim, so the
-	// authentication scheme has no known value: it must degrade to the
-	// zero-value "", never panic.
-	assert.Equal(t, "", mapped.ProviderAuthenticationScheme)
-
-	// Silently substituting "" here is itself a corruption risk on the
-	// full-replace PUT this feeds (see the doc comment in
-	// mapOAuthSecurityClaimsFromRole): if Command omitted Provider due to the
-	// known bug rather than the claim genuinely having none, this update
-	// would clear a real provider association. A warning must surface so the
-	// risk is visible instead of masked.
-	foundWarning := false
-	for _, d := range diagnostics.Warnings() {
-		if d.Summary() == "OAuth security claim missing provider association" {
-			foundWarning = true
-			break
-		}
-	}
-	assert.True(t, foundWarning, "expected a warning diagnostic flagging the missing Provider sub-object, got: %+v", diagnostics)
+	// Since v2.10.0 a claim without a Provider fails closed (an error naming the claim, nothing built, so no PUT)
+	// instead of being sent with an empty scheme and a warning.
+	assert.False(t, ok, "the claims must not be rebuilt around a claim without a Provider")
+	assert.Nil(t, result, "no claim list may be returned for the PUT")
+	assertMissingSchemeError(t, diagnostics, 1, claimType, claimValue, oauthClaimNoProvider)
+	assert.Empty(t, diagnostics.Warnings())
 }
 
 // A claim whose Provider IS present must round-trip its scheme with no

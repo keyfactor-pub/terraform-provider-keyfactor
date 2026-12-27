@@ -1328,7 +1328,11 @@ func (r resourceCommandCertificateDeployment) Delete(
 		// agent-shaped not-found is deliberately NOT treated as safe here,
 		// even though it is a "confirmed not found" by isNotFoundError's own
 		// (correct, for its other callers) definition.
-		if isNotFoundError(err) && !isAgentMissingNotFoundError(err) {
+		//
+		// Beyond that, only Command's own answer that the object is gone may drop the deployment without a removal
+		// job (see removalTargetConfirmedGone): a proxy's 404 page, "not found" text on another status, an OAuth
+		// token endpoint's 404 or a transport error (whose URL may hold certificate id 404) say nothing about it.
+		if removalTargetConfirmedGone(ctx, kfClient, err) {
 			ctx = tflog.SetField(ctx, "error", err.Error())
 			tflog.Info(ctx, "Certificate deployment not found on Keyfactor Command, removing from state")
 			response.Diagnostics.AddWarning(
@@ -1847,7 +1851,7 @@ func removeCertificateAliasFromStore(
 	}
 	certificateData, cerErr := conn.GetCertificateContext(args)
 	if cerErr != nil {
-		return nil, nil, cerErr
+		return nil, nil, &removalCertificateLookupError{args: args, err: cerErr}
 	}
 
 	jobIDs, err := conn.RemoveCertificateFromStores(config)
@@ -1856,6 +1860,39 @@ func removeCertificateAliasFromStore(
 	}
 
 	return certificateData, jobIDs, nil
+}
+
+// removalCertificateLookupError is a failed certificate read in removeCertificateAliasFromStore, kept apart from
+// a failed removal request because the two are confirmed as gone by different rules (see
+// removalTargetConfirmedGone). Its message is the read's error, unchanged.
+type removalCertificateLookupError struct {
+	args *api.GetCertificateContextArgs
+	err  error
+}
+
+func (e *removalCertificateLookupError) Error() string { return e.err.Error() }
+func (e *removalCertificateLookupError) Unwrap() error { return e.err }
+
+// removalTargetConfirmedGone reports whether err, from removeCertificateAliasFromStore, confirms that what the
+// removal names no longer exists in Command. It is the only removal failure after which Delete may drop the
+// deployment without a removal job.
+//   - The certificate read: deploymentCertificateConfirmedGone (Command's 404 "not found" for the certificate).
+//   - The removal request: a typed HTTP 404 that carries Command's own not-found wording, for the store
+//     (isStoreConfirmedNotFoundError) or for the certificate (isCertificateNotFoundError), and is not about the
+//     orchestrator agent (isAgentMissingNotFoundError: with the agent gone the certificate may still be in the
+//     store, with nothing left to remove it).
+//
+// Anything else says nothing about the deployment and keeps it in state with an error: a proxy's or IIS's 404
+// page, "not found" text on another status, an OAuth token endpoint's 404, a transport error.
+func removalTargetConfirmedGone(ctx context.Context, conn *api.Client, err error) bool {
+	var lookup *removalCertificateLookupError
+	if errors.As(err, &lookup) {
+		return deploymentCertificateConfirmedGone(ctx, conn, lookup.args, lookup.err)
+	}
+	if isAgentMissingNotFoundError(err) {
+		return false
+	}
+	return isStoreConfirmedNotFoundError(err) || isCertificateNotFoundError(err)
 }
 
 // includePrivateKeyChangeRequiresReplace reports whether moving include_private_key from

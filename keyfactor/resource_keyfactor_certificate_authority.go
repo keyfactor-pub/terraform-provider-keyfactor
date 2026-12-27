@@ -1486,6 +1486,13 @@ func (r resourceCertificateAuthority) Create(ctx context.Context, request tfsdk.
 		)
 		return
 	}
+	if resp == nil {
+		response.Diagnostics.Append(nilAPIResponseDiagnostics(
+			"Error creating certificate authority.",
+			fmt.Sprintf("creating certificate authority %q", plan.LogicalName.Value),
+		)...)
+		return
+	}
 
 	state := caResponseToState(resp)
 	preserveSecrets(&state, plan)
@@ -1533,6 +1540,13 @@ func (r resourceCertificateAuthority) Read(ctx context.Context, request tfsdk.Re
 		)
 		return
 	}
+	if resp == nil {
+		response.Diagnostics.Append(nilAPIResponseDiagnostics(
+			"Error reading certificate authority.",
+			fmt.Sprintf("reading certificate authority %d", id),
+		)...)
+		return
+	}
 
 	newState := caResponseToState(resp)
 	preserveSecrets(&newState, state)
@@ -1576,9 +1590,9 @@ func (r resourceCertificateAuthority) Update(ctx context.Context, request tfsdk.
 
 	// Command's PUT replaces the whole CA, so a schedule left out of the request is cleared. Read the
 	// CA again right before building it: for every schedule the configuration does not manage as an
-	// interval, send the schedule Command holds now (see preserveUnmanagedSchedules). A failed read
-	// stops the update instead of falling back to a blind PUT, which is the very thing that clears a
-	// schedule this provider cannot represent.
+	// interval, send the schedule Command holds now (see preserveUnmanagedSchedules). A failed or
+	// empty read stops the update instead of falling back to a blind PUT, which is the very thing that
+	// clears a schedule this provider cannot represent.
 	var cfgSchedules caScheduleConfig
 	for _, a := range []struct {
 		name   string
@@ -1604,6 +1618,13 @@ func (r resourceCertificateAuthority) Update(ctx context.Context, request tfsdk.
 		)
 		return
 	}
+	if liveResp == nil {
+		response.Diagnostics.Append(nilAPIResponseDiagnostics(
+			"Error updating certificate authority.",
+			fmt.Sprintf("reading the current schedules of certificate authority %d before update", id),
+		)...)
+		return
+	}
 
 	updateReq, buildDiags := buildCARequest(ctx, plan)
 	response.Diagnostics.Append(buildDiags...)
@@ -1625,6 +1646,13 @@ func (r resourceCertificateAuthority) Update(ctx context.Context, request tfsdk.
 			"Error updating certificate authority.",
 			fmt.Sprintf("Could not update certificate authority %d: %s. Details: %s", id, err.Error(), body),
 		)
+		return
+	}
+	if resp == nil {
+		response.Diagnostics.Append(nilAPIResponseDiagnostics(
+			"Error updating certificate authority.",
+			fmt.Sprintf("updating certificate authority %d", id),
+		)...)
 		return
 	}
 
@@ -1688,6 +1716,13 @@ func (r resourceCertificateAuthority) Delete(ctx context.Context, request tfsdk.
 				)
 				return
 			}
+			if heldResp == nil {
+				response.Diagnostics.Append(nilAPIResponseDiagnostics(
+					"Error reading CA scan schedules before clearing them for delete.",
+					fmt.Sprintf("reading the current schedules of certificate authority %d before clearing them", id),
+				)...)
+				return
+			}
 
 			clearState := state
 			clearState.FullScanIntervalMinutes = types.Int64{Null: true}
@@ -1703,6 +1738,8 @@ func (r resourceCertificateAuthority) Delete(ctx context.Context, request tfsdk.
 			updateAPIReq := caAPI.NewUpdateCertificateAuthorityRequest(ctx).
 				CertificateAuthoritiesCertificateAuthorityRequest(clearReq).
 				ForceSave(true)
+			// Only the status of the clear matters here, so its response body (possibly empty) is never read.
+			// Stopping on an empty body would also skip the restore below after a clear that went through.
 			_, httpResp2, err2 := updateAPIReq.Execute()
 			if err2 != nil {
 				body2 := readHTTPResponseBody(httpResp2)
@@ -1778,6 +1815,13 @@ func (r resourceCertificateAuthority) ImportState(
 			"Error importing certificate authority.",
 			fmt.Sprintf("Could not read certificate authority %d: %s. Details: %s", id, err.Error(), body),
 		)
+		return
+	}
+	if resp == nil {
+		response.Diagnostics.Append(nilAPIResponseDiagnostics(
+			"Error importing certificate authority.",
+			fmt.Sprintf("reading certificate authority %d for import", id),
+		)...)
 		return
 	}
 

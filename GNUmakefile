@@ -1207,13 +1207,15 @@ api-snapshot-cas:
 ##   there. Nothing is created or modified, on the lab or on the gateway.
 ##   The CA's TokenURL comes from a Command record, so the secret is sent to it only when its host is the host of the
 ##   env file's KEYFACTOR_AUTH_TOKEN_URL or is listed in KEYFACTOR_TOKEN_URL_HOST_ALLOWLIST (env file; spaces or
-##   commas), and only over https (scripts/token-url-host-check.sh). TLS verification follows KEYFACTOR_SKIP_VERIFY
-##   and KEYFACTOR_CA_CERT (KF_CURL_TLS), for the token request and the gateway requests alike.
+##   commas), and only over https (scripts/token-url-host-check.sh). The CA's Scope is URL-encoded before it is put in
+##   the token request. TLS verification follows KEYFACTOR_SKIP_VERIFY and KEYFACTOR_CA_CERT (KF_CURL_TLS), for the
+##   token request and the gateway requests alike.
 ## Usage: make api-ca-gateway-trust CA_ID=<id of a CA that uses the gateway> KEYFACTOR_ENV_FILE=~/.env_<lab>
 api-ca-gateway-trust:
 	@if [ -z "$(CA_ID)" ]; then echo "Usage: make api-ca-gateway-trust CA_ID=<id> KEYFACTOR_ENV_FILE=~/.env_<lab>"; exit 1; fi
 	@R=$$($(MAKE) --no-print-directory api-get-ca CA_ID=$(CA_ID) KEYFACTOR_ENV_FILE=$(KEYFACTOR_ENV_FILE)) && \
-	 GW=$$(jq -r .HostName <<<"$$R")/ejbca-rest-api/v1/ca && TOK=$$(jq -r .TokenURL <<<"$$R") && SCOPE=$$(jq -r '.Scope // ""' <<<"$$R") && unset R && \
+	 GW=$$(jq -r .HostName <<<"$$R")/ejbca-rest-api/v1/ca && TOK=$$(jq -r .TokenURL <<<"$$R") && SCOPE=$$(jq -r '(.Scope // "") | @uri' <<<"$$R") && unset R && \
+	 case "$$SCOPE" in *[[:cntrl:]\"\\]*) echo "api-ca-gateway-trust: the Scope of CA $(CA_ID) cannot be used"; exit 1;; esac && \
 	 . $(KEYFACTOR_ENV_FILE) && \
 	 { KEYFACTOR_AUTH_TOKEN_URL="$$KEYFACTOR_AUTH_TOKEN_URL" KEYFACTOR_TOKEN_URL_HOST_ALLOWLIST="$${KEYFACTOR_TOKEN_URL_HOST_ALLOWLIST:-}" scripts/token-url-host-check.sh "$$TOK" || { echo "api-ca-gateway-trust: not sending the lab's client secret to the TokenURL of CA $(CA_ID)"; exit 1; }; } && \
 	 $(KF_CURL_TLS) \

@@ -142,6 +142,19 @@ else
 fi
 unset STUB_CA_JSON
 
+# api-ca-gateway-trust with a CA Scope that holds a line break, a double quote and a space: it reaches the token
+# request URL-encoded, on the one line of the request's curl config.
+export STUB_CA_JSON='{"HostName":"https://gw.invalid","TokenURL":"https://auth.invalid/token","Scope":"a\nb\"c d"}'
+run_target api-ca-gateway-trust CA_ID=1
+if ! grep -qF 'scope=a%0Ab%22c%20d"' "$work/stdin.log"; then
+	bad "api-ca-gateway-trust: the CA Scope is not URL-encoded in the token request"
+elif grep -q '^b' "$work/stdin.log"; then
+	bad "api-ca-gateway-trust: the CA Scope is not on one line of the token request"
+else
+	note "dynamic: ok  api-ca-gateway-trust encodes the CA Scope"
+fi
+unset STUB_CA_JSON
+
 # ---------------------------------------------------------------------------------------------------------------
 # 3. token URL host check (scripts/token-url-host-check.sh), offline
 # ---------------------------------------------------------------------------------------------------------------

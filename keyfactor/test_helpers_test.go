@@ -2235,30 +2235,11 @@ func newVCRProviderFactoriesOpts(t *testing.T, cassetteName string, replayable b
 		recorder.WithMode(recorder.ModeRecordOnly),
 		recorder.WithRealTransport(realHTTPClient.Transport),
 		recorder.WithMatcher(matcher),
-		// Redact auth and sensitive fields before saving cassette.
-		recorder.WithHook(func(i *cassette.Interaction) error {
-			delete(i.Request.Headers, "Authorization")
-			// Redact ServerPassword from request bodies (may contain kubeconfig).
-			if i.Request.Body != "" {
-				var body map[string]interface{}
-				if json.Unmarshal([]byte(i.Request.Body), &body) == nil {
-					redacted := false
-					for _, key := range []string{"ServerPassword", "Password"} {
-						if v, ok := body[key]; ok && v != nil && v != "" {
-							body[key] = "[REDACTED]"
-							redacted = true
-						}
-					}
-					if redacted {
-						if sanitized, mErr := json.Marshal(body); mErr == nil {
-							i.Request.Body = string(sanitized)
-							i.Request.ContentLength = int64(len(sanitized))
-						}
-					}
-				}
-			}
-			return nil
-		}, recorder.BeforeSaveHook),
+		// Redact auth headers and credentials before the cassette is saved: drops
+		// the Authorization header and recursively redacts sensitive keys in JSON
+		// request and response bodies, including string-encoded JSON such as store
+		// Properties. Rules and the exemption list: vcr_redaction_test.go.
+		recorder.WithHook(redactCassetteInteraction, recorder.BeforeSaveHook),
 	)
 	if rErr != nil {
 		t.Fatalf("Failed to create VCR recorder for %q: %s", cassetteName, rErr)

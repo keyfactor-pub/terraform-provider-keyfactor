@@ -89,6 +89,7 @@ export KEYFACTOR_HOSTNAME=lab.invalid
 export KEYFACTOR_AUTH_TOKEN_URL=https://auth.invalid/token
 export KEYFACTOR_AUTH_CLIENT_ID=selftest-client
 export KEYFACTOR_AUTH_CLIENT_SECRET=$SECRET
+export KEYFACTOR_GATEWAY_HOST_ALLOWLIST=gw.invalid
 ENVFILE
 
 # target + arguments. They cover an inline token request, a token request from the shared enrollment block, a bearer

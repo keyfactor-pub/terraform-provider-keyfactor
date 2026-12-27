@@ -73,6 +73,18 @@ func isStoreConfirmedNotFoundError(err error) bool {
 		strings.Contains(strings.ToLower(err.Error()), storeNotFoundMessageFragment)
 }
 
+// deploymentCertificateConfirmedGone reports whether err, from the deployment's GET Certificates/{id} with
+// args, confirms that the certificate no longer exists in Command. It is the only failed certificate read after
+// which the deployment may leave the state without a removal job. The rule is keyfactor_certificate's
+// (isCertificateNotFoundError, then certificateConfirmedGone): a typed HTTP 404 that carries Command's
+// not-found message. An agent-shaped not-found is excluded as well (see isAgentMissingNotFoundError). Anything
+// else says nothing about the certificate: a proxy's or IIS's 404 page, a "not found" from the OAuth token
+// endpoint (which fails every read at once), a transport error whose URL holds the digits 404 (certificate
+// 404), a 5xx. The caller then keeps the state and reports an error.
+func deploymentCertificateConfirmedGone(ctx context.Context, conn *api.Client, args *api.GetCertificateContextArgs, err error) bool {
+	return isCertificateNotFoundError(err) && !isAgentMissingNotFoundError(err) && certificateConfirmedGone(ctx, conn, args)
+}
+
 // deploymentTargetLabel renders a deployment's destination for diagnostics: the quoted store ID, with
 // the alias in parentheses only when the deployment has one (alias-less deployments, such as
 // K8SSecret, are matched by certificate ID and have no alias to show).
@@ -1130,13 +1142,34 @@ func (r resourceCommandCertificateDeployment) Delete(
 		}
 		if certificateAlias == "" {
 			// Final fallback: use thumbprint
-			lookupCertResp, lkErr := kfClient.GetCertificateContext(&api.GetCertificateContextArgs{Id: int(certificateId)})
+			lookupArgs := &api.GetCertificateContextArgs{Id: int(certificateId)}
+			lookupCertResp, lkErr := kfClient.GetCertificateContext(lookupArgs)
 			if lkErr != nil {
-				response.Diagnostics.AddWarning(
+				if deploymentCertificateConfirmedGone(ctx, kfClient, lookupArgs, lkErr) {
+					// Command confirms the certificate no longer exists, so there is no entry to name in a removal.
+					response.Diagnostics.AddWarning(
+						"Certificate removal error.",
+						fmt.Sprintf(
+							"Certificate '%d' no longer exists in Keyfactor Command, so its entry in store '%s' cannot be "+
+								"identified; no removal job was submitted and the deployment has been removed from state. "+
+								"Command responded: ",
+							certificateId, storeId,
+						)+lkErr.Error(),
+					)
+					response.State.RemoveResource(ctx)
+					return
+				}
+				// Any other failure (a 5xx, a timeout, an authentication or proxy error) says nothing about the
+				// certificate, which may still be in the store: keep the deployment, as a failed removal does below.
+				response.Diagnostics.AddError(
 					"Certificate removal error.",
-					fmt.Sprintf("Error looking up certificate '%d' in Keyfactor: ", certificateId)+lkErr.Error(),
+					fmt.Sprintf(
+						"Unable to look up certificate '%d' in Keyfactor Command to find its entry in store '%s'. No removal "+
+							"job was submitted and the deployment has been kept in state, because the certificate may still "+
+							"be in the store. Error: ",
+						certificateId, storeId,
+					)+lkErr.Error(),
 				)
-				response.State.RemoveResource(ctx)
 				return
 			}
 			certificateAlias = lookupCertResp.Thumbprint

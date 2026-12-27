@@ -140,6 +140,28 @@ func storeGoneOnDeleteWarningDetail(certificateId int64, storeId, alias string) 
 	)
 }
 
+// storeNotConfirmedGoneOnDeleteError is the Delete error for a store read that answered with a not-found
+// which is not Command's own "no such store" (isStoreConfirmedNotFoundError): a proxy's or IIS's 404 page
+// for a wrong API path, or a "not found" from the OAuth token endpoint, which fails every request alike.
+// Neither says anything about the store, so the deployment is kept and no removal job is submitted.
+func storeNotConfirmedGoneOnDeleteError(certificateId int64, storeId, alias string, err error) (summary, detail string) {
+	aliasClause := ""
+	if alias != "" {
+		aliasClause = fmt.Sprintf(" with alias '%s'", alias)
+	}
+	return "Certificate store lookup error.",
+		fmt.Sprintf(
+			"Unable to read the certificate store '%s', to which certificate '%d'%s is deployed. The read answered with a "+
+				"not-found that is not Keyfactor Command's own answer for a missing store (a proxy's or web server's 404 page "+
+				"for a wrong API path, or a failing OAuth token endpoint, answer this way), so it does not show that the "+
+				"store is gone. No removal job was submitted and the deployment has been kept in state, because the "+
+				"certificate may still be in the store. Check the provider's hostname, API path and credentials and run the "+
+				"destroy again. If you have confirmed in Keyfactor Command that the store was deleted, remove the deployment "+
+				"from state instead (`terraform state rm <address of this keyfactor_certificate_deployment>`). Error: %s",
+			storeId, certificateId, aliasClause, err.Error(),
+		)
+}
+
 // deploymentOverwriteOnCertIDChange is the plan modifier on the certificate
 // deployment's `certificate_id`. A change to `certificate_id` replaces the
 // deployment (the existing entry is removed from the store, then the new
@@ -1145,21 +1167,34 @@ func (r resourceCommandCertificateDeployment) Delete(
 	}
 
 	tflog.Info(ctx, "Removing certificate from store.")
-	store, storeErr := getStoreIdentity(kfClient, storeId)
-	if errors.Is(storeErr, errCertificateStoreNotFound) {
-		// The store itself is gone (Command answered the store read with "no such store"): there is nothing
-		// left to remove the certificate from, and Command refuses a removal job for a store it cannot
+	// The store's error is classified here rather than by getStoreIdentity, whose "store not found" also takes a
+	// proxy's 404 page and any "not found" text: dropping the deployment on those would leave the certificate (and
+	// its key) in the store, untracked.
+	store, storeErr := readStoreIdentity(kfClient, storeId)
+	switch {
+	case storeErr == nil:
+	case isStoreConfirmedNotFoundError(storeErr):
+		// The store itself is gone (Command answered the store read with its own 404 "no such store"): there is
+		// nothing left to remove the certificate from, and Command refuses a removal job for a store it cannot
 		// locate. The deployment leaves state with a warning instead of a removal that cannot succeed.
 		response.Diagnostics.AddWarning(
 			"Certificate store not found.",
 			storeGoneOnDeleteWarningDetail(certificateId, storeId, state.CertificateAlias.Value)+
-				" Command responded: "+strings.TrimPrefix(storeErr.Error(), errCertificateStoreNotFound.Error()+": "),
+				" Command responded: "+storeErr.Error(),
 		)
 		response.State.RemoveResource(ctx)
 		return
-	}
-	if storeErr != nil {
-		// Only the freshness shortcut of the wait needs it; the removal itself does not.
+	case isStoreNotFoundError(storeErr):
+		// A not-found that is not Command's (a proxy's 404 page, an OAuth token endpoint's 404): it says nothing
+		// about the store, and every later request would fail the same way: a removal submitted now would fail
+		// too, and its "not found" would read as a gone deployment below. Keep the deployment, with an error, and
+		// submit nothing.
+		summary, detail := storeNotConfirmedGoneOnDeleteError(certificateId, storeId, state.CertificateAlias.Value, storeErr)
+		response.Diagnostics.AddError(summary, detail)
+		return
+	default:
+		// Only the freshness shortcut of the wait needs it; the removal itself does not. A removal that then
+		// fails is an error that keeps the deployment.
 		tflog.Warn(ctx, "Cannot read the store to follow the removal job: "+storeErr.Error())
 	}
 	// What the store showed before the removal is submitted. The wait takes the certificate's absence as the

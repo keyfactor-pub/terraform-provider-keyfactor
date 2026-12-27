@@ -116,11 +116,22 @@ func (s storeIdentity) matchesRow(r api.JobHistoryEntry) bool {
 // getStoreIdentity reads the store. A store that does not exist is returned as an error wrapping
 // errCertificateStoreNotFound, so callers can tell a store deleted out of band from a transient failure.
 func getStoreIdentity(conn *api.Client, storeId string) (storeIdentity, error) {
-	storeResp, err := conn.GetCertificateStoreByID(storeId)
+	store, err := readStoreIdentity(conn, storeId)
 	if err != nil {
 		if isStoreNotFoundError(err) {
 			return storeIdentity{}, fmt.Errorf("%w: %s", errCertificateStoreNotFound, err.Error())
 		}
+		return storeIdentity{}, err
+	}
+	return store, nil
+}
+
+// readStoreIdentity reads the store and returns the go client's error unchanged, so a caller can classify it
+// with a stricter test than getStoreIdentity's (Delete only takes isStoreConfirmedNotFoundError as a gone
+// store, and needs the typed status for it, which getStoreIdentity's wrapping does not keep).
+func readStoreIdentity(conn *api.Client, storeId string) (storeIdentity, error) {
+	storeResp, err := conn.GetCertificateStoreByID(storeId)
+	if err != nil {
 		return storeIdentity{}, err
 	}
 	return storeIdentity{ClientMachine: storeResp.ClientMachine, StorePath: storeResp.StorePath}, nil

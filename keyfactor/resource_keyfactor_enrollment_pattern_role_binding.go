@@ -2,11 +2,15 @@ package keyfactor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"time"
 
+	kfsdk "github.com/Keyfactor/keyfactor-go-client-sdk/v25"
+	kfv1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -271,17 +275,19 @@ func (r resourceEnrollmentPatternRoleBinding) Read(
 	// hold, and it doubles as the drift-detection mechanism (if the pattern
 	// was renamed or deleted out-of-band, Read removes this binding from state
 	// rather than silently leaving stale state behind).
-	LogFunctionCall(ctx, "getEnrollmentPatternByName")
-	foundPattern, err := getEnrollmentPatternByName(ctx, r.p.sdkClient, patternName)
-	LogFunctionReturned(ctx, "getEnrollmentPatternByName")
+	LogFunctionCall(ctx, "lookupEnrollmentPatternForBinding")
+	foundPattern, err := lookupEnrollmentPatternForBinding(ctx, r.p.sdkClient, patternName)
+	LogFunctionReturned(ctx, "lookupEnrollmentPatternForBinding")
 	if err != nil {
-		if isNotFoundError(err) {
-			// Pattern genuinely doesn't exist (deleted out-of-band) -- remove from state.
+		if errors.Is(err, errEnrollmentPatternNotListed) {
+			// Command's list of patterns has none with this name (deleted or
+			// renamed out-of-band) -- remove from state.
 			tflog.Info(ctx, fmt.Sprintf("Enrollment pattern %q not found; removing role binding from state: %s", patternName, err.Error()))
 			response.State.RemoveResource(ctx)
 			return
 		}
-		// Transport or server error -- surface it so Terraform retries on the
+		// Any other failure, including an HTTP 404 from the list endpoint, says
+		// nothing about the pattern -- surface it so Terraform retries on the
 		// next plan/apply instead of silently orphaning this binding in state.
 		response.Diagnostics.AddError(
 			"Error reading enrollment pattern.",
@@ -345,16 +351,18 @@ func (r resourceEnrollmentPatternRoleBinding) Delete(
 	tflog.Debug(ctx, fmt.Sprintf("Deleting enrollment pattern role binding: pattern=%q role=%q", patternName, roleName))
 
 	// Resolve the pattern name to an ID once before the retry loop.
-	LogFunctionCall(ctx, "getEnrollmentPatternByName")
-	foundPattern, err := getEnrollmentPatternByName(ctx, r.p.sdkClient, patternName)
-	LogFunctionReturned(ctx, "getEnrollmentPatternByName")
+	LogFunctionCall(ctx, "lookupEnrollmentPatternForBinding")
+	foundPattern, err := lookupEnrollmentPatternForBinding(ctx, r.p.sdkClient, patternName)
+	LogFunctionReturned(ctx, "lookupEnrollmentPatternForBinding")
 	if err != nil {
-		if isNotFoundError(err) {
-			// Pattern genuinely doesn't exist -- the binding is already gone.
+		if errors.Is(err, errEnrollmentPatternNotListed) {
+			// Command's list of patterns has none with this name -- the
+			// binding is already gone.
 			tflog.Info(ctx, fmt.Sprintf("Enrollment pattern %q not found during delete; treating as already removed: %s", patternName, err.Error()))
 			return
 		}
-		// Transport or server error -- surface it so Terraform reports failure
+		// Any other failure, including an HTTP 404 from the list endpoint, says
+		// nothing about the pattern -- surface it so Terraform reports failure
 		// instead of silently claiming the resource was deleted.
 		response.Diagnostics.AddError(
 			"Error resolving enrollment pattern during delete.",
@@ -377,9 +385,12 @@ func (r resourceEnrollmentPatternRoleBinding) Delete(
 			if is429, retryDelay := check429(httpResp, "initial GET"); is429 {
 				return reconcileRetry, fmt.Errorf("server returned 429 Too Many Requests on initial GET"), retryDelay
 			}
-			if httpResp != nil && httpResp.StatusCode == 404 {
-				tflog.Info(ctx, fmt.Sprintf("Enrollment pattern %q (ID %d) not found; treating as already removed", patternName, patternID))
-				return reconcileDone, nil, 0
+			if httpResp != nil && httpResp.StatusCode == http.StatusNotFound {
+				response.Diagnostics.AddError(
+					"Enrollment pattern answered 404 during role removal.",
+					enrollmentPatternUnconfirmed404Detail("GET", patternName, patternID, roleName, err, httpResp),
+				)
+				return reconcileFatal, nil, 0
 			}
 			response.Diagnostics.AddError(
 				"Error reading enrollment pattern.",
@@ -435,9 +446,12 @@ func (r resourceEnrollmentPatternRoleBinding) Delete(
 			if is5xx, retryDelay, serverErr := check5xx(httpResp2, "PUT"); is5xx {
 				return reconcileRetry, serverErr, retryDelay
 			}
-			if httpResp2 != nil && httpResp2.StatusCode == 404 {
-				tflog.Info(ctx, fmt.Sprintf("Enrollment pattern %q (ID %d) disappeared during role removal; treating as removed", patternName, patternID))
-				return reconcileDone, nil, 0
+			if httpResp2 != nil && httpResp2.StatusCode == http.StatusNotFound {
+				response.Diagnostics.AddError(
+					"Enrollment pattern answered 404 during role removal.",
+					enrollmentPatternUnconfirmed404Detail("PUT", patternName, patternID, roleName, err, httpResp2),
+				)
+				return reconcileFatal, nil, 0
 			}
 			var body []byte
 			if httpResp2 != nil {
@@ -460,9 +474,12 @@ func (r resourceEnrollmentPatternRoleBinding) Delete(
 			if is429, retryDelay := check429(httpResp3, "verify GET"); is429 {
 				return reconcileRetry, fmt.Errorf("server returned 429 Too Many Requests on verify GET"), retryDelay
 			}
-			if httpResp3 != nil && httpResp3.StatusCode == 404 {
-				// Pattern gone -- binding is certainly removed.
-				return reconcileDone, nil, 0
+			if httpResp3 != nil && httpResp3.StatusCode == http.StatusNotFound {
+				response.Diagnostics.AddError(
+					"Enrollment pattern answered 404 during role removal.",
+					enrollmentPatternUnconfirmed404Detail("verify GET", patternName, patternID, roleName, err, httpResp3),
+				)
+				return reconcileFatal, nil, 0
 			}
 			response.Diagnostics.AddError(
 				"Error verifying enrollment pattern role removal.",
@@ -555,4 +572,67 @@ func (r resourceEnrollmentPatternRoleBinding) ImportState(
 	LogFunctionExit(ctx, "resourceEnrollmentPatternRoleBinding.ImportState")
 	diags := response.State.Set(ctx, &result)
 	response.Diagnostics.Append(diags...)
+}
+
+// errEnrollmentPatternNotListed is returned (wrapped with %w) by lookupEnrollmentPatternForBinding when Command's
+// list of enrollment patterns (GET /EnrollmentPatterns?QueryString=) answered successfully and holds no pattern
+// with the name, not even case-insensitively. It is the only lookup result Read and Delete treat as "the pattern
+// is gone". Command answers a query for a missing name with 200 and an empty list, never with a 404, so an HTTP
+// error from that endpoint says nothing about the pattern: a 404 there comes from a proxy or a wrong API path,
+// and its error text ("404 Not Found") would satisfy isNotFoundError, which is why text matching is not used.
+var errEnrollmentPatternNotListed = errors.New("enrollment pattern not found")
+
+// lookupEnrollmentPatternForBinding resolves patternName through Command's list of enrollment patterns, the same
+// query getEnrollmentPatternByName sends, and picks the match with selectByExactName. It returns
+// errEnrollmentPatternNotListed (wrapped) only when the list holds no pattern with that name; an HTTP or transport
+// failure is returned unchanged, and an ambiguous name keeps selectByExactName's ambiguity error, so neither can
+// be mistaken for a deleted pattern.
+func lookupEnrollmentPatternForBinding(
+	ctx context.Context,
+	apiClient *kfsdk.APIClient,
+	patternName string,
+) (*kfv1.EnrollmentPatternsEnrollmentPatternResponse, error) {
+	tflog.Debug(ctx, fmt.Sprintf("Looking up enrollment pattern %q for its role binding", patternName))
+
+	patterns, _, err := apiClient.V1.EnrollmentPatternApi.
+		NewGetEnrollmentPatternsRequest(ctx).
+		QueryString(fmt.Sprintf("((Name -eq %s))", pqlQuote(patternName))).
+		Execute()
+	if err != nil {
+		return nil, err
+	}
+
+	nameOf := func(p kfv1.EnrollmentPatternsEnrollmentPatternResponse) string { return p.GetName() }
+	found, selErr := selectByExactName("enrollment pattern", patternName, patterns, nameOf)
+	if selErr == nil {
+		return found, nil
+	}
+	for _, p := range patterns {
+		if strings.EqualFold(nameOf(p), patternName) {
+			// Several patterns carry the name: not a missing pattern.
+			return nil, selErr
+		}
+	}
+	return nil, fmt.Errorf("%w: Command lists no enrollment pattern named %q (%d candidate(s) returned)",
+		errEnrollmentPatternNotListed, patternName, len(patterns))
+}
+
+// enrollmentPatternUnconfirmed404Detail is the error detail for an HTTP 404 from a by-ID request for the pattern
+// (GET, PUT or verify GET of /EnrollmentPatterns/{id}) while Delete removes a role from it. Command's own
+// not-found answer for that endpoint has not been recorded, so a 404 there cannot be told apart from a proxy's
+// or a wrong API path's 404 and does not confirm the pattern is gone. Delete therefore fails and keeps the
+// binding in the state; once the pattern really is gone, the next refresh drops the binding (Read relies on the
+// list lookup, which reports a missing pattern as an empty list).
+func enrollmentPatternUnconfirmed404Detail(step, patternName string, patternID int32, roleName string, err error, httpResp *http.Response) string {
+	detail := commandErrorDetail(readErrorResponseBody(httpResp))
+	if detail == "" && err != nil {
+		detail = err.Error()
+	}
+	return fmt.Sprintf(
+		"The %s of enrollment pattern %q (ID %d) answered HTTP 404 (%s) while removing role %q from it. "+
+			"Command's list of enrollment patterns still held the pattern, and a 404 from this endpoint does not confirm "+
+			"the pattern is gone (a proxy or a wrong API path answers the same way), so the role binding is kept in the state. "+
+			"If the pattern was deleted, the next refresh removes the binding from the state once Command no longer lists the pattern.",
+		step, patternName, patternID, detail, roleName,
+	)
 }

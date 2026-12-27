@@ -52,7 +52,7 @@ output "store_ids" {
 - `certificate_store_ids` (List of String) List of certificate store GUIDs (UUIDs) assigned to this application.
 - `id` (Number) Integer ID of the application in Keyfactor Command.
 - `name` (String) Name of the application.
-- `overwrite_schedules` (Boolean) Whether the application schedule overwrites member certificate store schedules.
+- `overwrite_schedules` (Boolean) Whether the application schedule overwrites member certificate store schedules. Command does not return this setting when an application is read, so the data source reports `false`; use the value configured on the `keyfactor_application` resource instead.
 - `schedule_daily_time` (String) Inventory schedule daily time as an ISO 8601 datetime string, if a daily schedule is configured.
 - `schedule_exactly_once_time` (String) ISO 8601 datetime string if inventory is scheduled to run exactly once.
 - `schedule_immediate` (Boolean) True if an immediate one-shot inventory run is configured.

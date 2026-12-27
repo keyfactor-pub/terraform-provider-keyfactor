@@ -844,10 +844,13 @@ Triggers replacement of resource when true.
 				Type:     types.StringType,
 				Optional: true,
 				Computed: true,
-				Description: "Key algorithm for PFX enrollment: RSA, ECC, Ed25519, Ed448. " +
+				Description: "Key algorithm for PFX enrollment: `RSA`, `ECC`, `Ed25519` or `Ed448`. " +
 					"If omitted, the CA/template default is used. " +
 					"Populated from the issued certificate on read. " +
-					"Cannot be set when `csr` is also set.",
+					"Cannot be set when `csr` is also set. " +
+					"Write the value exactly as listed, case included, and write `curve` as `P-256`, `P-384` or `P-521` rather than an alias such as `prime256v1`: " +
+					"the certificate reads back with the listed name, so any other spelling makes Terraform plan a replacement on every run. " +
+					"For the same reason, do not set `ECDSA`: it is accepted as a legacy alias of `ECC`, but the certificate reads back as `ECC`; use `ECC`.",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown(), RequiresReplaceIfPreviouslySet()},
 				Validators: []tfsdk.AttributeValidator{
 					conflictsWithAttrValidator{otherAttr: "csr"},

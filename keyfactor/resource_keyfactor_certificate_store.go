@@ -123,10 +123,12 @@ func (r resourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Schema
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"store_password": {
-				Type:        types.StringType,
-				Optional:    true,
-				Sensitive:   true,
-				Description: "The password to access the contents of the certificate store. In Keyfactor Command this is the `StorePassword` field found in the store type `Properties`. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
+				Type:      types.StringType,
+				Optional:  true,
+				Sensitive: true,
+				Description: "The password to access the contents of the certificate store. In Keyfactor Command this is the certificate store's top-level `Password` field, not a store type property. " +
+					"Command does not return it, so the provider keeps the configured value and an import leaves it unset. " +
+					"Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"server_username": {

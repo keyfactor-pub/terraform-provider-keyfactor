@@ -32,9 +32,11 @@ func (r dataSourceApplicationType) GetSchema(_ context.Context) (tfsdk.Schema, d
 				Description: "Name of the application.",
 			},
 			"overwrite_schedules": {
-				Type:        types.BoolType,
-				Computed:    true,
-				Description: "Whether the application schedule overwrites member certificate store schedules.",
+				Type:     types.BoolType,
+				Computed: true,
+				Description: "Whether the application schedule overwrites member certificate store schedules. " +
+					"Command does not return this setting when an application is read, so the data source reports `false`; " +
+					"use the value configured on the `keyfactor_application` resource instead.",
 			},
 			"schedule_immediate": {
 				Type:        types.BoolType,

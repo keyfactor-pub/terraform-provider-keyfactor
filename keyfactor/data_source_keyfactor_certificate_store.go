@@ -112,10 +112,12 @@ func (r dataSourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Sche
 				Description: "Keyfactor certificate store GUID. When set, the store is looked up directly by GUID instead of by `client_machine` + `store_path`.",
 			},
 			"store_password": {
-				Type:        types.StringType,
-				Computed:    true,
-				Sensitive:   true,
-				Description: "The password to access the contents of the certificate store. In Keyfactor Command this is the `StorePassword` field found in the store type `Properties`. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
+				Type:      types.StringType,
+				Computed:  true,
+				Sensitive: true,
+				Description: "The password to access the contents of the certificate store. In Keyfactor Command this is the certificate store's top-level `Password` field, not a store type property. " +
+					"Command does not return the password when a store is read: this attribute holds the value Command returns in its place, a mask such as `********************`. " +
+					"Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"server_username": {

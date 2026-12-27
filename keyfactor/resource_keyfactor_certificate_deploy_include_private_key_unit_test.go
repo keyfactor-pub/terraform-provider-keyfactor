@@ -369,7 +369,7 @@ func TestUnitDeploymentMarkdownDescriptionUsesBackticksForSnippets(t *testing.T)
 	schema, d := resourceCommandCertificateDeploymentType{}.GetSchema(context.Background())
 	require.False(t, d.HasError())
 	md := schema.MarkdownDescription
-	for _, snippet := range []string{"/OrchestratorJobs/Custom", "keyfactor_certificate_deployment", "keyfactor_certificate_store", "skip_removal = true", "include_private_key = false", "terraform apply -replace"} {
+	for _, snippet := range []string{"/CertificateStores/Certificates/Add", "keyfactor_certificate_deployment", "keyfactor_certificate_store", "skip_removal = true", "include_private_key = false", "terraform apply -replace"} {
 		assert.Contains(t, md, "`"+snippet+"`", snippet)
 		assert.NotContains(t, md, `"`+snippet+`"`, snippet)
 	}

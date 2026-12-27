@@ -121,15 +121,21 @@ func (r dataSourceCertificateStoreType) GetSchema(_ context.Context) (tfsdk.Sche
 				//PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.RequiresReplace()},
 			},
 			"server_username": {
-				Type:        types.StringType,
-				Computed:    true,
-				Description: "The username to access the host of the certificate store. In Keyfactor Command this is the `ServerUsername` field found in the store type `Properties`. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
+				Type:     types.StringType,
+				Computed: true,
+				Description: "The username to access the host of the certificate store. In Keyfactor Command this is the `ServerUsername` property in the certificate store's `Properties`, as defined by the store type. " +
+					"Command never returns the username itself. Looked up by `id`, this attribute is empty, because Command returns the username as a masked object, which the provider does not read; looked up by `client_machine` and `store_path`, it holds Command's reference to the stored secret, a GUID, in the username's place. " +
+					"The attribute is also empty when the store has no `ServerUsername` property. " +
+					"Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
 			},
 			"server_password": {
-				Type:        types.StringType,
-				Computed:    true,
-				Sensitive:   true,
-				Description: "The password to access the host of the certificate store. In Keyfactor Command this is the `ServerPassword` field found in the store type `Properties`. Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
+				Type:      types.StringType,
+				Computed:  true,
+				Sensitive: true,
+				Description: "The password to access the host of the certificate store. In Keyfactor Command this is the `ServerPassword` property in the certificate store's `Properties`, as defined by the store type. " +
+					"Command never returns the password itself. Looked up by `id`, this attribute is empty, because Command returns the password as a masked object, which the provider does not read; looked up by `client_machine` and `store_path`, it holds Command's reference to the stored secret, a GUID, in the password's place. " +
+					"The attribute is also empty when the store has no `ServerPassword` property. " +
+					"Whether this is required and what format will vary based on store type definitions, please review the store type documentation for more information.",
 			},
 			"server_use_ssl": {
 				Type:        types.BoolType,

@@ -42,8 +42,12 @@ enrollment pattern role membership (analogous to GCP's `google_project_iam_membe
 or removes exactly one `(pattern, role)` pair without touching any other roles on the pattern.
 
 The `keyfactor_enrollment_pattern` resource also exposes `associated_role_names`, an
-**authoritative** attribute (analogous to GCP's `google_project_iam_binding`) that replaces
-the pattern's entire role list on every apply. **Never mix both mechanisms on the same
+**authoritative** attribute (analogous to GCP's `google_project_iam_binding`). Every refresh
+re-reads the pattern's roles from Command, so a role added or removed outside the pattern's
+config shows in the plan as a change to `associated_role_names`, and applying it sends the
+declared list, which replaces the pattern's entire role list. An update that leaves
+`associated_role_names` undeclared or unchanged (or lists it in `lifecycle { ignore_changes }`)
+re-sends the roles re-read from Command instead. **Never mix both mechanisms on the same
 enrollment pattern** — a subsequent apply of the `keyfactor_enrollment_pattern` resource will
 replace the full role list and remove any roles your `role_binding` resources added.
 
@@ -56,7 +60,9 @@ complete role list.
 ### When to use `associated_role_names` instead
 
 Use `associated_role_names` on `keyfactor_enrollment_pattern` when a **single Terraform config
-owns the complete role list** and should replace it authoritatively on every apply.
+owns the complete role list** and should restore it whenever the roles Command reports differ
+from the declared list: applying that plan sends the declared list, which replaces the
+server-side list.
 
 ### Bootstrap pattern
 

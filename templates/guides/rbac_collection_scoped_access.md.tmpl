@@ -152,16 +152,20 @@ replacing the binding-managed roles on every apply.
 
 | Mechanism | Analog | Behaviour |
 |---|---|---|
-| `associated_role_names` on `keyfactor_enrollment_pattern` | GCP `google_project_iam_binding` | **Authoritative** — every apply sends the declared list to Command and replaces whatever is there server-side. |
+| `associated_role_names` on `keyfactor_enrollment_pattern` | GCP `google_project_iam_binding` | **Authoritative** — when the declared list differs from the roles Command reports, the apply sends the declared list and it replaces the server-side list. Otherwise an update re-sends the roles re-read from Command. |
 | `keyfactor_enrollment_pattern_role_binding` | GCP `google_project_iam_member` | **Non-authoritative / additive** — each binding resource independently adds or removes exactly one role without touching the rest of the list. |
 
 ### When to use `associated_role_names` (authoritative)
 
 Use `associated_role_names` when a **single Terraform config owns the complete role list**
-for the pattern. Every `terraform apply` replaces the server-side list with exactly what is
-declared. This example reuses the template data source and `app_a_role` from steps 2 and 5,
-and adds a second role, `app_b_role`, so the pattern has two owners. It is an alternative to
-steps 5 and 6, not an addition to them, so it uses its own pattern name.
+for the pattern. Every refresh re-reads the pattern's roles from Command, so a role added or
+removed outside this config shows in the plan as a change to `associated_role_names`, and
+applying it sends the declared list, which replaces the server-side list. An update that
+leaves `associated_role_names` unchanged (or lists it in `lifecycle { ignore_changes }`)
+re-sends the roles re-read from Command instead. This example reuses the template data source
+and `app_a_role` from steps 2 and 5, and adds a second role, `app_b_role`, so the pattern has
+two owners. It is an alternative to steps 5 and 6, not an addition to them, so it uses its
+own pattern name.
 
 ```terraform
 resource "keyfactor_oauth_security_role" "app_b_role" {

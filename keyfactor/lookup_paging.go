@@ -21,8 +21,8 @@ var lookupMaxPages = 1000
 
 // findInPagedList searches a Command list endpoint that cannot filter by name server-side, one page at a
 // time, and returns the first item for which match is true. list requests one page (1-based, as Command's
-// PageReturned is) of pageSize items. idOf names an item; it is used only to notice a server that ignores
-// PageReturned and sends the same page again.
+// PageReturned is) of pageSize items. idOf names an item (an integer ID, or a GUID string for agents); it is
+// used only to notice a server that ignores PageReturned and sends the same page again.
 //
 // Items are matched in the order Command lists them, page after page, so the result is the same item a
 // search of the complete list would return first, and the search stops at it without reading the rest.
@@ -33,14 +33,14 @@ var lookupMaxPages = 1000
 // it reports; it is nil in every other case.
 //
 // what names the list in log lines and errors, for example "certificate templates".
-func findInPagedList[T any](
+func findInPagedList[T any, ID comparable](
 	ctx context.Context,
 	what string,
 	list func(page, pageSize int32) ([]T, *http.Response, error),
-	idOf func(T) int32,
+	idOf func(T) ID,
 	match func(T) bool,
 ) (found T, ok bool, errResp *http.Response, err error) {
-	var prevFirstID int32
+	var prevFirstID ID
 	for page := 1; page <= lookupMaxPages; page++ {
 		items, resp, listErr := list(int32(page), lookupPageSize)
 		if listErr != nil {
@@ -62,7 +62,7 @@ func findInPagedList[T any](
 		firstID := idOf(items[0])
 		if page > 1 && firstID == prevFirstID {
 			return found, false, nil, fmt.Errorf(
-				"page %d of %s starts with the same item (id %d) as page %d, so Command is ignoring the PageReturned "+
+				"page %d of %s starts with the same item (id %v) as page %d, so Command is ignoring the PageReturned "+
 					"parameter and the full list cannot be searched",
 				page, what, firstID, page-1)
 		}
@@ -72,4 +72,26 @@ func findInPagedList[T any](
 	return found, false, nil, fmt.Errorf(
 		"%s were not exhausted after %d pages of %d, so the full list cannot be searched",
 		what, lookupMaxPages, lookupPageSize)
+}
+
+// listAllInPagedList reads every page of a Command list endpoint and returns all the items, in the order
+// Command lists them, page after page. It reads the pages as findInPagedList does, with no item matching:
+// it ends at the first page that holds fewer than pageSize items, an empty page included, and it fails in
+// every case findInPagedList fails (a request failed, a page repeated the first item of the page before it,
+// or lookupMaxPages pages did not reach the end). On failure it returns no items, never a partial list;
+// errResp is as for findInPagedList.
+func listAllInPagedList[T any, ID comparable](
+	ctx context.Context,
+	what string,
+	list func(page, pageSize int32) ([]T, *http.Response, error),
+	idOf func(T) ID,
+) (all []T, errResp *http.Response, err error) {
+	_, _, errResp, err = findInPagedList(ctx, what, list, idOf, func(item T) bool {
+		all = append(all, item)
+		return false
+	})
+	if err != nil {
+		return nil, errResp, err
+	}
+	return all, nil, nil
 }

@@ -20,6 +20,7 @@ require github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 // indirect
 require (
 	github.com/cloudflare/circl v1.6.3
 	github.com/google/uuid v1.6.0
+	github.com/jcmturner/gokrb5/v8 v8.4.4
 	github.com/yuin/goldmark v1.4.13
 	go.mozilla.org/pkcs7 v0.9.0
 	gopkg.in/dnaeon/go-vcr.v4 v4.0.6
@@ -63,7 +64,6 @@ require (
 	github.com/jcmturner/dnsutils/v2 v2.0.0 // indirect
 	github.com/jcmturner/gofork v1.7.6 // indirect
 	github.com/jcmturner/goidentity/v6 v6.0.1 // indirect
-	github.com/jcmturner/gokrb5/v8 v8.4.4 // indirect
 	github.com/jcmturner/rpc/v2 v2.0.3 // indirect
 	github.com/kylelemons/godebug v1.1.0 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect

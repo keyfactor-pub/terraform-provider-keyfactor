@@ -33,6 +33,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2301,9 +2302,11 @@ func parseCommandTimestamp(s string) (time.Time, error) {
 // authenticated as. Which of these apply depends on the provider's
 // configured auth type (basic/Kerberos vs OAuth), so this is best-effort.
 type orphanRecoveryIdentity struct {
-	// candidates holds lowercased acceptable RequesterName values. An empty
-	// slice means this provider's own identity could not be determined
-	// (e.g. Kerberos, or a future auth type without a username/client ID).
+	// candidates holds lowercased acceptable RequesterName values. For
+	// Kerberos they include the principal's other name forms (see
+	// kerberosRequesterNameForms). An empty slice means this provider's own
+	// identity could not be determined (e.g. Kerberos via a credential cache
+	// without a username, or a future auth type without a username/client ID).
 	candidates []string
 
 	// permanentlyUnavailable is true when candidates is empty AND that
@@ -2347,6 +2350,13 @@ func orphanRecoveryIdentityForClient(client *api.Client) orphanRecoveryIdentity 
 			candidates = append(candidates, strings.ToLower(cfg.Domain+"\\"+cfg.Username))
 			candidates = append(candidates, strings.ToLower(cfg.Domain+"/"+cfg.Username))
 		}
+		if strings.EqualFold(cfg.AuthType, "kerberos") {
+			for _, form := range kerberosRequesterNameForms(cfg.Username, cfg.KerberosRealm) {
+				if !slices.Contains(candidates, form) {
+					candidates = append(candidates, form)
+				}
+			}
+		}
 	}
 	if cfg.ClientID != "" {
 		candidates = append(candidates, strings.ToLower(cfg.ClientID))
@@ -2359,6 +2369,31 @@ func orphanRecoveryIdentityForClient(client *api.Client) orphanRecoveryIdentity 
 	permanentlyUnavailable := len(candidates) == 0 &&
 		strings.EqualFold(cfg.AuthType, "kerberos") && cfg.KerberosCCache != ""
 	return orphanRecoveryIdentity{candidates: candidates, permanentlyUnavailable: permanentlyUnavailable}
+}
+
+// kerberosRequesterNameForms returns, lowercased, the names under which Command may record the requester of a
+// request authenticated as the Kerberos principal user@REALM: user, user@REALM, REALM\user, and DOMAIN\user, DOMAIN
+// being the realm's first label (the NetBIOS-style domain name). An explicit realm wins over one in a user@REALM
+// username, as in keyfactor-auth-client-go. It returns nil when the realm is unknown or the username is not a plain
+// name (a backslash, a slash, or more than one "@"), so that only the username itself can match then. These forms
+// have not been checked against Active Directory.
+func kerberosRequesterNameForms(username, realm string) []string {
+	user := username
+	if u, r, ok := splitKerberosPrincipal(username); ok {
+		user = u
+		if realm == "" {
+			realm = r
+		}
+	}
+	if user == "" || realm == "" || strings.ContainsAny(user, `@\/`) || strings.ContainsAny(realm, `@\/`) {
+		return nil
+	}
+	user, realm = strings.ToLower(user), strings.ToLower(realm)
+	forms := []string{user, user + "@" + realm, realm + `\` + user}
+	if domain, _, _ := strings.Cut(realm, "."); domain != "" && domain != realm {
+		forms = append(forms, domain+`\`+user)
+	}
+	return forms
 }
 
 // matches reports whether requesterName is consistent with this provider's

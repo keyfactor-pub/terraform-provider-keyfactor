@@ -457,7 +457,23 @@ func resolveClientTimeout(configValue int64, envVarStr string, envVarSet bool) (
 	), false
 }
 
+// getServerConfig resolves the provider configuration, checks the credentials against Command and returns the
+// resulting Server config. See resolveServerConfig.
 func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_providers.Server, diag.Diagnostics) {
+	serverConfig, _, d := p.resolveServerConfig(c, ctx)
+	return serverConfig, d
+}
+
+// resolveServerConfig resolves the provider configuration from its attributes and the environment, checks the
+// credentials against Command (one login) and returns the resulting Server config.
+//
+// For Kerberos it also returns the CommandAuthConfigKerberos that logged in, so Configure can share it with
+// keyfactor-go-client and the SDK instead of letting each of them log in to the KDC again. It is nil for basic
+// auth and OAuth, and whenever an error is returned.
+func (p *provider) resolveServerConfig(
+	c *providerData,
+	ctx context.Context,
+) (*auth_providers.Server, *auth_providers.CommandAuthConfigKerberos, diag.Diagnostics) {
 
 	LogFunctionEntry(ctx, "getServerConfig")
 	oAuthNoParamsConfig := &auth_providers.CommandConfigOauth{}
@@ -496,7 +512,7 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 		errMsg := fmt.Sprintf("unable to apply `skip_tls_verify` to the %s environment variable: %s", auth_providers.EnvKeyfactorSkipVerify, svErr)
 		tflog.Error(ctx, errMsg)
 		d.AddError("TLS configuration error", errMsg)
-		return nil, d
+		return nil, nil, d
 	}
 	ctx = tflog.SetField(ctx, "skip_verify", skipVerifyBool)
 
@@ -729,10 +745,10 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 			errMsg := fmt.Errorf("unable to authenticate with Kerberos credentials: %w", kErr)
 			tflog.Error(ctx, errMsg.Error())
 			d.AddError("kerberos authentication error", errMsg.Error())
-			return nil, d
+			return nil, nil, d
 		}
 		LogFunctionExit(ctx, "getServerConfig()")
-		return krbAuthConfig.GetServerConfig(), d
+		return krbAuthConfig.GetServerConfig(), krbAuthConfig, d
 	} else if isBasicAuth {
 		LogFunctionCall(ctx, "basicAuthNoParamsConfig.Authenticate")
 		basicAuthNoParamsConfig.WithCommandHostName(hostname).
@@ -751,10 +767,10 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 			errMsg := fmt.Errorf("unable to authenticate with provided basic auth credentials: %w", bErr)
 			tflog.Error(ctx, errMsg.Error())
 			d.AddError("basic auth authentication error", errMsg.Error())
-			return nil, d
+			return nil, nil, d
 		}
 		LogFunctionExit(ctx, "getServerConfigFromEnv()")
-		return basicAuthNoParamsConfig.GetServerConfig(), d
+		return basicAuthNoParamsConfig.GetServerConfig(), nil, d
 	} else if isOAuth {
 		// The identity provider's CA must be trusted by the connection that fetches the token. The auth library
 		// has a single trust store shared by the Command API and the token endpoint, so the CA is added to it
@@ -772,7 +788,7 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 				d.Append(caDiags...)
 				if caDiags.HasError() {
 					tflog.Error(ctx, "unable to load the configured CA certificates")
-					return nil, d
+					return nil, nil, d
 				}
 				if applied {
 					oauthCACert = bundle
@@ -802,19 +818,19 @@ func (p *provider) getServerConfig(c *providerData, ctx context.Context) (*auth_
 			oErrMsg := fmt.Sprintf("unable to authenticate with provided OAuth auth credentials: %s", oErr.Error())
 			tflog.Error(ctx, oErrMsg)
 			d.AddError("oauth authentication error: "+oErr.Error(), oErrMsg)
-			return nil, d
+			return nil, nil, d
 		}
 
 		LogFunctionExit(ctx, "getServerConfigFromEnv()")
 		oAuthNoParamsConfig.GetHttpClient()
-		return oAuthNoParamsConfig.GetServerConfig(), d
+		return oAuthNoParamsConfig.GetServerConfig(), nil, d
 	}
 
 	cErrMsg := "unable to authenticate with provided credentials"
 	tflog.Error(ctx, cErrMsg)
 	d.AddError("client configuration error", cErrMsg)
 	LogFunctionExit(ctx, "getServerConfigFromEnv()")
-	return nil, d
+	return nil, nil, d
 
 }
 
@@ -857,7 +873,7 @@ func (p *provider) Configure(
 	}
 
 	tflog.Info(ctx, "validating provider auth configuration")
-	serverConfig, confDiags := p.getServerConfig(&config, ctx)
+	serverConfig, krbAuthConfig, confDiags := p.resolveServerConfig(&config, ctx)
 	resp.Diagnostics.Append(confDiags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -871,6 +887,23 @@ func (p *provider) Configure(
 		DEFAULT_PFX_PASSWORD_SPECIAL_CHAR_COUNT,
 	)
 	PFXPasswordUpperCases = parsePasswordFormatField(config.PFXPasswordUppers, DEFAULT_PFX_PASSWORD_UPPER_COUNT)
+
+	// Kerberos: keyfactor-go-client, SDK v1 and SDK v2 all use the config that resolveServerConfig already logged
+	// in with. api.NewKeyfactorClient and keyfactor.NewAPIClient would each build their own Kerberos config from
+	// serverConfig and log in to the KDC again (three more AS exchanges with password or keytab credentials). The
+	// config caches one Kerberos client and SPNEGO transport and its GetHttpClient is safe for concurrent use;
+	// neither library changes its fields. These constructors make no network call and can't fail, so the
+	// connection retries below are not needed.
+	if krbAuthConfig != nil {
+		tflog.Debug(ctx, "sharing the provider's Kerberos login with keyfactor-go-client and the SDK")
+		p.client = api.NewKeyfactorClientWithAuth(krbAuthConfig, &ctx)
+		p.sdkClient = keyfactor.NewAPIClientWithAuth(krbAuthConfig)
+		p.configured = true
+		if p.testHook != nil {
+			p.testHook(p)
+		}
+		return
+	}
 
 	// User must provide a user to the provider
 	connected := false

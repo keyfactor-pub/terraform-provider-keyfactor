@@ -314,7 +314,10 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Optional: true,
 				Description: fmt.Sprintf(
 					"Disable PA-FX-FAST for Active Directory Kerberos compatibility. "+
-						DefaultValMsg+" "+EnvVarUsage, false, auth_providers.EnvKeyfactorKrbDisablePAFXFast,
+						DefaultValMsg+" "+EnvVarUsage+" "+
+						"PA-FX-FAST is disabled when this attribute is `true` or when `%s` is set to `true` or `1`, "+
+						"so setting this attribute to `false` does not override the environment variable.",
+					false, auth_providers.EnvKeyfactorKrbDisablePAFXFast, auth_providers.EnvKeyfactorKrbDisablePAFXFast,
 				),
 			},
 		},

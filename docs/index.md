@@ -123,7 +123,7 @@ provider "keyfactor" {
 - `hostname` (String) Hostname of Keyfactor Command instance. Ex: keyfactor.examplecompany.com. This can also be set via the `KEYFACTOR_HOSTNAME` environment variable.
 - `kerberos_ccache` (String) Path to the Kerberos credential cache file for ccache-based authentication. This can also be set via the `KEYFACTOR_AUTH_KRB_CCACHE` environment variable.
 - `kerberos_config` (String) Path to the krb5.conf Kerberos configuration file. Defaults to /etc/krb5.conf. This can also be set via the `KEYFACTOR_AUTH_KRB_CONFIG` environment variable.
-- `kerberos_disable_pafxfast` (Boolean) Disable PA-FX-FAST for Active Directory Kerberos compatibility. Default value is `false`. This can also be set via the `KEYFACTOR_AUTH_KRB_DISABLE_PAFXFAST` environment variable.
+- `kerberos_disable_pafxfast` (Boolean) Disable PA-FX-FAST for Active Directory Kerberos compatibility. Default value is `false`. This can also be set via the `KEYFACTOR_AUTH_KRB_DISABLE_PAFXFAST` environment variable. PA-FX-FAST is disabled when this attribute is `true` or when `KEYFACTOR_AUTH_KRB_DISABLE_PAFXFAST` is set to `true` or `1`, so setting this attribute to `false` does not override the environment variable.
 - `kerberos_keytab` (String) Path to the Kerberos keytab file for keytab-based authentication. This can also be set via the `KEYFACTOR_AUTH_KRB_KEYTAB` environment variable.
 - `kerberos_password` (String, Sensitive) Password for password-based Kerberos authentication. This can also be set via the `KEYFACTOR_AUTH_KRB_PASSWORD` environment variable.
 - `kerberos_realm` (String) Kerberos realm for Kerberos/SPNEGO authentication (e.g. EXAMPLE.COM). This can also be set via the `KEYFACTOR_AUTH_KRB_REALM` environment variable.

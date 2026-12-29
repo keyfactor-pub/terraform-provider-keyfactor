@@ -296,7 +296,13 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Type:     types.StringType,
 				Optional: true,
 				Description: fmt.Sprintf(
-					"Kerberos principal username for password or keytab-based authentication. Accepts user@REALM format. "+
+					"Kerberos principal username for password or keytab-based authentication. Accepts user@REALM format, "+
+						"which sets the realm when `kerberos_realm` is not set. Unless `kerberos_realm` or `kerberos_ccache` "+
+						"is set, the username must be in user@REALM format. Setting this attribute or `kerberos_password` "+
+						"selects Kerberos authentication when no complete basic (`username` and `password`) or OAuth "+
+						"credentials are configured. When they are, they are used instead and a warning says that the "+
+						"Kerberos settings are ignored; `kerberos_realm`, `kerberos_keytab` and `kerberos_ccache` select "+
+						"Kerberos ahead of them. "+
 						EnvVarUsage, auth_providers.EnvKeyfactorKrbUsername,
 				),
 			},
@@ -305,7 +311,8 @@ func (p *provider) GetSchema(ctx context.Context) (tfsdk.Schema, diag.Diagnostic
 				Optional:  true,
 				Sensitive: true,
 				Description: fmt.Sprintf(
-					"Password for password-based Kerberos authentication. "+
+					"Password for password-based Kerberos authentication. Like `kerberos_username`, setting it selects "+
+						"Kerberos authentication when no complete basic or OAuth credentials are configured. "+
 						EnvVarUsage, auth_providers.EnvKeyfactorKrbPassword,
 				),
 			},
@@ -455,6 +462,17 @@ func resolveClientTimeout(configValue int64, envVarStr string, envVarSet bool) (
 		"No client timeout configured via `request_timeout` or `%s`, using default of %d",
 		auth_providers.EnvKeyfactorClientTimeout, auth_providers.DefaultClientTimeout,
 	), false
+}
+
+// splitKerberosPrincipal splits a Kerberos username of the form user@REALM into its user and realm, the way
+// keyfactor-auth-client-go's CommandAuthConfigKerberos takes the realm from the username: exactly one "@". ok is
+// false unless both parts are non-empty. The realm is returned as given; the auth library upper-cases it.
+func splitKerberosPrincipal(username string) (user, realm string, ok bool) {
+	parts := strings.Split(username, "@")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", false
+	}
+	return parts[0], parts[1], true
 }
 
 // getServerConfig resolves the provider configuration, checks the credentials against Command and returns the
@@ -706,12 +724,59 @@ func (p *provider) resolveServerConfig(
 		krbDisablePAFXFast = disableStr == "true" || disableStr == "1"
 	}
 
-	isKerberos := krOk || ktOk || kccOk
-	ctx = tflog.SetField(ctx, "is_kerberos", isKerberos)
 	isBasicAuth := uOk && pOk
 	ctx = tflog.SetField(ctx, "is_basic_auth", isBasicAuth)
 	isOAuth := (cOk && csOk && tOk) || atOk
 	ctx = tflog.SetField(ctx, "is_oauth", isOAuth)
+	// kerberos_realm, kerberos_keytab or kerberos_ccache select Kerberos ahead of basic and OAuth credentials.
+	// kerberos_username or kerberos_password select it only when no complete basic or OAuth credentials are
+	// configured: a config that sets them next to such credentials authenticated with those before, and still does.
+	krbSelectedExplicitly := krOk || ktOk || kccOk
+	krbCredentialsSet := krbUsername != "" || krbPassword != ""
+	isKerberos := krbSelectedExplicitly || (krbCredentialsSet && !isBasicAuth && !isOAuth)
+	ctx = tflog.SetField(ctx, "is_kerberos", isKerberos)
+
+	if krbCredentialsSet && !isKerberos {
+		method := "OAuth (`client_id`, `client_secret` and `token_url`, or `access_token`)"
+		if isBasicAuth {
+			// Basic is tried before OAuth below.
+			method = "basic (`username` and `password`)"
+		}
+		msg := fmt.Sprintf(
+			"kerberos_username and kerberos_password (or %s and %s) are ignored: %s credentials, set as attributes "+
+				"or environment variables, are configured and are used instead. To authenticate with Kerberos, remove "+
+				"those credentials, or set kerberos_realm (or %s), which selects Kerberos ahead of them.",
+			auth_providers.EnvKeyfactorKrbUsername, auth_providers.EnvKeyfactorKrbPassword, method,
+			auth_providers.EnvKeyfactorKrbRealm,
+		)
+		tflog.Warn(ctx, msg)
+		d.AddWarning("Kerberos settings ignored", msg)
+	}
+
+	// Kerberos selected only by kerberos_username or kerberos_password has no realm, keytab or ccache, so the realm
+	// must come from a user@REALM username. Fail here, before the KDC or Command is contacted, instead of letting the
+	// auth library report a missing realm.
+	if isKerberos && !krbSelectedExplicitly {
+		if _, _, hasRealm := splitKerberosPrincipal(krbUsername); !hasRealm {
+			usernameState := "has no @REALM part"
+			if krbUsername == "" {
+				usernameState = "is not set"
+			}
+			errMsg := fmt.Sprintf(
+				"Kerberos authentication is selected because kerberos_username or kerberos_password (or %s or %s) is "+
+					"set and no complete basic or OAuth credentials are configured, but the Kerberos realm is unknown: "+
+					"kerberos_realm is not set and kerberos_username %s. Set kerberos_realm (or %s), or set "+
+					"kerberos_username (or %s) in the form user@REALM. To authenticate with a Kerberos credential cache "+
+					"instead, set kerberos_ccache (or %s).",
+				auth_providers.EnvKeyfactorKrbUsername, auth_providers.EnvKeyfactorKrbPassword, usernameState,
+				auth_providers.EnvKeyfactorKrbRealm, auth_providers.EnvKeyfactorKrbUsername,
+				auth_providers.EnvKeyfactorKrbCCache,
+			)
+			tflog.Error(ctx, errMsg)
+			d.AddError("Kerberos realm not configured", errMsg)
+			return nil, nil, d
+		}
+	}
 
 	if authCACert != "" && (isKerberos || isBasicAuth || !isOAuth) {
 		// The branches below are tried in this order: Kerberos, basic, then OAuth.

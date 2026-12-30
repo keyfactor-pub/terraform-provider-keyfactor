@@ -21,6 +21,12 @@ concurrency:
 permissions:
   contents: read
 
+# actions/setup-go installs the version on go.mod's `go` line and ignores its
+# `toolchain` line. With GOTOOLCHAIN=auto, the go command then switches to the
+# toolchain go.mod names, so the tests use the same Go as the release build.
+env:
+  GOTOOLCHAIN: auto
+
 jobs:
   # Ensure project builds before running testing matrix
   build:
@@ -33,6 +39,18 @@ jobs:
         with:
           go-version-file: 'go.mod'
           cache: true
+      - name: Verify the Go toolchain matches go.mod
+        run: |
+          want="$(awk '$1 == "toolchain" { print $2; exit }' go.mod)"
+          if [ -z "$want" ]; then
+            want="go$(awk '$1 == "go" { print $2; exit }' go.mod)"
+          fi
+          got="$(go env GOVERSION)"
+          echo "go.mod names ${want}; the go command runs ${got}"
+          if [ "$got" != "$want" ]; then
+            echo "::error file=go.mod::the go command runs ${got}, but go.mod names ${want}"
+            exit 1
+          fi
       - run: go mod download
       - run: go build -v .
 

@@ -13,6 +13,13 @@ on:
 permissions:
   contents: write
 
+# actions/setup-go installs the version on go.mod's `go` line and ignores its
+# `toolchain` line. With GOTOOLCHAIN=auto, the go command then switches to the
+# toolchain go.mod names. It is set here so that a runner or environment
+# setting cannot make the build use the `go` line version instead.
+env:
+  GOTOOLCHAIN: auto
+
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
@@ -26,6 +33,18 @@ jobs:
         with:
           go-version-file: 'go.mod'
           cache: true
+      - name: Verify the Go toolchain matches go.mod
+        run: |
+          want="$(awk '$1 == "toolchain" { print $2; exit }' go.mod)"
+          if [ -z "$want" ]; then
+            want="go$(awk '$1 == "go" { print $2; exit }' go.mod)"
+          fi
+          got="$(go env GOVERSION)"
+          echo "go.mod names ${want}; the go command runs ${got}"
+          if [ "$got" != "$want" ]; then
+            echo "::error file=go.mod::the go command runs ${got}, but go.mod names ${want}"
+            exit 1
+          fi
       - name: Import GPG key
         uses: crazy-max/ghaction-import-gpg@d6f3f49f3345e29369fe57596a3ca8f94c4d2ca7 # v5.4.0
         id: import_gpg

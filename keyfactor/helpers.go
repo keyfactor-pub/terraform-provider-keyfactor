@@ -39,6 +39,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/Keyfactor/keyfactor-go-client-sdk/v25"
 	kfv1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
@@ -1950,7 +1951,7 @@ const enrollmentTimeoutSkewTightened = 30 * time.Second
 // MaskMessageStrings with the RAW password value -- i.e. masking a literal
 // substring of the raw secret out of already-rendered/serialized log text.
 //
-// That approach had the same JSON-escaping bypass as
+// That approach missed JSON-escaped forms, as did
 // maskCertificateStoreCredentialsInLogs (see redactUpdateStoreFctArgsForLogging
 // above): resource_keyfactor_certificate.go's PFX enrollment path marshaled
 // *api.EnrollPFXFctArgsV2 (carrying the real password in its Password field)
@@ -1990,8 +1991,7 @@ const redactedSecretLogPlaceholder = "***REDACTED***"
 // appears as a contiguous substring of the raw secret in the JSON-rendered
 // text, and the substring mask misses it entirely (confirmed via direct
 // reproduction with a password containing a literal '"'). Redacting the
-// value itself, before either formatting call, closes this class of bypass
-// rather than patching around it.
+// value itself, before either formatting call, covers every escaped form.
 //
 // Only a shallow copy is made: Properties is copied into a new map (so the
 // caller's original map is untouched), and Password -- if it carries a
@@ -2026,7 +2026,7 @@ func redactUpdateStoreFctArgsForLogging(args *api.UpdateStoreFctArgs) (*api.Upda
 		redacted.Properties = redactedProperties
 
 		// Rebuild PropertiesString from the REDACTED map rather than masking
-		// the already-serialized string -- this is the JSON-escaping-bypass
+		// the already-serialized string -- this is the JSON-escaping
 		// call site the doc comment above describes.
 		redactedPropertiesStr, err := mapToEscapedJSONString(redactedProperties)
 		if err != nil {
@@ -2077,8 +2077,8 @@ var updateStoreResponseCredentialPropertyKeys = map[string]bool{
 // approach: PropertiesString is decoded, the credential-shaped keys are
 // replaced with redactedSecretLogPlaceholder, and it is re-serialized BEFORE
 // being handed to any logging call -- rather than masking substrings out of
-// already-rendered text, which is bypassed by JSON's escaping of characters
-// like '"' and '\\' in secret values (see the doc comment on
+// already-rendered text, which misses secret values whose JSON form escapes
+// characters like '"' and '\\' (see the doc comment on
 // redactUpdateStoreFctArgsForLogging for the full rationale). Only a shallow
 // copy of resp is made; the caller's original response (with real
 // credential values) is untouched and still used to build Terraform state.
@@ -2301,13 +2301,35 @@ func parseCommandTimestamp(s string) (time.Time, error) {
 // enrollment request was made by the identity this provider is
 // authenticated as. Which of these apply depends on the provider's
 // configured auth type (basic/Kerberos vs OAuth), so this is best-effort.
+//
+// How selectOrphanedCertificate uses it depends on recordedNameUnknown:
+//   - When the names Command records are known (basic authentication, and
+//     Kerberos with a username and a known realm), the requester name is a
+//     discriminator: a candidate recorded under another name is excluded
+//     (see excludes), and a candidate with no requester name is not.
+//   - Otherwise (OAuth client credentials or an access token, and Kerberos
+//     without a username or without a known realm), the requester name is
+//     only a tie-breaker: a certificate that is the only one matching every
+//     other discriminator is adopted without comparing it, and among several
+//     the one whose RequesterName this identity names is adopted when it is
+//     the only one (see identifies).
 type orphanRecoveryIdentity struct {
 	// candidates holds lowercased acceptable RequesterName values. For
 	// Kerberos they include the principal's other name forms (see
 	// kerberosRequesterNameForms). An empty slice means this provider's own
 	// identity could not be determined (e.g. Kerberos via a credential cache
-	// without a username, or a future auth type without a username/client ID).
+	// without a username, or a future auth type without a username/client ID):
+	// the requester name then excludes nothing and chooses nothing.
 	candidates []string
+
+	// recordedNameUnknown is true when this provider cannot derive, from its
+	// own configuration, the name Command records as the requester of its
+	// requests. With OAuth, Command can record the identity provider's
+	// service account for the client instead of the client ID; with Kerberos
+	// the qualified forms need the realm. The zero value (false) is the
+	// basic-authentication case: the configured username is what Command
+	// records, so a candidate recorded under another name is excluded.
+	recordedNameUnknown bool
 
 	// permanentlyUnavailable is true when candidates is empty AND that
 	// emptiness is a KNOWN, structural property of the configured auth mode
@@ -2329,7 +2351,7 @@ type orphanRecoveryIdentity struct {
 	// findOrphanedCertificateMatch treats this as reduced confidence
 	// (tightened freshness window, matching weakSignalPath's treatment)
 	// rather than silently conflating "not populated" with "nothing to
-	// verify" the way matches() does for the ordinary empty-candidates case.
+	// verify" the way excludes() does for the ordinary empty-candidates case.
 	permanentlyUnavailable bool
 }
 
@@ -2368,7 +2390,38 @@ func orphanRecoveryIdentityForClient(client *api.Client) orphanRecoveryIdentity 
 	// happened to be configured for THIS request.
 	permanentlyUnavailable := len(candidates) == 0 &&
 		strings.EqualFold(cfg.AuthType, "kerberos") && cfg.KerberosCCache != ""
-	return orphanRecoveryIdentity{candidates: candidates, permanentlyUnavailable: permanentlyUnavailable}
+
+	// Whether the name Command records is one this provider can derive (see
+	// recordedNameUnknown). An unset AuthType is inferred from the credentials
+	// the way keyfactor-auth-client-go's Server.GetAuthType does, without
+	// calling it (it writes the AuthType back into the shared config).
+	authType := strings.ToLower(cfg.AuthType)
+	if authType == "" {
+		switch {
+		case cfg.ClientID != "" || cfg.AccessToken != "" || cfg.ExternalTokenSource != nil:
+			authType = "oauth"
+		case cfg.KerberosRealm != "" || cfg.KerberosKeytab != "" || cfg.KerberosCCache != "":
+			authType = "kerberos"
+		default:
+			authType = "basic"
+		}
+	}
+	var recordedNameUnknown bool
+	switch authType {
+	case "basic":
+		recordedNameUnknown = false
+	case "kerberos":
+		// The realm is known when kerberos_realm is set or the username carries one (user@REALM).
+		recordedNameUnknown = cfg.Username == "" || (cfg.KerberosRealm == "" && !strings.Contains(cfg.Username, "@"))
+	default:
+		// OAuth (client credentials or an access token), and any auth type this code does not know.
+		recordedNameUnknown = true
+	}
+	return orphanRecoveryIdentity{
+		candidates:             candidates,
+		recordedNameUnknown:    recordedNameUnknown,
+		permanentlyUnavailable: permanentlyUnavailable,
+	}
 }
 
 // kerberosRequesterNameForms returns, lowercased, the names under which Command may record the requester of a
@@ -2396,22 +2449,30 @@ func kerberosRequesterNameForms(username, realm string) []string {
 	return forms
 }
 
-// matches reports whether requesterName is consistent with this provider's
-// own identity. If either side has nothing to compare (this provider's
-// identity is unknown, or Command didn't return a RequesterName) the
-// discriminator is not applicable and matches returns true -- there's
-// nothing to verify, not a mismatch.
-func (id orphanRecoveryIdentity) matches(requesterName string) bool {
-	if requesterName == "" || len(id.candidates) == 0 {
-		return true
+// known reports whether this provider's own identity could be determined, so
+// that a requester name can be compared with it at all.
+func (id orphanRecoveryIdentity) known() bool {
+	return len(id.candidates) > 0
+}
+
+// identifies reports whether requesterName is one of the names under which
+// Command may record this provider's own identity, case-insensitively. It is
+// false when this provider's identity is unknown or Command recorded no
+// requester name: nothing is confirmed then.
+func (id orphanRecoveryIdentity) identifies(requesterName string) bool {
+	if requesterName == "" || !id.known() {
+		return false
 	}
-	rn := strings.ToLower(requesterName)
-	for _, c := range id.candidates {
-		if c == rn {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(id.candidates, strings.ToLower(requesterName))
+}
+
+// excludes reports whether a candidate recorded with requesterName is ruled
+// out: the names Command records for this identity are known
+// (recordedNameUnknown is false) and requesterName is not one of them. An
+// empty requesterName, or an unknown identity, excludes nothing -- there is
+// nothing to compare.
+func (id orphanRecoveryIdentity) excludes(requesterName string) bool {
+	return !id.recordedNameUnknown && requesterName != "" && id.known() && !id.identifies(requesterName)
 }
 
 // parseSubjectDNAttributes performs a lightweight parse of a comma-separated
@@ -2647,6 +2708,13 @@ func orphanRecoveryCAMatches(candidateCA, expectedCA string) bool {
 // IssuedDN can't be parsed): that is treated as "cannot verify" and fails
 // closed, rejecting the candidate.
 //
+// Identity (the requester name) depends on the auth mode (see
+// orphanRecoveryIdentity): where the names Command records are known, a
+// candidate recorded under another name is rejected like any other
+// discriminator mismatch; where they are not, the requester name is compared
+// only to choose between several candidates that match every other
+// discriminator, and a sole match is adopted without comparing it.
+//
 // Honest accounting of the mainstream v25+ enrollment-pattern path: when an
 // enrollment pattern resolves (see enrollPFXV2), Template is deliberately
 // blanked before the request is sent (Command resolves it server-side from
@@ -2661,7 +2729,7 @@ func orphanRecoveryCAMatches(candidateCA, expectedCA string) bool {
 // recoverOrphanedPFXEnrollment): the freshness window is tightened when
 // Template and CertificateAuthority are both empty, and -- when Command's
 // certificate record exposes it (25.1.0+) -- the resolved EnrollmentPatternId
-// for this request is cross-checked against the sole surviving candidate as
+// for this request is cross-checked against the adopted candidate as
 // an extra, out-of-band confirmation.
 //
 // Requester-identity discriminator gap for Kerberos-via-credential-cache:
@@ -2681,16 +2749,12 @@ func orphanRecoveryCAMatches(candidateCA, expectedCA string) bool {
 // permanentlyUnavailable's doc comment for why); this is a documented,
 // deliberate mitigation of a known gap, not a silent one.
 //
-// Residual risk (documented, not eliminated): a concurrent enrollment of the
-// IDENTICAL subject, SANs, template, CA, and requester identity within the
-// same freshness window as the timed-out request would still be
-// indistinguishable from the genuine orphan. This is considered acceptable
-// because it requires the same account to be enrolling the exact same
-// certificate twice, concurrently -- a materially narrower and less likely
-// condition than "any certificate with this CN issued recently", which is
-// what this replaces. That residual window is widest precisely in the
-// pattern-based path described above, which is why it gets the additional
-// mitigations rather than relying on the same margins as the
+// What is adopted, then, is a certificate that satisfies every discriminator
+// above within the freshness window: the requester name takes part where
+// Command records a name the provider knows, and for a CSR the certificate
+// must also carry the CSR's public key (PublicKeyCheck). The pattern-based
+// path described above has the fewest discriminators, which is why it gets
+// the additional checks rather than the same margins as the
 // template/CA-populated path.
 type orphanRecoveryCriteria struct {
 	CommonName           string
@@ -2712,32 +2776,67 @@ type orphanRecoveryCriteria struct {
 	// recoverOrphanedCSREnrollment); a PFX enrollment has no key to compare, because Command generates it. It
 	// ADDS to the other rules and never replaces one. An error means the key could not be checked, which is not
 	// the same as a different key: the candidate is neither adopted nor skipped, and the search fails with
-	// errOrphanSearchFailed (see findOrphanedCertificateMatch).
+	// errOrphanSearchFailed (see selectOrphanedCertificate).
 	PublicKeyCheck func(cert api.GetCertificateResponse) (bool, error)
 }
 
 // weakSignalPath reports whether neither Template nor CertificateAuthority
 // is available as a discriminator for this request -- the mainstream v25+
 // enrollment-pattern path (see orphanRecoveryCriteria doc comment). This
-// governs which findOrphanedCertificateMatch/recoverOrphanedPFXEnrollment
+// governs which selectOrphanedCertificate/recoverOrphanedPFXEnrollment
 // mitigations apply.
 func (c orphanRecoveryCriteria) weakSignalPath() bool {
 	return c.Template == "" && c.CertificateAuthority == ""
 }
 
-// findOrphanedCertificateMatch narrows a set of search results (already
-// filtered server-side by CN, and paginated to completion -- see
-// searchCertificatesForOrphanRecovery) down to the single certificate that is
-// plausibly the one this Create attempted to enroll before timing out, per
-// criteria (see orphanRecoveryCriteria for the exact matching rules and
-// documented residual risk).
-//
-// Returns the single match, or an error describing why adoption isn't safe
-// (zero matches, or more than one -- ambiguous, so we refuse to guess).
+// findOrphanedCertificateMatch is selectOrphanedCertificate for a caller that
+// needs only the certificate: it returns the single match, or an error
+// describing why adoption isn't safe (zero matches, or more than one --
+// ambiguous, so we refuse to guess).
 func findOrphanedCertificateMatch(
 	certs []api.GetCertificateResponse,
 	criteria orphanRecoveryCriteria,
 ) (*api.GetCertificateResponse, error) {
+	selection, err := selectOrphanedCertificate(certs, criteria)
+	if err != nil {
+		return nil, err
+	}
+	return selection.Cert, nil
+}
+
+// orphanSelection is the certificate selectOrphanedCertificate chose, and how.
+type orphanSelection struct {
+	Cert *api.GetCertificateResponse
+	// ChosenByRequesterFrom is 0 when Cert was the only certificate matching
+	// every discriminator. Otherwise it is the number of matching certificates
+	// the requester-name tie-breaker chose Cert from.
+	ChosenByRequesterFrom int
+}
+
+// orphanAmbiguityListLimit caps how many matching certificates an ambiguity
+// error lists, so a pathological result set doesn't produce a huge diagnostic.
+const orphanAmbiguityListLimit = 10
+
+// selectOrphanedCertificate narrows a set of search results (already
+// filtered server-side by CN, and paginated to completion -- see
+// searchCertificatesForOrphanRecovery) down to the single certificate that is
+// plausibly the one this Create attempted to enroll before timing out, per
+// criteria (see orphanRecoveryCriteria for the exact matching rules).
+//
+// The requester name takes part as the auth mode allows (see
+// orphanRecoveryIdentity). Where the names Command records are known, a
+// candidate recorded under another name is excluded, like a candidate that
+// fails any other discriminator; if that leaves none, the errOrphanNoMatch
+// error names the requester names it excluded. Where they are not known, the
+// requester name is not compared for a sole candidate, and among several it
+// is the last-resort tie-breaker: exactly one candidate whose RequesterName
+// names this identity (orphanRecoveryIdentity.identifies) is adopted.
+// Several candidates otherwise fail closed with errOrphanAmbiguous, listing
+// their IDs, serial numbers and issue times.
+func selectOrphanedCertificate(
+	certs []api.GetCertificateResponse,
+	criteria orphanRecoveryCriteria,
+) (orphanSelection, error) {
 	skew := enrollmentTimeoutSkew
 	if criteria.weakSignalPath() || criteria.Identity.permanentlyUnavailable {
 		// Template and CertificateAuthority aren't usable discriminators for
@@ -2766,6 +2865,10 @@ func findOrphanedCertificateMatch(
 	// every discriminator below and trip the len(candidates) > 1 "ambiguous"
 	// refusal, spuriously refusing an otherwise-uniquely-recoverable orphan.
 	seenCandidateIds := map[int]bool{}
+	// excluded holds the certificates that matched every other discriminator but were recorded under a requester
+	// name this identity doesn't recognize (orphanRecoveryIdentity.excludes), for the no-match error.
+	var excluded []api.GetCertificateResponse
+	seenExcludedIds := map[int]bool{}
 	for _, cert := range certs {
 		if !strings.EqualFold(cert.IssuedCN, criteria.CommonName) {
 			continue
@@ -2790,7 +2893,11 @@ func findOrphanedCertificateMatch(
 		if !orphanRecoveryCAMatches(cert.CertificateAuthorityName, criteria.CertificateAuthority) {
 			continue
 		}
-		if !criteria.Identity.matches(cert.RequesterName) {
+		if criteria.Identity.excludes(cert.RequesterName) {
+			if !seenExcludedIds[cert.Id] {
+				seenExcludedIds[cert.Id] = true
+				excluded = append(excluded, cert)
+			}
 			continue
 		}
 		if seenCandidateIds[cert.Id] {
@@ -2801,7 +2908,7 @@ func findOrphanedCertificateMatch(
 			if keyErr != nil {
 				// Fail closed: a candidate that matches on everything else but whose key cannot be compared is
 				// neither adopted nor ignored, since ignoring it could let a lesser candidate be adopted.
-				return nil, &orphanSearchError{
+				return orphanSelection{}, &orphanSearchError{
 					kind:  errOrphanSearchFailed,
 					cause: keyErr,
 					msg: fmt.Sprintf(
@@ -2822,31 +2929,126 @@ func findOrphanedCertificateMatch(
 	case 0:
 		// errOrphanNoMatch lets locateOrphanedCertificate tell "nothing yet" (worth searching again) from
 		// the ambiguous case below (never retried).
-		return nil, &orphanSearchError{
-			kind: errOrphanNoMatch,
-			msg: fmt.Sprintf(
-				"no certificate matching the enrollment request (CN '%s', issued on or after %s) was found in "+
-					"Keyfactor Command",
-				criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
-			),
+		msg := fmt.Sprintf(
+			"no certificate matching the enrollment request (CN '%s', issued on or after %s) was found in "+
+				"Keyfactor Command",
+			criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
+		)
+		if len(excluded) > 0 {
+			msg += "; " + describeOrphanRequesterExclusions(excluded, criteria.Identity)
 		}
+		return orphanSelection{}, &orphanSearchError{kind: errOrphanNoMatch, msg: msg}
 	case 1:
-		return &candidates[0], nil
-	default:
-		ids := make([]string, 0, len(candidates))
-		for _, c := range candidates {
-			ids = append(ids, fmt.Sprintf("%d", c.Id))
-		}
-		return nil, &orphanSearchError{
-			kind: errOrphanAmbiguous,
-			msg: fmt.Sprintf(
-				"%d certificates matching the enrollment request (CN '%s', issued on or after %s) were found in "+
-					"Keyfactor Command (ids: %s) -- cannot safely determine which one this Create attempted to enroll",
-				len(candidates), criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
-				strings.Join(ids, ", "),
-			),
+		// The only certificate that matches every discriminator (the requester name included, where this auth
+		// mode compares it).
+		return orphanSelection{Cert: &candidates[0]}, nil
+	}
+
+	// Several candidates. Where the recorded names are unknown, the requester name is the last-resort
+	// tie-breaker, and only a single certificate recorded under this provider's own identity is adopted.
+	named := 0
+	chosen := -1
+	for i := range candidates {
+		if criteria.Identity.identifies(candidates[i].RequesterName) {
+			named++
+			chosen = i
 		}
 	}
+	if criteria.Identity.recordedNameUnknown && named == 1 {
+		return orphanSelection{Cert: &candidates[chosen], ChosenByRequesterFrom: len(candidates)}, nil
+	}
+	var reason string
+	switch {
+	case !criteria.Identity.known():
+		reason = "the provider does not know the requester name Command records for its own identity, so it " +
+			"cannot use the requester name to choose between them"
+	case !criteria.Identity.recordedNameUnknown:
+		reason = fmt.Sprintf(
+			"they all match the requester name as well (recorded under the provider's own identity: %d; with no "+
+				"requester name: %d)", named, len(candidates)-named,
+		)
+	case named == 0:
+		reason = "none of them has a requester name the provider recognizes as its own identity"
+	default:
+		reason = fmt.Sprintf("%d of them have a requester name the provider recognizes as its own identity", named)
+	}
+	return orphanSelection{}, &orphanSearchError{
+		kind: errOrphanAmbiguous,
+		msg: fmt.Sprintf(
+			"%d certificates matching the enrollment request (CN '%s', issued on or after %s) were found in "+
+				"Keyfactor Command (%s) -- cannot safely determine which one this Create attempted to enroll, "+
+				"because %s",
+			len(candidates), criteria.CommonName, criteria.EnrollStartTime.UTC().Format(time.RFC3339),
+			describeOrphanCandidates(candidates), reason,
+		),
+	}
+}
+
+// describeOrphanRequesterExclusions says, for a no-match error, which certificates matched every other
+// discriminator but were excluded for their requester name, under which names Command recorded them, and which
+// names the provider recognizes as its own identity, so that a difference in name form can be seen. At most
+// orphanAmbiguityListLimit certificates are listed.
+func describeOrphanRequesterExclusions(excluded []api.GetCertificateResponse, identity orphanRecoveryIdentity) string {
+	parts := make([]string, 0, min(len(excluded), orphanAmbiguityListLimit)+1)
+	for i, c := range excluded {
+		if i == orphanAmbiguityListLimit {
+			parts = append(parts, fmt.Sprintf("and %d more", len(excluded)-orphanAmbiguityListLimit))
+			break
+		}
+		parts = append(parts, fmt.Sprintf("certificate %d (requester %s)", c.Id, orphanDisplayName(c.RequesterName)))
+	}
+	recognized := make([]string, 0, len(identity.candidates))
+	for _, name := range identity.candidates {
+		recognized = append(recognized, orphanDisplayName(name))
+	}
+	noun, verb := "certificate matches", "is"
+	if len(excluded) > 1 {
+		noun, verb = "certificates match", "are"
+	}
+	return fmt.Sprintf(
+		"%d %s every other rule but %s recorded under a requester name the provider does not recognize as its own "+
+			"identity: %s. The provider recognizes: %s",
+		len(excluded), noun, verb, strings.Join(parts, "; "), strings.Join(recognized, ", "),
+	)
+}
+
+// orphanDisplayName renders a name for a diagnostic: in single quotes, with control characters written as \uXXXX
+// and backslashes left as they are, so that a DOMAIN\user form reads as Command recorded it.
+func orphanDisplayName(name string) string {
+	var b strings.Builder
+	b.WriteByte('\'')
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			fmt.Fprintf(&b, "\\u%04x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	b.WriteByte('\'')
+	return b.String()
+}
+
+// describeOrphanCandidates lists certificates for an ambiguity error by ID, serial number and issue time (the
+// time Command recorded the certificate, its ImportDate: the time the freshness rule compares). It never
+// includes key material. At most orphanAmbiguityListLimit are listed.
+func describeOrphanCandidates(candidates []api.GetCertificateResponse) string {
+	parts := make([]string, 0, min(len(candidates), orphanAmbiguityListLimit)+1)
+	for i, c := range candidates {
+		if i == orphanAmbiguityListLimit {
+			parts = append(parts, fmt.Sprintf("and %d more", len(candidates)-orphanAmbiguityListLimit))
+			break
+		}
+		serial := c.SerialNumber
+		if serial == "" {
+			serial = "unknown"
+		}
+		issued := c.ImportDate
+		if t, err := parseCommandTimestamp(c.ImportDate); err == nil {
+			issued = t.UTC().Format(time.RFC3339)
+		}
+		parts = append(parts, fmt.Sprintf("certificate %d (serial %s, issued %s)", c.Id, serial, issued))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // orphanRecoveryWireFormat maps a PFX-enrollment certificateFormat value to
@@ -2901,7 +3103,7 @@ func formatCertificateSubjectDN(subject *api.CertificateSubject) string {
 // searchCertificatesForOrphanRecovery calls -- distinct from
 // CertificatesCertificateRetrievalResponse, the single-certificate-by-ID GET
 // shape) into the legacy api.GetCertificateResponse shape
-// findOrphanedCertificateMatch's discriminators already operate on. Carries
+// selectOrphanedCertificate's discriminators already operate on. Carries
 // forward every field they read: Id, IssuedCN, IssuedDN, ImportDate,
 // TemplateId, TemplateName, CertificateAuthorityName, RequesterName,
 // SubjectAltNameElements, plus Thumbprint/SerialNumber/IssuerDN/CertRequestId
@@ -2959,7 +3161,7 @@ func sdkCertToLegacyCertificateResponse(c kfv1.CertificatesCertificateRetrievalB
 // avoids tie-breaking ambiguity: a newly-inserted row always sorts after
 // every row already seen by an in-progress page walk, so it can never be
 // inserted "behind" the pagination cursor and shift a previously-returned row
-// forward. findOrphanedCertificateMatch additionally deduplicates by Id as
+// forward. selectOrphanedCertificate additionally deduplicates by Id as
 // defense in depth, in case a duplicate row still appears despite the stable
 // sort (e.g. against a Command version/configuration that doesn't honor
 // SortField for this endpoint).
@@ -3039,7 +3241,7 @@ type orphanRecoveryRequest struct {
 // certificate record (TemplateName) always carries the template's DISPLAY name, while the request -- and the
 // schema's documented, common configuration -- carries the SHORT name. Comparing those two strings directly
 // almost never matches, which silently defeated recovery for the mainstream case. A lookup failure is not
-// fatal: findOrphanedCertificateMatch falls back to a case-insensitive name comparison when no ID could be
+// fatal: selectOrphanedCertificate falls back to a case-insensitive name comparison when no ID could be
 // resolved.
 func newOrphanRecoveryCriteria(
 	ctx context.Context,
@@ -3105,7 +3307,7 @@ func locateOrphanForAdoption(
 	tflog.Debug(ctx, fmt.Sprintf("Searching Keyfactor Command for a possibly-orphaned certificate matching CN '%s'", commonName))
 	// The search is repeated for a bounded time while it finds nothing: Command may still be issuing a
 	// certificate whose enrollment a proxy gave up on (see locateOrphanedCertificate). Every attempt applies
-	// the same findOrphanedCertificateMatch rules.
+	// the same selectOrphanedCertificate rules.
 	match, searchStats, locateErr := locateOrphanedCertificate(ctx, search, criteria, orphanRecoverySearchPolicy)
 	if locateErr != nil {
 		summary := "Could not safely recover from enrollment timeout"
@@ -3126,7 +3328,7 @@ func locateOrphanForAdoption(
 	// orphanRecoveryCriteria), CommonName, freshness, and requester identity
 	// did the narrowing above. If this request resolved a specific enrollment
 	// pattern and Command's certificate record exposes EnrollmentPatternId
-	// (25.1.0+), cross-check it against the sole surviving candidate as an
+	// (25.1.0+), cross-check it against the adopted candidate as an
 	// extra, independent confirmation. An explicit disagreement (both sides
 	// non-zero and different) is rejected outright. A server that doesn't
 	// return the field at all (pre-25.1, or this specific candidate omitted
@@ -3182,15 +3384,40 @@ func locateOrphanForAdoption(
 		}
 	}
 
+	if searchStats.ChosenByRequesterFrom > 0 {
+		// The requester name chose this certificate among several that matched every other discriminator (see
+		// selectOrphanedCertificate). This note says how it was chosen; the caller's own warning reports the
+		// adoption itself.
+		tflog.Warn(
+			ctx, fmt.Sprintf(
+				"Orphan recovery chose certificate %d (CN '%s') by its requester name from %d matching certificates",
+				match.Id, commonName, searchStats.ChosenByRequesterFrom,
+			),
+		)
+		diags.AddWarning(
+			"Chose the recovered certificate by its requester name",
+			fmt.Sprintf(
+				"%d certificates in Keyfactor Command matched this enrollment request (CN '%s') on every other "+
+					"discriminator. Certificate %d is the only one of them whose requester name is one the "+
+					"provider recognizes as its own identity, so it was chosen. With this authentication the "+
+					"requester name is compared only to choose between several matches, because the name Command "+
+					"records is not always one the provider knows: verify the certificate in Keyfactor Command if "+
+					"it is unexpected.",
+				searchStats.ChosenByRequesterFrom, commonName, match.Id,
+			),
+		)
+	}
+
 	return match, diags
 }
 
 // recoverOrphanedPFXEnrollment attempts to recover from a client-side timeout
 // during PFX enrollment by searching Keyfactor Command for a certificate that
 // the timed-out request may have actually created server-side, and if
-// findOrphanedCertificateMatch identifies exactly one certificate matching
+// selectOrphanedCertificate identifies exactly one certificate matching
 // every discriminator available from the original request (see
-// orphanRecoveryCriteria), recovering its key material so the caller can
+// orphanRecoveryCriteria; with several, the requester name may choose one),
+// recovering its key material so the caller can
 // adopt it into state instead of returning an error (which would otherwise
 // cause the next apply to enroll a duplicate certificate).
 //
@@ -3209,9 +3436,13 @@ func locateOrphanForAdoption(
 // request succeeds regardless of what password (if any) was used for the
 // original enrollment; Recover is authorization-gated by the caller's
 // Command RBAC permissions, not by password matching. All of the safety
-// here comes from findOrphanedCertificateMatch's strict, multi-discriminator
+// here comes from selectOrphanedCertificate's strict, multi-discriminator
 // matching having already identified the correct certificate -- not from
 // this password.
+//
+// The diagnostics returned with a recovered certificate hold only warnings
+// (for example the note that the requester name chose it among several
+// matches); the caller reports them with its own adoption warning.
 func recoverOrphanedPFXEnrollment(
 	ctx context.Context,
 	client *api.Client,
@@ -3228,6 +3459,7 @@ func recoverOrphanedPFXEnrollment(
 	if locateDiags.HasError() {
 		return nil, locateDiags
 	}
+	diags.Append(locateDiags...)
 
 	effectiveFmt := orphanRecoveryWireFormat(certificateFormat)
 	tflog.Debug(
@@ -3312,10 +3544,9 @@ func prepareCertificateContextArgs(id, collectionID int, thumbprint, commonName 
 // nil-checks individual *fields* on a response (via nullableStringToTfString
 // etc.) but assumes the top-level response pointer itself is never nil.
 // Without an explicit guard immediately after every Execute() call, an
-// empty-body 2xx response (from a compromised/malicious Command server, a
-// MITM -- this provider supports KEYFACTOR_SKIP_VERIFY -- or a buggy proxy/
-// load balancer) reaches the very next line as a nil pointer dereference:
-// a real, remotely-triggerable panic. Callers should check `resp == nil`
+// empty-body 2xx response (for example from a proxy or load balancer that
+// strips the body) reaches the very next line as a nil pointer dereference,
+// a panic. Callers should check `resp == nil`
 // immediately after the err-check block on every Execute() call whose
 // response is subsequently dereferenced, and append this diagnostic instead
 // of proceeding.
@@ -3508,7 +3739,7 @@ var notFoundAgentPattern = regexp.MustCompile(`(?i)\bagent\b`)
 // confirming this would require reproducing the condition against a live
 // lab. If it turns out to contain "agent", this function would incorrectly
 // treat a genuinely-gone deployment as an unsafe-to-remove agent-missing
-// case -- an unnecessary hard error, not a data-loss or leak risk, so this
+// case -- an unnecessary hard error that loses no data, so this
 // is left as a known gap rather than blocking on live-lab access to close
 // it.
 func isAgentMissingNotFoundError(err error) bool {

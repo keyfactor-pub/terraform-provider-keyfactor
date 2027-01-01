@@ -3236,9 +3236,9 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 	// when serializing the Password field, so a password containing either
 	// character no longer appears as a contiguous substring of the raw
 	// password in the JSON output, and the substring mask misses it --
-	// the same JSON-escaping-bypass class as
+	// the same JSON-escaping case as
 	// redactUpdateStoreFctArgsForLogging in helpers.go. Redacting the value
-	// itself before marshaling closes this class entirely.
+	// itself before marshaling covers every escaped form.
 	tflog.Debug(ctx, "Converting PFXArgs to JSON.")
 	redactedPFXArgs := *PFXArgs
 	redactedPFXArgs.Password = redactedSecretLogPlaceholder
@@ -3286,6 +3286,10 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 			ctx, r.p.client, r.p.sdkClient, orphanCriteria, collectionIdInt, lookupPassword, certificateFormat,
 		)
 		if recovered != nil {
+			// The recovery's own warnings (only warnings come with a recovered
+			// certificate), such as the note that the requester name chose it
+			// among several matches, precede the adoption warning, as for CSR.
+			diags.Append(recoverDiags...)
 			// Surfaced through diagnostics (not just tflog.Warn, which TF_LOG
 			// discards by default) so a normal `terraform apply` shows the
 			// operator that state was bound to a heuristically-matched

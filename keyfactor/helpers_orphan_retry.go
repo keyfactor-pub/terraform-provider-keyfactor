@@ -20,15 +20,13 @@ import (
 //
 // locateOrphanedCertificate therefore repeats the search, with a jittered, growing delay, until it finds the
 // certificate or a time bound passes. The retry changes WHEN the search runs, never WHAT counts as a match:
-// every attempt calls findOrphanedCertificateMatch with the same criteria (identity, subject, SANs, template,
+// every attempt calls selectOrphanedCertificate with the same criteria (identity, subject, SANs, template,
 // CA and the issued-after time taken from the original request's start), so a certificate that fails a safety
 // rule is rejected on every attempt, and an ambiguous result ends the search at once instead of waiting for
 // the ambiguity to resolve itself into something adoptable.
 //
-// Residual risk, widened by this retry and not new: a certificate that satisfies every discriminator but that a
-// different, concurrent enrollment of the identical subject, SANs, template, CA and requester produced is
-// indistinguishable from the orphan (see orphanRecoveryCriteria). The retry lengthens the time during which
-// such a twin can appear by up to orphanSearchBound.
+// The retry lengthens the time during which a certificate that satisfies every discriminator can appear by up
+// to orphanSearchBound; what counts as a match is described in orphanRecoveryCriteria.
 
 const (
 	// orphanSearchBound is how long, counted from the first search, the search is repeated while it finds
@@ -185,6 +183,9 @@ func (p orphanSearchPolicy) delayAfter(attempt int) time.Duration {
 type orphanSearchStats struct {
 	Attempts int
 	Elapsed  time.Duration
+	// ChosenByRequesterFrom is set when the certificate returned was chosen by the requester-name tie-breaker:
+	// the number of matching certificates it was chosen from (see orphanSelection). It is 0 otherwise.
+	ChosenByRequesterFrom int
 }
 
 func (s orphanSearchStats) describe(reason string) string {
@@ -237,16 +238,18 @@ func locateOrphanedCertificate(
 			}
 			retryable = isTimeoutShapedError(searchErr)
 		} else {
-			match, matchErr := findOrphanedCertificateMatch(certs, criteria)
+			selection, matchErr := selectOrphanedCertificate(certs, criteria)
 			if matchErr == nil {
 				stats.Elapsed = policy.now().Sub(start)
+				stats.ChosenByRequesterFrom = selection.ChosenByRequesterFrom
 				tflog.Info(
 					ctx, "Orphan recovery search found a matching certificate", map[string]interface{}{
-						"attempt":         stats.Attempts,
-						"elapsed_seconds": stats.Elapsed.Seconds(),
+						"attempt":                  stats.Attempts,
+						"elapsed_seconds":          stats.Elapsed.Seconds(),
+						"chosen_by_requester_from": stats.ChosenByRequesterFrom,
 					},
 				)
-				return match, stats, nil
+				return selection.Cert, stats, nil
 			}
 			attemptErr = matchErr
 			// A candidate whose key could not be checked because of a timeout is worth another attempt, like a

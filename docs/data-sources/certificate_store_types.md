@@ -69,7 +69,7 @@ Read-Only:
 - `name` (String) Display name.
 - `password_entry_supported` (Boolean) Whether per-entry passwords are supported.
 - `password_store_required` (Boolean) Whether a store-level password is required.
-- `password_style` (String) Password style.
+- `password_style` (String) The store type's password style, as Command returns it in the store type's password options (`PasswordOptions.Style`): `Default` or `Custom`. Empty when Command returns no password options.
 - `power_shell` (Boolean) Whether the store type uses PowerShell.
 - `private_key_allowed` (String) Whether private keys are allowed.
 - `properties` (List of Object) Custom property definitions for certificate stores of this type (the store-level settings configured on each store). Fields: `name` (property name, the key used in a store's properties), `display_name` (name shown in the Keyfactor Command UI), `type` (data type, for example `String`, `Bool`, `Secret` or `MultipleChoice`), `depends_on` (name of the property this one depends on), `default_value` (default value; for a `MultipleChoice` property this holds the comma-separated choices) and `required` (whether a value is required). String fields are empty when Command returns no value. (see [below for nested schema](#nestedatt--store_types--properties))

@@ -61,7 +61,7 @@ output "properties" {
 - `name` (String) Display name of the certificate store type.
 - `password_entry_supported` (Boolean) Whether per-entry passwords are supported.
 - `password_store_required` (Boolean) Whether a store-level password is required.
-- `password_style` (String) Password style.
+- `password_style` (String) The store type's password style, as Command returns it in the store type's password options (`PasswordOptions.Style`): `Default` or `Custom`. Empty when Command returns no password options.
 - `power_shell` (Boolean) Whether the store type uses PowerShell.
 - `private_key_allowed` (String) Whether private keys are allowed: Forbidden, Optional, or Required.
 - `properties` (Attributes List) Property definitions for stores of this type. (see [below for nested schema](#nestedatt--properties))

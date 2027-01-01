@@ -706,7 +706,7 @@ func checkFormatFields(format string, hasPrivateKey bool, originalID *string) re
 		}
 		// private_key must be null for binary formats : the key is embedded in the blob.
 		// Regression: post-import recovery block was overwriting the null set by the
-		// format-change block, causing private_key to leak into state for PFX/JKS/ZIP.
+		// format-change block, putting private_key in state for PFX/JKS/ZIP.
 		checks = append(checks, resource.TestCheckNoResourceAttr(res, "private_key"))
 		checks = append(checks, resource.TestCheckNoResourceAttr(res, "jks"))
 		checks = append(checks, resource.TestCheckNoResourceAttr(res, "zip"))

@@ -15,14 +15,15 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Unit tests : OAuth access_token propagation regression (v2.8.0 fix)
+// Unit tests : OAuth access_token propagation
 // ---------------------------------------------------------------------------
 
 // TestUnitOAuthAccessTokenPropagation verifies that AccessToken, Audience, and
 // Scopes from auth_providers.Server propagate correctly into CommandConfigOauth.
-// This is a compilation + correctness regression test for the v2.8.0 bug where
-// buildHttpClientV2 silently dropped these three fields from the struct literal.
-// If the fields are ever removed from either struct, this test fails to compile.
+// It mirrors the struct literal buildHttpClientV2 builds, so it checks both
+// that the three fields are copied and, at compile time, that they still
+// exist: if they are ever removed from either struct, this test fails to
+// compile.
 func TestUnitOAuthAccessTokenPropagation(t *testing.T) {
 	srv := &auth_providers.Server{
 		Host:        "test.example.com",
@@ -55,7 +56,7 @@ func TestUnitOAuthAccessTokenPropagation(t *testing.T) {
 		Scopes:            srv.Scopes,
 	}
 
-	// Verify the three fields that were missing in the v2.8.0 regression
+	// Verify the three fields are copied
 	if oauthCfg.AccessToken != "tok-abc-provider-level" {
 		t.Errorf("CommandConfigOauth.AccessToken = %q, want %q", oauthCfg.AccessToken, "tok-abc-provider-level")
 	}

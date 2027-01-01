@@ -660,11 +660,10 @@ func tfSetToInt32Slice(ctx context.Context, s types.Set) []int32 {
 // This matches the rest of the codebase's established convention for
 // logging user/server-controlled strings -- see e.g.
 // resource_keyfactor_certificate_authority.go's and resource_keyfactor_
-// security_identity.go's %q-escaped log lines -- and closes the CWE-117
-// log-injection shape this file's audit-log diffs previously left open: an
-// embedded "\n" in, say, an associated_role_names entry or a certificate
-// collection query would otherwise forge a second, visually-separate log
-// line under this repo's TF_LOG=DEBUG plaintext logging path.
+// security_identity.go's %q-escaped log lines -- so that an embedded "\n" in,
+// say, an associated_role_names entry or a certificate collection query is
+// written as \n and each audit-log entry stays on one line in TF_LOG=DEBUG
+// output.
 func tfBoolLogString(v types.Bool) string {
 	if v.Unknown {
 		return "(unknown)"
@@ -771,8 +770,8 @@ func tfSetLogString(ctx context.Context, s types.Set) string {
 // enrollmentFieldListLogString) that differed only in their per-entry
 // formatting. Callers are still responsible for %q-escaping any
 // user/server-controlled string content in formatEntry (via
-// tfStringLogString etc.) for the same CWE-117 log-injection reason those
-// helpers exist.
+// tfStringLogString etc.), so that control characters are escaped as in
+// those helpers.
 func genericListLogString[T any](items []T, formatEntry func(T) string) string {
 	if items == nil {
 		return "(null)"
@@ -787,8 +786,8 @@ func genericListLogString[T any](items []T, formatEntry func(T) string) string {
 // algorithmListLogString renders a []EnrollmentPatternResourceAlgorithm (the
 // raw Go slice type backing policies.primary_key_algorithms/alternative_key_
 // algorithms -- see EnrollmentPatternResourcePolicy) for audit-log lines,
-// %q-escaping name/bit_lengths/curves via tfStringLogString/tfListLogString
-// for the same CWE-117 reason those helpers exist.
+// %q-escaping name/bit_lengths/curves via tfStringLogString/tfListLogString,
+// as those helpers do.
 func algorithmListLogString(ctx context.Context, algos []EnrollmentPatternResourceAlgorithm) string {
 	return genericListLogString(algos, func(a EnrollmentPatternResourceAlgorithm) string {
 		return fmt.Sprintf(
@@ -1065,15 +1064,11 @@ func enrollmentPatternOwnerRoleNameChange(prior, actual *EnrollmentPatternResour
 // policies.default_certificate_owner_role_name is deliberately excluded
 // from that pre-PUT comparison (see enrollmentPatternPolicyRelevantFieldChanges's
 // doc comment) because the resolved name is only known from the PUT
-// response itself. That leaves an asymmetry: on a PUT failure, the sibling
-// id field always has an audit line, but the name field has none at all --
-// an auditor reconstructing a failed ownership-role change sees the raw id
-// attempt with no human-readable name context, which becomes unrecoverable
-// if the role is later renamed or deleted. This function closes that gap
-// with a deliberately limited substitute: it cannot report the attempted
-// NEW name (unresolvable without a successful PUT response), but it can
-// still report that a change was attempted at all, and the OLD name for
-// context, by comparing `prior`'s and `planned`'s
+// response itself. On a PUT failure this function logs a deliberately
+// limited line for the name field: it cannot report the attempted NEW name
+// (unresolvable without a successful PUT response), but it reports that a
+// change was attempted, and the OLD name for context, by comparing
+// `prior`'s and `planned`'s
 // DefaultCertificateOwnerRoleId (the same signal
 // enrollmentPatternPolicyRelevantFieldChanges already trusts pre-PUT for the
 // id field).
@@ -1150,12 +1145,10 @@ func enrollmentPatternOwnerRoleNameChangeAttemptedOnFailure(prior, planned *Enro
 // diffing against a synthetic zero-value KeyfactorEnrollmentPatternState
 // would render misleading "old" values (e.g. a Go zero-value types.Int64{}
 // prints as "0" via tfInt64LogString, not "(null)", since it isn't actually
-// flagged Null). Previously Create() logged nothing beyond the bare numeric
-// ID (see the tflog call below in Create()), leaving an asymmetric audit
-// trail: full field detail for every Update(), none for the initial grant
-// of enrollment/CA access -- a gap a SOC2 auditor reconstructing "who was
-// granted access to what, and when" would flag. Pure function so it can be
-// unit tested directly, matching
+// flagged Null). Create() logs these fields alongside the new pattern's ID
+// (see the tflog call in Create()), so the log has the same field detail for
+// a pattern's creation as Update() logs for each change. Pure function so it
+// can be unit tested directly, matching
 // enrollmentPatternPolicyRelevantFieldChanges.
 func enrollmentPatternCreationAuditFields(
 	ctx context.Context,
@@ -1453,24 +1446,17 @@ func enrollmentPatternPolicyResponseToState(p *v1.EnrollmentPatternsEnrollmentPa
 	return pol
 }
 
-// alwaysUnknownModifier (removed) used to plan
-// force_template_default as Unknown so Core would tolerate the always-Null
-// final state every CRUD path forced it to. That papered over the real
-// problem instead of fixing it: a declared `force_template_default = true`
-// is a perfectly legitimate, KNOWN config value, and Core rejects an
-// Unknown planned value over a known non-null config value on an
-// Optional+Computed attribute outright ("planned value
-// cty.UnknownVal(cty.Bool) does not match config value cty.True") -- the
-// same inconsistency this modifier was trying to avoid, just moved earlier
-// (at plan time instead of apply time). force_template_default is now
-// declared plain Optional (no Computed, no plan modifier at all -- see its
-// schema attribute above): a non-Computed attribute's planned value is
-// always exactly the declared config value, and every CRUD path below now
-// writes that SAME value into the final state (Create()/Update()'s
-// `newState.ForceTemplateDefault = plan.ForceTemplateDefault`; Read()'s
-// state-preserving assignment, since Command never returns this field),
-// so the planned and applied values can never disagree, in any case,
-// without needing an Unknown plan at all.
+// force_template_default is declared plain Optional (no Computed, no plan
+// modifier at all -- see its schema attribute above): a non-Computed
+// attribute's planned value is always exactly the declared config value, and
+// every CRUD path below writes that SAME value into the final state
+// (Create()/Update()'s `newState.ForceTemplateDefault = plan.ForceTemplateDefault`;
+// Read()'s state-preserving assignment, since Command never returns this
+// field), so the planned and applied values always agree. It is never
+// planned as Unknown: a declared `force_template_default = true` is a KNOWN
+// config value, and Core rejects an Unknown planned value over a known
+// non-null config value on an Optional+Computed attribute ("planned value
+// cty.UnknownVal(cty.Bool) does not match config value cty.True").
 
 // followsDriverModifier resolves a read-only, server-derived attribute's
 // plan the way tfsdk.UseStateForUnknown would (prior state value carried

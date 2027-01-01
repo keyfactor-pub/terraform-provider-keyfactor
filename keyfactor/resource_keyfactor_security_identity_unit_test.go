@@ -15,15 +15,15 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// TestUnitSecurityIdentityRolesDeclared is a regression test for the bug where
-// Update() always ran setIdentityRole (a full-replace sync of the identity's
-// role assignments), even when the roles attribute was simply omitted from
-// config (Null). That conflated "roles undeclared" with "roles explicitly
-// emptied" and stripped every real role assignment on any unrelated Update.
+// TestUnitSecurityIdentityRolesDeclared checks that Update() runs
+// setIdentityRole (a full-replace sync of the identity's role assignments)
+// only when the roles attribute is declared, so "roles undeclared" (Null) is
+// not treated as "roles explicitly emptied".
 //
-// roles is Optional (not Computed): a Null value means preserve existing
-// assignments (do not sync), while a non-null value : including an explicit
-// empty list : is a full-replace instruction (an empty list clears all roles).
+// identityRolesDeclared reads the config: a Null roles value means preserve
+// existing assignments (do not sync), while a non-null value : including an
+// explicit empty list : is a full-replace instruction (an empty list clears
+// all roles).
 func TestUnitSecurityIdentityRolesDeclared(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -67,13 +67,10 @@ func TestUnitSecurityIdentityRolesDeclared(t *testing.T) {
 	}
 }
 
-// TestUnitSecurityIdentityRead_DetectsOutOfBandRoleDrift is a regression test
-// for Read() rebuilding the `roles` state by re-validating the identity's
-// PRIOR state (state.Roles.Elems) instead of using the freshly-fetched
-// identity.Roles from the GetSecurityIdentities() response. That meant real
-// server-side role drift (someone changed roles out-of-band, outside
-// Terraform) was never detected : Read() just echoed back whatever was
-// already in state.
+// TestUnitSecurityIdentityRead_DetectsOutOfBandRoleDrift checks that Read()
+// rebuilds the `roles` state from the freshly-fetched identity.Roles in the
+// GetSecurityIdentities() response, not from the identity's PRIOR state
+// (state.Roles.Elems), so roles changed outside Terraform show up as drift.
 //
 // This test mocks GetSecurityIdentities() to return an identity whose roles
 // (["RoleB"]) differ from prior state (["RoleA"]), and asserts Read() writes
@@ -156,37 +153,33 @@ func TestUnitSecurityIdentityRead_DetectsOutOfBandRoleDrift(t *testing.T) {
 	assert.Equal(t, []string{"RoleB"}, roles, "Read() must reflect the freshly-fetched server roles, not the stale prior-state roles")
 }
 
-// TestUnitSecurityIdentitySchema_RolesIsComputedWithUseStateForUnknown is a
-// regression test for "Provider produced inconsistent result after apply:
-// .roles: was null, but now cty.ListVal(...)".
+// TestUnitSecurityIdentitySchema_RolesIsComputedWithUseStateForUnknown checks
+// that roles is Optional+Computed with a UseStateForUnknown plan modifier, so
+// Core resolves the omitted-roles case to "carry forward the prior state
+// value" instead of "plan Null."
 //
-// roles was Optional but NOT Computed. Update() (see identityRolesDeclared)
-// deliberately writes state.Roles (a concrete, non-null list) into the result
-// whenever the config omits roles, to preserve the identity's existing role
-// assignments across an unrelated Update. But for a non-Computed attribute,
-// Terraform Core computes the practitioner-facing plan directly from config:
-// omitted config -> planned value is Null, full stop, with no path for a
-// provider-side plan modifier to intervene. When Update() then returned a
-// non-null Roles, Core saw the final value diverge from what it planned and
-// aborted the apply with "inconsistent result after apply" on any identity
-// that already had roles assigned.
+// Update() (see identityRolesDeclared) deliberately writes state.Roles (a
+// concrete, non-null list) into the result whenever the config omits roles,
+// to preserve the identity's existing role assignments across an unrelated
+// Update. For a non-Computed attribute, Terraform Core computes the
+// practitioner-facing plan directly from config: omitted config -> planned
+// value is Null, with no path for a provider-side plan modifier to
+// intervene, and a non-null returned Roles would fail the apply with
+// "Provider produced inconsistent result after apply: .roles: was null, but
+// now cty.ListVal(...)".
 //
-// Why this shipped: this repo's TestUnit* harness (see
+// This repo's TestUnit* harness (see
 // TestUnitSecurityIdentityRead_DetectsOutOfBandRoleDrift above) calls
 // resourceSecurityIdentity's methods directly via hand-built tfsdk.Plan/
 // tfsdk.State values -- it never drives a real Terraform Core plan/apply
 // cycle (that would require github.com/hashicorp/terraform-plugin-testing,
 // which is not a dependency of this module and is blocked on this repo's
-// terraform-plugin-framework v0.10.0 pin). Because of that, Update()'s
-// returned value looked entirely correct in isolation (it does preserve the
-// right roles) -- the defect is only visible one layer up, in how Terraform
-// Core reconciles the schema-declared plan against that returned value. The
-// strongest regression test achievable without a full Core harness is
-// asserting the schema fix directly, mirroring
+// terraform-plugin-framework v0.10.0 pin). Update()'s returned value looks
+// correct in isolation; the schema shape matters one layer up, in how
+// Terraform Core reconciles the schema-declared plan against that returned
+// value. So this test asserts the schema directly, mirroring
 // TestUnitTemplateSchema_V25CleanupFieldsUseStateForUnknown's approach for
-// the same bug class on a different resource: roles must be Optional+Computed
-// with a UseStateForUnknown plan modifier, so Core resolves the omitted-roles
-// case to "carry forward the prior state value" instead of "plan Null."
+// the same bug class on a different resource.
 func TestUnitSecurityIdentitySchema_RolesIsComputedWithUseStateForUnknown(t *testing.T) {
 	ctx := context.Background()
 
@@ -405,9 +398,8 @@ func TestUnitSecurityIdentityReadKeepsDeclaredRoleSpelling(t *testing.T) {
 	)
 }
 
-// TestUnitSecurityIdentityReadNumericIdMatchesServerRole is a companion
-// regression test for F173-2: prior state may declare a role by its numeric
-// Command role ID rather than name (the roles attribute schema description
+// TestUnitSecurityIdentityReadNumericIdMatchesServerRole covers a role
+// declared in prior state by its numeric Command role ID rather than name (the roles attribute schema description
 // documents both forms are accepted). Read() must recognize that
 // declaration as the same role when the server reports it by name, and
 // preserve the declared numeric-ID form rather than rewriting it to the
@@ -489,14 +481,9 @@ func TestUnitSecurityIdentityReadNumericIdMatchesServerRole(t *testing.T) {
 	)
 }
 
-// TestUnitSecurityIdentityResource_UpdateFailsOnRoleLookupError is a
-// regression test for Update() treating a role lookup error (or a (nil, nil)
-// "not found" GetSecurityRole response) as a Warning-and-continue: dropping
-// the unresolvable role from validRolesInterface let setIdentityRole's
-// full-replace sync run anyway, actively REVOKING the identity's existing
-// membership in that role while the apply exited 0 and state recorded the
-// full plan.Roles as assigned -- a silent access change contradicting the
-// executed action.
+// TestUnitSecurityIdentityResource_UpdateFailsOnRoleLookupError checks that
+// Update() fails, with nothing changed, when a declared role's lookup errors
+// or finds no role (a (nil, nil) GetSecurityRole response).
 //
 // This drives Update() end-to-end against a mock Command server whose role
 // name lookup (GET /Security/Roles?pq.queryString=...) fails with HTTP 500,
@@ -570,19 +557,16 @@ func TestUnitSecurityIdentityResource_UpdateFailsOnRoleLookupError(t *testing.T)
 	r.Update(ctx, req, resp)
 
 	assert.True(t, resp.Diagnostics.HasError(),
-		"Update() must fail the apply when a declared role's lookup errors, not silently drop the role and proceed with a partial role sync")
+		"Update() must fail the apply when a declared role's lookup errors, before any role sync runs")
 	assert.False(t, mutationCalled,
-		"Update() must not call setIdentityRole (any role add/remove) when a declared role's lookup failed -- doing so would revoke the identity's existing role membership under a state record that claims success")
+		"Update() must not call setIdentityRole (any role add/remove) when a declared role's lookup failed -- the apply fails with nothing mutated")
 }
 
 // TestUnitSecurityIdentityResource_UpdateRoleLookupPreservesSpaces is a
-// regression test for the `[^\w]` sanitizer applied to role.String() (the
-// framework's %q-quoted representation) before the role name lookup: for a
-// role name containing a space or hyphen (e.g. "Power Users"), the sanitizer
-// stripped more than just the surrounding quotes, mangling the lookup to
-// "PowerUsers" -- a role that doesn't exist. That caused a (nil, nil)
-// "not found" response and, pre-fix, silently dropped the role and revoked
-// the identity's real membership in "Power Users" on every apply.
+// regression test: the role name lookup uses the role's raw value, not a
+// `[^\w]`-sanitized role.String() (the framework's %q-quoted form), so a role
+// name containing a space or hyphen (e.g. "Power Users") is looked up as
+// itself, not as "PowerUsers" -- a role that doesn't exist.
 //
 // This drives Update() end-to-end and captures the actual HTTP query string
 // GetSecurityRole issues, asserting the role name reaches the server
@@ -680,57 +664,47 @@ func TestUnitSecurityIdentityResource_UpdateRoleLookupPreservesSpaces(t *testing
 
 	assert.Equal(
 		t, `name -eq "Power Users"`, capturedQuery,
-		"the role lookup query must carry the role name's raw value, unmangled by the old `[^\\w]` sanitizer over role.String() which stripped spaces (and would have looked up \"PowerUsers\" instead)",
+		"the role lookup query must carry the role name's raw value, spaces included (\"Power Users\", not \"PowerUsers\")",
 	)
 }
 
-// TestUnitRoleLookupLogMessageEscapesControlCharacters is a regression test
-// for a CWE-117 (log injection) finding: the tflog.Debug message logged
-// before looking up a declared `roles` entry used to be built with
-// `fmt.Sprintf("Looking up role %v in Keyfactor", roleStr)`. roleStr is a
-// declared config value, and %v does no escaping of embedded control
-// characters -- hclog's plain-text writer emits the resulting message
-// verbatim -- so a role string containing an embedded "\r\n" could forge
-// what looks like a second, fake log line under TF_LOG=DEBUG/TRACE.
-// Previously, the logged value was always the framework's %q-quoted
-// role.String() form, which escapes exactly this.
+// TestUnitRoleLookupLogMessageEscapesControlCharacters is a regression test:
+// the tflog.Debug message logged before looking up a declared `roles` entry
+// quotes the role string with %q. roleStr is a declared config value and
+// hclog's text writer emits the message verbatim, so %q keeps a role string
+// that contains an embedded "\r\n" on one log line under TF_LOG=DEBUG/TRACE,
+// the same form as the framework's %q-quoted role.String().
 //
 // roleLookupLogMessage is the extracted helper both Update()'s and Create()'s
-// role-lookup loops now call, using %q instead of %v. This drives the actual
+// role-lookup loops call, using %q. This drives the actual
 // helper (not a reimplementation of the format string) with a role string
 // containing an embedded CRLF sequence and asserts the result is a single,
 // escaped line: no raw "\r" or "\n" byte reaches the message, and the
 // original control characters are recoverable only via their escaped (%q)
 // form.
 func TestUnitRoleLookupLogMessageEscapesControlCharacters(t *testing.T) {
-	const injected = "Administrators\r\nlevel=error msg=\"fake injected log line\""
+	const multiLine = "Administrators\r\nsecond \"line\""
 
-	got := roleLookupLogMessage(injected)
+	got := roleLookupLogMessage(multiLine)
 
-	assert.NotContains(t, got, "\r", "the log message must not contain a raw carriage return -- an unescaped CR/LF could be used to forge a fake log line")
-	assert.NotContains(t, got, "\n", "the log message must not contain a raw newline -- an unescaped CR/LF could be used to forge a fake log line")
+	assert.NotContains(t, got, "\r", "the log message must not contain a raw carriage return -- it must stay on one line, with CR/LF written as escapes")
+	assert.NotContains(t, got, "\n", "the log message must not contain a raw newline -- it must stay on one line, with CR/LF written as escapes")
 	assert.Equal(
-		t, `Looking up role "Administrators\r\nlevel=error msg=\"fake injected log line\"" in Keyfactor`, got,
+		t, `Looking up role "Administrators\r\nsecond \"line\"" in Keyfactor`, got,
 		"roleLookupLogMessage must %q-quote roleStr so embedded control characters are escaped, not interpolate it raw via %v/%s",
 	)
 }
 
-// TestUnitRoleIdToInt is a regression test for setIdentityRole's role-ID type
-// switch, which blindly asserted every non-int role identifier to int via a
-// `case string, interface{}: roleId = role.(int)` catch-all. Since
-// api.GetSecurityRoleResponse.Id (github.com/Keyfactor/keyfactor-go-client/v3
-// /api/security_models.go) is declared as float64 -- both the by-name and
-// by-ID GetSecurityRole lookup branches populate it that way -- every role ID
-// Create()/Update() appended to validRolesInterface was actually a float64,
-// never an int. The old switch's `interface{}` case matched float64 and then
-// panicked on the hard `.(int)` assertion, meaning ANY successful role
-// resolution during a real Create or Update would crash `terraform apply`
-// (see TestUnitSecurityIdentityResource_UpdateRoleLookupPreservesSpaces
-// below, which reproduces this end-to-end).
-//
-// roleIdToInt replaces that switch: it accepts int (defensive) and float64
-// (the real-world case), and returns an error -- never panics -- for any
-// other type.
+// TestUnitRoleIdToInt checks roleIdToInt, which setIdentityRole uses to
+// convert each role ID in validRolesInterface. api.GetSecurityRoleResponse.Id
+// (github.com/Keyfactor/keyfactor-go-client/v3/api/security_models.go) is
+// declared as float64 -- both the by-name and by-ID GetSecurityRole lookup
+// branches populate it that way -- so every role ID Create()/Update() appends
+// to validRolesInterface is a float64, never an int. roleIdToInt accepts int
+// (defensive) and float64 (the real-world case), and returns an error --
+// never panics -- for any other type (see
+// TestUnitSecurityIdentityResource_UpdateRoleLookupPreservesSpaces below,
+// which resolves a role end-to-end).
 func TestUnitRoleIdToInt(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -869,18 +843,10 @@ func TestUnitSecurityIdentityReadSurfacesRealDrift(t *testing.T) {
 }
 
 // TestUnitSecurityIdentityResource_CreateFailsOnRoleLookupError is a
-// regression test for Create() treating a role lookup error (or a (nil, nil)
-// "not found" GetSecurityRole response) as an AddWarning-and-continue: the
-// unresolvable role was silently dropped from validRolesInterface (so
-// setIdentityRole, when called, never actually granted it), yet the separate
-// `validRoles` bookkeeping list this dropping fed into was never even used --
-// the final state write used the full, undropped `plan.Roles` regardless, so
-// state (and a green `terraform apply`) claimed every declared role was
-// granted even when one silently wasn't.
-//
-// The fix makes Create() fail-fast on any role lookup error or not-found for a
-// declared role, exactly mirroring Update()'s fix -- AddError instead
-// of AddWarning, and return before ever calling setIdentityRole. Unlike
+// regression test: Create() treats a role lookup error (or a (nil, nil)
+// "not found" GetSecurityRole response) for a declared role as an error --
+// AddError, and return before ever calling setIdentityRole -- as Update()
+// does, so state never lists a declared role that was not added. Unlike
 // Update(), the identity has ALREADY been created on Keyfactor by the time
 // the role loop runs, so this test also asserts the resulting state: the
 // already-created identity must still be persisted (tracked, not orphaned
@@ -948,7 +914,7 @@ func TestUnitSecurityIdentityResource_CreateFailsOnRoleLookupError(t *testing.T)
 
 	assert.True(
 		t, resp.Diagnostics.HasError(),
-		"Create() must fail the apply when a declared role's lookup errors, not silently drop the role via AddWarning and report success",
+		"Create() must fail the apply when a declared role's lookup errors, not report success with the role left out",
 	)
 	assert.False(
 		t, mutationCalled,
@@ -1067,19 +1033,15 @@ func TestUnitSecurityIdentityResource_UpdateFailsWhenNumericRoleMatchesNeitherId
 }
 
 // TestUnitSecurityIdentityResource_ResolveDeclaredSecurityRoleIdPathResolvesWithWarning
-// is a regression test for the ID-first design: a declared numeric string
+// checks the ID-first design: a declared numeric string
 // (e.g. "7") is tried via the ID-path lookup (GET /Security/Roles/{id})
 // FIRST -- a parseable-int string is more likely intended as a role ID than
 // a literal role name, and the schema has always documented "role IDs" as an
 // accepted form. When that ID lookup resolves a real role,
 // resolveDeclaredSecurityRole must return it AND unconditionally emit a
-// warning diagnostic -- this is the specific, previously-impossible outcome
-// this change enables: a declared numeric string that used to always fail to
-// resolve (every prior release only ever looked up roles by name) can now
-// silently start granting a real, possibly highly-privileged role on nothing
-// more than a routine provider upgrade, purely because Command happens to
-// have a role with that literal numeric ID. The warning surfaces that in
-// `terraform plan`/`apply` output.
+// warning diagnostic: a declared numeric string resolves to the role with
+// that ID, purely because Command has a role with that literal numeric ID.
+// The warning surfaces that in `terraform plan`/`apply` output.
 //
 // This drives resolveDeclaredSecurityRole directly against a mock server
 // that never registers the name-query endpoint at all: if a regression
@@ -1112,7 +1074,7 @@ func TestUnitSecurityIdentityResource_ResolveDeclaredSecurityRoleIdPathResolvesW
 		"resolveDeclaredSecurityRole must resolve to the role's real ID (7) via the ID-path lookup")
 
 	if !assert.Len(t, diags.Warnings(), 1,
-		"resolving via the ID-path lookup must always emit exactly one warning diagnostic, since it can silently grant a role an existing customer's config previously never resolved") {
+		"resolving via the ID-path lookup must always emit exactly one warning diagnostic, so that resolving a numeric `roles` entry as a role ID is always reported") {
 		return
 	}
 	warning := diags.Warnings()[0]
@@ -1123,16 +1085,14 @@ func TestUnitSecurityIdentityResource_ResolveDeclaredSecurityRoleIdPathResolvesW
 }
 
 // TestUnitSecurityIdentityResource_ResolveDeclaredSecurityRoleNumericNameFallbackNoWarning
-// is a regression test for the one pre-existing case the ID-first design
-// must not regress: a security role whose display Name is itself a purely
-// numeric string (e.g. a role literally named "123") resolved correctly by
-// name before any numeric-ID resolution existed. Since the ID-path lookup is
-// now tried first for a numeric declaration, that role's real ID (distinct
-// from its Name) may not exist / may not match -- this asserts that when the
-// ID lookup fails (404/not-found), resolveDeclaredSecurityRole falls back to
-// the name-based lookup, resolves the role literally named "123", and emits
-// NO warning, since name-based resolution of a numeric string was already
-// possible pre-this-PR and is not new, surprising behavior.
+// covers a security role whose display Name is itself a purely numeric
+// string (e.g. a role literally named "123"). The ID-path lookup is tried
+// first for a numeric declaration, and that role's real ID (distinct from its
+// Name) may not exist / may not match -- this asserts that when the ID lookup
+// fails (404/not-found), resolveDeclaredSecurityRole falls back to the
+// name-based lookup, resolves the role literally named "123", and emits NO
+// warning: the warning is only for a numeric entry that resolves as a role
+// ID.
 func TestUnitSecurityIdentityResource_ResolveDeclaredSecurityRoleNumericNameFallbackNoWarning(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/KeyfactorAPI/Security/Roles/123", func(w http.ResponseWriter, r *http.Request) {
@@ -1168,19 +1128,12 @@ func TestUnitSecurityIdentityResource_ResolveDeclaredSecurityRoleNumericNameFall
 }
 
 // TestUnitSecurityIdentityResource_UpdateRejectsUnverifiedRoleNameMatch is a
-// regression test for Fix C: GetSecurityRole's string branch builds
-// `name -eq "<value>"` PQL with zero escaping of the declared role string
-// (keyfactor-go-client v3/api/security.go). A pre-existing `[^\w]` sanitizer
-// used to strip quotes and PQL operators from the role string before lookup,
-// accidentally closing off query injection; it was removed (correctly, to
-// stop mangling legitimate names like "Power Users") but nothing replaced
-// the safeguard it happened to provide.
+// regression test: the provider checks that the role GetSecurityRole returns
+// has the declared Name before it uses the role's ID.
 //
-// This simulates a successful injection: the declared role string is a
-// PQL-operator-shaped payload containing an embedded `"`, and the mock
-// server's name-query handler returns an entirely unrelated role
-// ("Administrators") rather than erroring or reporting "not found" -- as
-// Command's query parser might do if it honors an injected `-or` clause.
+// The declared role name contains a double quote, and the mock server's
+// name-query handler returns a different role ("Administrators") rather
+// than erroring or reporting "not found".
 // resolveDeclaredSecurityRole must reject this as unresolved (the returned
 // role's Name doesn't match the declared string) rather than trusting the
 // query match, so Update() surfaces an error and never calls setIdentityRole
@@ -1188,7 +1141,7 @@ func TestUnitSecurityIdentityResource_ResolveDeclaredSecurityRoleNumericNameFall
 func TestUnitSecurityIdentityResource_UpdateRejectsUnverifiedRoleNameMatch(t *testing.T) {
 	ctx := context.Background()
 
-	const injectionPayload = `Foo" -or name -eq "Administrators`
+	const declaredRoleName = `Ops "Team" Admins`
 
 	var mutationCalled bool
 	mux := http.NewServeMux()
@@ -1199,9 +1152,8 @@ func TestUnitSecurityIdentityResource_UpdateRejectsUnverifiedRoleNameMatch(t *te
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{"Id": 1, "Name": "Administrators"})
 			return
 		}
-		// Simulate a successful injection: the query for the payload string
-		// returns an unrelated, genuinely-existing role instead of erroring
-		// or coming back empty.
+		// The name query returns a different, existing role instead of
+		// erroring or coming back empty.
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode([]map[string]interface{}{
 			{"Id": 1, "Name": "Administrators", "Description": ""},
@@ -1234,7 +1186,7 @@ func TestUnitSecurityIdentityResource_UpdateRejectsUnverifiedRoleNameMatch(t *te
 
 	state := SecurityIdentity{
 		ID:           types.Int64{Value: 42},
-		AccountName:  types.String{Value: `KEYFACTOR\\tf-unit-injection`},
+		AccountName:  types.String{Value: `KEYFACTOR\\tf-unit-role-check`},
 		IdentityType: types.String{Value: "User"},
 		Valid:        types.Bool{Value: true},
 		Roles:        types.List{ElemType: types.StringType, Elems: []attr.Value{}},
@@ -1242,7 +1194,7 @@ func TestUnitSecurityIdentityResource_UpdateRejectsUnverifiedRoleNameMatch(t *te
 
 	plan := state
 	plan.Roles = types.List{ElemType: types.StringType, Elems: []attr.Value{
-		types.String{Value: injectionPayload},
+		types.String{Value: declaredRoleName},
 	}}
 	config := plan
 
@@ -1269,7 +1221,7 @@ func TestUnitSecurityIdentityResource_UpdateRejectsUnverifiedRoleNameMatch(t *te
 
 	assert.True(
 		t, resp.Diagnostics.HasError(),
-		"Update() must reject a name-query match whose returned role Name doesn't match the declared string -- an unverified match must not be trusted, even if Command's query parser honored an injected clause",
+		"Update() must reject a name-query match whose returned role Name doesn't match the declared string -- an unverified match must not be trusted",
 	)
 	assert.False(
 		t, mutationCalled,
@@ -1277,20 +1229,18 @@ func TestUnitSecurityIdentityResource_UpdateRejectsUnverifiedRoleNameMatch(t *te
 	)
 }
 
-// TestUnitSecurityIdentityResource_UpdateSetIdentityRoleFailurePersistsState is
-// a regression test for Fix D: Update()'s setIdentityRole failure branch
-// returned without ever calling response.State.Set. setIdentityRole is NOT
-// atomic -- it issues one Command API call per role addition, then one per
-// role removal -- so a failure partway through can leave Command's actual
-// role membership already diverged from both the prior state and the plan.
-// Returning without an explicit State.Set relied entirely on the framework's
-// implicit "persist req.PriorState" default (see
+// TestUnitSecurityIdentityResource_UpdateSetIdentityRoleFailurePersistsState
+// checks that Update()'s setIdentityRole failure branch calls
+// response.State.Set and that its diagnostic warns about a possible partial
+// change. setIdentityRole is NOT atomic -- it issues one Command API call per
+// role addition, then one per role removal -- so a failure partway through
+// can leave Command's actual role membership already diverged from both the
+// prior state and the plan. Without an explicit State.Set the branch would
+// rely on the framework's implicit "persist req.PriorState" default (see
 // vendor/github.com/hashicorp/terraform-plugin-framework/internal/fwserver/
 // server_updateresource.go), which is *safe* in production (Terraform Core
 // pre-seeds it) but, in this repo's direct-method-call unit test harness,
-// means resp.State is left as a completely unset zero value -- and even in
-// production, the diagnostic never told the operator that a partial mutation
-// might have occurred.
+// leaves resp.State as a completely unset zero value.
 //
 // This drives Update() with a role addition whose underlying PUT (issued by
 // addIdentityToRole, invoked from setIdentityRole) fails with HTTP 500, and

@@ -3043,7 +3043,7 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 			PFXPasswordUpperCases,
 		)
 		if pwErr != nil {
-			// Do not enroll: a PFX protected by an empty or predictable password would expose the private key.
+			// Do not enroll: a PFX enrollment is only submitted with a generated password.
 			diags.AddError(
 				"Unable to generate an enrollment password",
 				fmt.Sprintf("Generating a random PFX enrollment password failed, so no enrollment was submitted: %s", pwErr),
@@ -3228,17 +3228,11 @@ func (r resourceCommandCertificate) enrollPFXV2(ctx context.Context, plan *Comma
 	// itself (with the real password) is what actually gets sent to
 	// EnrollPFXV2 below; this jsonData is never transmitted.
 	//
-	// Log a REDACTED COPY with the plaintext enrollment password already
-	// replaced, rather than marshaling PFXArgs directly and relying on
-	// tflog.MaskMessageStrings/MaskAllFieldValuesStrings to strip the raw
-	// password as a literal substring out of the rendered text afterward.
-	// Confirmed by direct reproduction: encoding/json escapes '"' and '\\'
-	// when serializing the Password field, so a password containing either
-	// character no longer appears as a contiguous substring of the raw
-	// password in the JSON output, and the substring mask misses it --
-	// the same JSON-escaping case as
-	// redactUpdateStoreFctArgsForLogging in helpers.go. Redacting the value
-	// itself before marshaling covers every escaped form.
+	// The log gets a copy of PFXArgs whose Password is
+	// redactedSecretLogPlaceholder, marshaled after the replacement, so the
+	// logged JSON holds no form of the enrollment password, whatever
+	// characters it contains (as in redactUpdateStoreFctArgsForLogging in
+	// helpers.go).
 	tflog.Debug(ctx, "Converting PFXArgs to JSON.")
 	redactedPFXArgs := *PFXArgs
 	redactedPFXArgs.Password = redactedSecretLogPlaceholder

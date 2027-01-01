@@ -25,11 +25,8 @@ func envBoolIsTrue(v string) bool {
 // verification: an explicit `skip_tls_verify` in the provider configuration
 // (true OR false) > the KEYFACTOR_SKIP_VERIFY environment variable > false.
 //
-// An explicit `skip_tls_verify = false` must win over KEYFACTOR_SKIP_VERIFY=true:
-// the previous implementation only looked at the config value when it was true,
-// so an explicit false was indistinguishable from "unset" and an environment
-// variable could silently turn verification off against what the configuration
-// said. A null or unknown config value counts as unset.
+// An explicit `skip_tls_verify = false` wins over KEYFACTOR_SKIP_VERIFY=true. A
+// null or unknown config value counts as unset.
 //
 // It returns the resolved value and a message describing where it came from
 // (for debug logging).

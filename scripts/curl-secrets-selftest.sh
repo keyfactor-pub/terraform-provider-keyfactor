@@ -1,9 +1,9 @@
 #!/bin/sh
 # curl-secrets-selftest.sh: prove that no make target or script puts a credential on a curl command line.
 #
-# An argument of a curl command line is visible to every local user in `ps`, so the OAuth client secret and the
-# bearer token must reach curl another way (a curl config on stdin, or a mode-600 config file). Two checks, both
-# offline (no lab, no network; hosts are *.invalid and curl is a stub):
+# The OAuth client secret and the bearer token reach curl through a curl config on stdin or a mode-600 config file,
+# never as a command-line argument. Three checks, all offline (no lab, no network; hosts are *.invalid and curl is a
+# stub):
 #
 #   1. static: no make file or script writes `client_secret=$VAR` or `Authorization: Bearer $VAR` into a command.
 #      The safe spellings use printf formats (`client_secret=%s`, `Bearer %s`) and are not matched.

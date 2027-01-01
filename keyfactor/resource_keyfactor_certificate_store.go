@@ -765,15 +765,11 @@ func (r resourceCertificateStore) Update(
 		Password:              storePassFormatted,
 	}
 
-	// updateStoreArgs carries plaintext Sensitive: true credentials
+	// updateStoreArgs carries the Sensitive: true credentials
 	// (store_password via Password, server_username/server_password via
-	// Properties/PropertiesString) that must not reach TF_LOG=DEBUG output in
-	// the clear. Build a REDACTED COPY with those values already replaced
-	// before either debug dump below formats it, rather than masking the
-	// rendered/serialized text after the fact -- substring masking of the raw
-	// secret against json.Marshal output misses any secret containing a
-	// character JSON escapes (e.g. '"', '\\'). See
-	// redactUpdateStoreFctArgsForLogging for the full rationale.
+	// Properties/PropertiesString). Both debug dumps below format a copy
+	// with those values already replaced (see
+	// redactUpdateStoreFctArgsForLogging).
 	redactedUpdateStoreArgs, redactErr := redactUpdateStoreFctArgsForLogging(updateStoreArgs)
 	if redactErr != nil {
 		response.Diagnostics.AddError(
@@ -805,12 +801,12 @@ func (r resourceCertificateStore) Update(
 		return
 	}
 
-	// Log response. Command's PUT /CertificateStores response echoes
-	// server_username/server_password back in cleartext inside
-	// PropertiesString -- build a redacted copy before logging (see
-	// redactUpdateStoreResponseForLogging) rather than logging the raw
-	// response directly. The store update has already succeeded against
-	// Command by this point, so a failure to redact for logging purposes
+	// Log response. Command's PUT /CertificateStores response returns
+	// server_username/server_password inside PropertiesString, so a
+	// redacted copy is logged (see
+	// redactUpdateStoreResponseForLoggingWithSecretNames). The store update
+	// has already succeeded against Command by this point, so a failure to
+	// redact for logging purposes
 	// must NOT abort the rest of Update (which still needs to persist state)
 	// -- it only means this one Trace line is skipped.
 	if redactedUpdateResponse, redactRespErr := redactUpdateStoreResponseForLoggingWithSecretNames(updateResponse, secretStorePropertyNames(csType)); redactRespErr != nil {

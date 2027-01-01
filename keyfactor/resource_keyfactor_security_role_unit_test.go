@@ -13,26 +13,23 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// TestUnitSecurityRoleUpdateArgPermissions is a regression test for two
-// distinct bugs found in buildSecurityRoleUpdateArg, in order of discovery:
+// TestUnitSecurityRoleUpdateArgPermissions checks how buildSecurityRoleUpdateArg
+// fills Permissions:
 //
-//  1. (original) A Null (undeclared) permissions attribute resolved to a nil
-//     Go slice that was still wrapped in a non-nil pointer (&permissions).
-//     The non-nil pointer bypassed the SDK's `omitempty`, so the request
-//     marshaled as `"Permissions": null` and cleared every permission the
-//     role had.
-//  2. (found validating PR179 live against a real Command instance, NOT
-//     catchable by any mock/VCR test that doesn't model the server's actual
-//     merge semantics) Command's PUT /Security/Roles is a full-replace
-//     endpoint: omitting the "Permissions" key from the request body
-//     entirely -- not just avoiding an explicit null -- STILL resets the
-//     role's permissions to an empty list server-side. Unlike Enabled/Private
-//     (which Command preserves when omitted), Permissions gets clear-if-absent
-//     handling. So "omit the field to preserve" was never actually true for
-//     this endpoint; the only way to genuinely preserve permissions across an
-//     Update that omits `permissions` from config is to resend the role's
-//     current (state) permissions explicitly. buildSecurityRoleUpdateArg now
-//     takes the state's permissions as a fallback for exactly this.
+//  1. A Null (undeclared) permissions attribute never produces a non-nil
+//     pointer to a nil slice, which would bypass the SDK's `omitempty` and
+//     marshal as `"Permissions": null`.
+//  2. Command's PUT /Security/Roles is a full-replace endpoint (confirmed
+//     live against a real Command instance; a mock or VCR test that doesn't
+//     model the server's merge semantics can't show it): omitting the
+//     "Permissions" key from the request body entirely -- not just avoiding
+//     an explicit null -- resets the role's permissions to an empty list
+//     server-side. Unlike Enabled/Private (which Command preserves when
+//     omitted), Permissions gets clear-if-absent handling. To preserve
+//     permissions across an Update that omits `permissions` from config,
+//     buildSecurityRoleUpdateArg takes a fallback permissions value
+//     (statePermissions, which Update() fills from the fresh GetSecurityRole
+//     read) and resends it explicitly.
 func TestUnitSecurityRoleUpdateArgPermissions(t *testing.T) {
 	ctx := context.Background()
 
@@ -85,18 +82,17 @@ func TestUnitSecurityRoleUpdateArgPermissions(t *testing.T) {
 	})
 }
 
-// TestUnitSecurityRoleResource_UpdatePreservesPlanPermissionsOrder is a
-// regression test for permissions being written to state as an
-// alphabetically-sorted copy of the server's Permissions response.
-// permissions is Optional (not Computed): the post-apply state value must
-// equal what the plan declared, in the order the config listed it, or
+// TestUnitSecurityRoleResource_UpdatePreservesPlanPermissionsOrder checks
+// that Update() writes permissions to state in the order the plan declared
+// them, not as an alphabetically-sorted copy of the server's Permissions
+// response. The post-apply state value must equal what the plan declared, or
 // Terraform reports "Provider produced inconsistent result after apply" for
 // any config that lists permissions in a non-alphabetical order.
 //
 // This exercises the real Update() path end-to-end against a mock Command
 // server that deliberately returns permissions in a DIFFERENT (alphabetical)
-// order than the plan declared, guarding against a future regression that
-// writes remoteState.Permissions (server order) into result state instead of
+// order than the plan declared, so the test fails if Update() writes
+// remoteState.Permissions (server order) into result state instead of
 // plan.Permissions (config order).
 func TestUnitSecurityRoleResource_UpdatePreservesPlanPermissionsOrder(t *testing.T) {
 	ctx := context.Background()
@@ -200,14 +196,14 @@ func TestUnitSecurityRoleResource_UpdatePreservesPlanPermissionsOrder(t *testing
 }
 
 // TestUnitSecurityRoleResource_UpdateSurfacesRealServerDrift is the companion
-// regression test to TestUnitSecurityRoleResource_UpdatePreservesPlanPermissionsOrder:
-// unconditionally echoing plan.Permissions back into state (to avoid the
-// ordering-drift bug above) also masks genuine server-side drift -- e.g.
+// test to TestUnitSecurityRoleResource_UpdatePreservesPlanPermissionsOrder:
+// unconditionally echoing plan.Permissions back into state (to keep the
+// planned order, see above) would also mask genuine server-side drift -- e.g.
 // Command rejecting or dropping a permission during Update. When the
 // server's response Permissions is NOT the same set as the plan's declared
 // permissions (regardless of order), Update() must write the server's
 // permissions into state so the next plan surfaces the real drift, instead
-// of silently echoing back permissions Command never actually persisted.
+// of echoing back permissions Command did not persist.
 func TestUnitSecurityRoleResource_UpdateSurfacesRealServerDrift(t *testing.T) {
 	ctx := context.Background()
 
@@ -381,7 +377,7 @@ func TestUnitSecurityRoleResource_ReadDetectsOutOfBandDrift(t *testing.T) {
 
 	assert.Equal(
 		t, "Changed out-of-band in Command", result.Description.Value,
-		"Read() must surface the server's current description, not silently re-set stale prior state -- this is the out-of-band drift detection bug",
+		"Read() must surface the server's current description, not re-set stale prior state, so out-of-band changes show up as drift",
 	)
 
 	var permissions []string
@@ -477,25 +473,24 @@ func TestUnitSecurityRoleResource_ReadPreservesPermissionsOrderWhenUnchanged(t *
 	)
 }
 
-// TestUnitSecurityRoleResource_ReadRemovesResourceOn404 is a regression test
-// for resourceSecurityRole.Read unconditionally AddError-ing on any error
-// from GetSecurityRole. GetSecurityRole (github.com/Keyfactor/keyfactor-go-
-// client/v3/api) converts an HTTP 404 into a non-nil Go error rather than a
-// structured status code, so a role deleted out-of-band in Keyfactor Command
-// previously bricked every subsequent `terraform plan`/refresh/destroy for
-// that resource until the user manually ran `terraform state rm`.
+// TestUnitSecurityRoleResource_ReadRemovesResourceOn404 checks that
+// resourceSecurityRole.Read removes the resource from state when the role is
+// gone. GetSecurityRole (github.com/Keyfactor/keyfactor-go-client/v3/api)
+// converts an HTTP 404 into a non-nil Go error rather than a structured
+// status code, so Read tells a role deleted out-of-band in Keyfactor Command
+// apart from other errors by the error itself (isNotFoundError). Erroring on
+// it instead would block every `terraform plan`/refresh/destroy for that
+// resource until a manual `terraform state rm`.
 //
 // This exercises the real Read() path against a mock Command server that
-// returns HTTP 404 for the role, proving Read now removes the resource from
+// returns HTTP 404 for the role, asserting Read removes the resource from
 // state (so Terraform plans a re-create) instead of erroring.
 //
 // The Message body below is the ACTUAL text a live Command 25.5.x instance
 // (kfclab) returns for GET Security/Roles/{id} against a nonexistent role
-// ID -- captured 2026-08-26 -- not an invented "not found" string. This
-// matters because isNotFoundError's original implementation only matched
-// literal "not found" / "404" substrings, which this real message does
-// NOT contain; using an invented "Role not found" string here would have
-// let this test pass even against that broken implementation.
+// ID -- captured 2026-08-26 -- not an invented "not found" string. It
+// contains neither a literal "not found" nor "404" substring, so the test
+// fails if isNotFoundError matches only those substrings.
 func TestUnitSecurityRoleResource_ReadRemovesResourceOn404(t *testing.T) {
 	ctx := context.Background()
 
@@ -594,35 +589,33 @@ func TestUnitSecurityRoleResource_ReadErrorsOnNon404(t *testing.T) {
 		"Read() must surface a non-404 error (e.g. HTTP 500) as an error diagnostic, not silently remove the resource from state")
 }
 
-// TestUnitSecurityRoleSchema_PermissionsIsComputedWithUseStateForUnknown is a
-// regression test for "Provider produced inconsistent result after apply:
-// .permissions: was null, but now cty.ListVal(...)" -- the identical defect to
-// the one fixed for keyfactor_identity's `roles` attribute (see
+// TestUnitSecurityRoleSchema_PermissionsIsComputedWithUseStateForUnknown
+// checks that permissions is Optional+Computed with a UseStateForUnknown plan
+// modifier, as keyfactor_identity's `roles` attribute is (see
 // TestUnitSecurityIdentitySchema_RolesIsComputedWithUseStateForUnknown in
 // resource_keyfactor_security_identity_unit_test.go).
 //
-// permissions was Optional but NOT Computed. permissionsResultForUpdate (used
-// by Update()) deliberately writes a concrete, non-null permissions list into
-// the result whenever the config omits permissions, to preserve the role's
-// existing permissions across an unrelated Update. But for a non-Computed
-// attribute, Terraform Core plans directly from config with no path for a
-// provider-side plan modifier to intervene, so an omitted-from-config
-// permissions attribute always plans as Null. Any role with permissions
-// already assigned then failed apply with "Provider produced inconsistent
-// result after apply" on any unrelated Update.
+// permissionsResultForUpdate (used by Update()) deliberately writes a
+// concrete, non-null permissions list into the result whenever the config
+// omits permissions, to preserve the role's existing permissions across an
+// unrelated Update. For a non-Computed attribute, Terraform Core plans
+// directly from config with no path for a provider-side plan modifier to
+// intervene, so an omitted-from-config permissions attribute would plan as
+// Null, and the non-null result would fail the apply with "Provider produced
+// inconsistent result after apply: .permissions: was null, but now
+// cty.ListVal(...)".
 //
-// Why this shipped: this repo's TestUnit* harness for this resource
+// This repo's TestUnit* harness for this resource
 // (TestUnitSecurityRoleResource_UpdatePreservesPlanPermissionsOrder etc.,
 // above) calls resourceSecurityRole's methods directly via hand-built
 // tfsdk.Plan/tfsdk.State values -- it never drives a real Terraform Core
-// plan/apply cycle, so a schema-shape defect like this one is invisible to
-// it (Update()'s return value looks correct in isolation). Unlike
+// plan/apply cycle, so it cannot see a schema-shape problem (Update()'s
+// return value looks correct in isolation). Unlike
 // TestUnitKeyfactorIdentityResource, this resource's one VCR-backed
 // resource.UnitTest (TestUnitKeyfactorSecurityRoleResource) never has a step
-// that omits permissions from config -- extending its cassette would require
-// recording a new interaction against a live lab, out of scope for this fix.
-// The strongest regression test achievable without that is asserting the
-// schema fix directly, mirroring
+// that omits permissions from config, and extending its cassette would
+// require recording a new interaction against a live lab. So this test
+// asserts the schema directly, mirroring
 // TestUnitTemplateSchema_V25CleanupFieldsUseStateForUnknown's approach for
 // the same bug class on a different resource.
 func TestUnitSecurityRoleSchema_PermissionsIsComputedWithUseStateForUnknown(t *testing.T) {
@@ -658,8 +651,8 @@ func TestUnitSecurityRoleSchema_PermissionsIsComputedWithUseStateForUnknown(t *t
 // is a functional companion to the schema-level test above: it exercises the
 // real Update() path with a Config that omits permissions (Null) but a Plan
 // that already carries the prior state's permissions forward -- reproducing
-// exactly what UseStateForUnknownModifier hands Update() once the schema fix
-// is in place (see UseStateForUnknownModifier.Modify in
+// exactly what UseStateForUnknownModifier hands Update() (see
+// UseStateForUnknownModifier.Modify in
 // vendor/.../tfsdk/attribute_plan_modification.go: it copies AttributeState
 // into AttributePlan when AttributeConfig is null and AttributePlan is
 // unknown). It asserts Update()'s returned Permissions is IDENTICAL to the
@@ -667,18 +660,14 @@ func TestUnitSecurityRoleSchema_PermissionsIsComputedWithUseStateForUnknown(t *t
 // final value of a Known planned attribute must not change") -- not just "the
 // right permissions in some form."
 //
-// NOTE on red/green: this test's mock server models Command's REAL PUT
+// NOTE on the mock: this test's mock server models Command's REAL PUT
 // /Security/Roles full-replace semantics (confirmed live against
 // int25-4-1.kftestlab.com while validating PR179 end-to-end): a request body
 // that omits the "Permissions" key entirely is treated as clearing
-// permissions to [], not as "leave unchanged". An earlier version of this
-// mock unconditionally echoed back a fixed Permissions list regardless of
-// what the request actually sent, which made it pass even against the
-// original pre-fix buildSecurityRoleUpdateArg (nil/omitted Permissions on an
-// undeclared config) -- masking the exact data-loss bug a real Terraform
-// apply cycle against a live Command instance caught. With the body-aware
-// mock below, this test now genuinely fails if buildSecurityRoleUpdateArg
-// omits Permissions instead of resending the state's current permissions.
+// permissions to [], not as "leave unchanged". The mock reads the request
+// body instead of echoing a fixed Permissions list, so this test fails if
+// buildSecurityRoleUpdateArg omits Permissions instead of resending the
+// role's current permissions.
 //
 // The server response deliberately matches the prior state's permission set
 // exactly (same set, different case-preserved order is irrelevant here since
@@ -806,9 +795,9 @@ func TestUnitSecurityRoleResource_UpdatePreservesPermissionsWhenConfigOmitsThem(
 	)
 }
 
-// TestUnitSecurityRoleResource_UpdatePreservesIdentities is a regression test
-// for buildSecurityRoleUpdateArg/Update() never setting
-// UpdateSecurityRoleArg.Identities. UpdateSecurityRoleArg embeds
+// TestUnitSecurityRoleResource_UpdatePreservesIdentities checks that
+// buildSecurityRoleUpdateArg/Update() sends UpdateSecurityRoleArg.Identities.
+// UpdateSecurityRoleArg embeds
 // CreateSecurityRoleArg, whose Identities field is
 // `*[]SecurityRoleIdentityConfig` with `json:"Identities,omitempty"`
 // (vendor/github.com/Keyfactor/keyfactor-go-client/v3/api/security_models.go)
@@ -825,9 +814,8 @@ func TestUnitSecurityRoleResource_UpdatePreservesPermissionsWhenConfigOmitsThem(
 // addIdentityToRole/removeIdentityFromRole helpers
 // (resource_keyfactor_security_identity.go), which already fetch-and-resend
 // the role's Identities on every single add/remove for exactly this reason.
-// Before this fix, applying ANY unrelated change to keyfactor_security_role
-// (permissions, description) via Update() silently wiped every identity bound
-// to that role, with zero logging or diagnostic.
+// Update() resends the role's current identities, so an unrelated change to
+// keyfactor_security_role (permissions, description) keeps them.
 //
 // This exercises the real Update() path against a mock Command server that:
 //  1. responds to the pre-update GetSecurityRole call with two identities
@@ -944,25 +932,24 @@ func TestUnitSecurityRoleResource_UpdatePreservesIdentities(t *testing.T) {
 
 	assert.ElementsMatch(
 		t, []string{"CORP\\ExistingUser", "CORP\\ExistingGroup"}, gotAccountNames,
-		"Update() must resend the role's pre-existing identities unchanged on every update, or an unrelated change (here, Description only) silently wipes every identity/group bound to the role",
+		"Update() must resend the role's pre-existing identities unchanged on every update, so an unrelated change (here, Description only) keeps every identity/group bound to the role",
 	)
 }
 
-// TestUnitSecurityRoleResource_UpdateUsesFreshPermissionsNotStaleState is a
-// regression test for Update() falling back to Terraform's prior state
-// (state.Permissions) instead of the fresh server read already fetched via
-// GetSecurityRole (remoteRole.Permissions, the same call Update() uses to
-// preserve Identities two lines below -- see securityIdentitiesToRoleConfig's
-// call site) when config.Permissions is undeclared.
+// TestUnitSecurityRoleResource_UpdateUsesFreshPermissionsNotStaleState checks
+// that, when config.Permissions is undeclared, Update() falls back to the
+// fresh server read already fetched via GetSecurityRole
+// (remoteRole.Permissions, the same call Update() uses to preserve Identities
+// two lines below -- see securityIdentitiesToRoleConfig's call site), not to
+// Terraform's prior state (state.Permissions).
 //
 // Terraform's prior state can be stale relative to the live server: an
 // out-of-band permission change made directly in Command, or a plan applied
 // with -refresh=false, means state.Permissions no longer matches what the
-// server actually has. Falling back to state.Permissions in that situation
-// means an Update that only touches an unrelated field (here, Description)
-// silently reverts the real out-of-band permission change back to the stale
-// value via Command's full-replace PUT -- the exact same class of bug this
-// function was already fixed to avoid for Identities.
+// server actually has. Resending the fresh read through Command's
+// full-replace PUT keeps that out-of-band permission change when an Update
+// only touches an unrelated field (here, Description), as Update() does for
+// Identities.
 //
 // This test deliberately makes state.Permissions (stale) and the
 // GetSecurityRole mock's response (fresh) report DIFFERENT permission sets,
@@ -1076,7 +1063,7 @@ func TestUnitSecurityRoleResource_UpdateUsesFreshPermissionsNotStaleState(t *tes
 
 	assert.ElementsMatch(
 		t, []string{"Certificates:Read", "Certificates:EditMetadata"}, *capturedPermissions,
-		"Update() must fall back to the fresh GetSecurityRole read (remoteRole.Permissions) when config omits permissions, not Terraform's stale prior state -- otherwise an unrelated Update (here, Description only) silently reverts a real out-of-band permission change back to the stale value",
+		"Update() must fall back to the fresh GetSecurityRole read (remoteRole.Permissions) when config omits permissions, not Terraform's stale prior state, so an unrelated Update (here, Description only) keeps a real out-of-band permission change",
 	)
 }
 

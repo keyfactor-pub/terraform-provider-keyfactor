@@ -30,7 +30,7 @@ t() {
   done
   if grep -qF -- 'SUPERSECRET' <<< "$out"; then
     ok=0
-    name="$name [LEAKED A SECRET VALUE]"
+    name="$name [PRINTED A SECRET VALUE]"
   fi
   if [ "$ok" -eq 1 ]; then
     echo "ok   $name"

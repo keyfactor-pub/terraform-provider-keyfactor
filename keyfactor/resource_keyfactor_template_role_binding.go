@@ -186,9 +186,9 @@ func (r resourceCertificateTemplateRoleBinding) Read(
 	// of silently reporting no changes.
 	//
 	// A template that still exists can also have lost the binding outside Terraform: the role removed from its
-	// AllowedRequesters, or the list no longer enforced (UseAllowedRequesters switched off). Read used to look
-	// only at existence, so it kept such a template in state and the next plan showed no change. A template the
-	// role is no longer attached to is dropped from state in the same way, with its own warning.
+	// AllowedRequesters, or the list no longer enforced (UseAllowedRequesters switched off). Read checks the
+	// attachment, not only existence: a template the role is no longer attached to is dropped from state in the
+	// same way, with its own warning, so the next plan shows the change.
 	//
 	// When no recorded template still carries the role, the binding stays in state with an empty template list
 	// rather than being removed: that is also what dropping every deleted template produces, it keeps the id and
@@ -573,29 +573,23 @@ func partitionTemplateNamesByAttachment(templates []api.GetTemplateResponse, rol
 // exposes, overriding only AllowedRequesters/UseAllowedRequesters (the
 // fields this resource actually manages). PUT /Templates is a full-replace
 // endpoint: any field left off the request is cleared server-side, not left
-// unchanged. Before this fix, addAllowedRequesterToTemplate/
-// removeRoleFromTemplate only carried a fixed subset of fields (Id,
-// CommonName, TemplateName, Oid, KeySize, ForestRoot, FriendlyName,
-// AllowedEnrollmentTypes, KeyRetention, RFCEnforcement, TemplatePolicy),
-// which silently cleared everything else the template had configured on
-// every role-binding update -- including KeyRetentionDays, which produces a
-// live, user-facing error the moment a template has a KeyRetention policy
-// that requires a day count: "In order to enable a retention policy on a
-// template, the number of days to retain after expiration must be defined."
+// unchanged. Carrying every field forward keeps the rest of the template's
+// configuration on each role-binding update (addAllowedRequesterToTemplate/
+// removeRoleFromTemplate), including KeyRetentionDays: Command rejects a
+// template whose KeyRetention policy requires a day count without one ("In
+// order to enable a retention policy on a template, the number of days to
+// retain after expiration must be defined.").
 //
-// A second, related defect existed even after that fix: KeyType, FriendlyName,
-// AllowedEnrollmentTypes, KeyRetention, and KeyRetentionDays were carried
-// forward via intToPointer/stringToPointer, which collapse a genuinely-zero
-// int (0) or empty string ("") to nil. Those helpers are correct for a
-// user-supplied Optional plan value (0/"" there really does mean "not set"),
-// but wrong for these carry-forward fields, whose value always comes from a
-// fresh GetTemplate immediately before this call -- it is never "unset,"
-// even when it happens to be the zero value. This dropped a real
-// KeyRetentionDays==0 (a valid combination alongside e.g.
-// KeyRetention=="FromIssuance") from the PUT while KeyRetention itself was
-// still sent, and Command rejected the whole request. Fixed by taking the
-// address of the fetched value directly via the generic ptr() helper
-// instead.
+// KeyType, FriendlyName, AllowedEnrollmentTypes, KeyRetention, and
+// KeyRetentionDays are carried forward by taking the address of the fetched
+// value directly (the generic ptr() helper), not via
+// intToPointer/stringToPointer, which collapse a genuinely-zero int (0) or
+// empty string ("") to nil. Those helpers are correct for a user-supplied
+// Optional plan value (0/"" there really does mean "not set"), but these
+// carry-forward values always come from a fresh GetTemplate immediately
+// before this call, so a zero value is a real value: KeyRetentionDays==0 is
+// valid alongside e.g. KeyRetention=="FromIssuance", and Command rejects a
+// PUT that sends KeyRetention without it.
 //
 // Not every field GetTemplateResponse returns can be represented here:
 //   - CertificateCleanupEnabled, TimeAfterExpiration, TimeAfterExpirationUnits,
@@ -621,11 +615,10 @@ func buildTemplateRoleBindingUpdateArg(template *api.GetTemplateResponse, allowe
 	// GetTemplateResponse.KeyUsage's int bitmask and Command's wire
 	// format); earlier client versions typed it *bool, which Command
 	// rejects with a live HTTP 400 ("Unexpected character encountered
-	// while parsing value: t. Path 'KeyUsage'") and which had no lossless
-	// conversion from the bitmask anyway, so this field was previously
-	// left nil/omitted -- silently resetting the template's KeyUsage to 0
-	// on every role attach/detach, since PUT /Templates is a full-replace
-	// endpoint.
+	// while parsing value: t. Path 'KeyUsage'") and which has no lossless
+	// conversion from the bitmask. It is sent on every role attach/detach
+	// because PUT /Templates is a full-replace endpoint: leaving it off
+	// resets the template's KeyUsage to 0.
 	keyUsage := template.KeyUsage
 	return &api.UpdateTemplateArg{
 		Id:           template.Id,

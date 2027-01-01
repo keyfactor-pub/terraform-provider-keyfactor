@@ -13,57 +13,51 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflogtest"
 )
 
-// TestUnitCertificateStoreDataSourcePasswordNotLogged is a regression test
-// for a CRITICAL-severity security bug:
-// data_source_keyfactor_certificate_store.go's Read() used to log the
-// plaintext store_password -- a declared Sensitive: true schema attribute --
-// directly by name, unconditionally, on every data-source read:
+// TestUnitCertificateStoreDataSourcePasswordNotLogged checks that
+// data_source_keyfactor_certificate_store.go's Read() doesn't log the value of
+// store_password, a Sensitive: true schema attribute, with a line of this
+// form:
 //
 //	password := state.StorePassword.Value
 //	tflog.Trace(ctx, fmt.Sprintf("Password for store %s: %s", sResp.Id, password))
 //
-// Unlike the certificate-store resource's Update() response-logging finding
-// (see certificate_store_credential_log_test.go /
-// redactUpdateStoreResponseForLogging), there was no response-shape or
-// JSON-escaping subtlety here -- this was a direct, literal log of the raw
-// secret by name, reachable at Trace level on every read. The fix removed
-// the line outright rather than attempting to redact it (there is no
-// legitimate debugging value in logging a credential's value).
+// Unlike the certificate-store resource's Update() response logging (see
+// certificate_store_credential_log_test.go /
+// redactUpdateStoreResponseForLogging), there is no response-shape or
+// JSON-escaping subtlety here: Read() doesn't log the value at all, redacted
+// or not (a credential's value has no debugging value).
 //
 // This test has two parts:
 //
-//  1. It reproduces the exact vulnerable call inline to demonstrate the
-//     leak it fixes (proving the reproduction is faithful to the reported
-//     finding).
-//  2. It statically guards against reintroduction by scanning the actual
-//     production source file for the vulnerable pattern -- the log line
-//     cannot be reached directly in a unit test without a live Keyfactor
+//  1. It runs that line inline and checks that its output contains the
+//     password, so the check in part 2 is about the right line.
+//  2. It scans the production source file for that pattern -- the log
+//     line cannot be reached directly in a unit test without a live Keyfactor
 //     Command client (dataSourceCertificateStore.Read's password variable is
 //     only reachable after a real API round trip), so asserting its absence
 //     from the source is the most direct regression guard available at the
 //     unit-test tier.
 func TestUnitCertificateStoreDataSourcePasswordNotLogged(t *testing.T) {
-	const plaintextStorePassword = `S3cr3t-St0reP@ss"w0rd!`
+	const testStorePassword = `S3cr3t-St0reP@ss"w0rd!`
 
-	t.Run("reproduction: logging the raw password by name leaks it in plaintext", func(t *testing.T) {
+	t.Run("logging the password by name writes it to the log", func(t *testing.T) {
 		var buf bytes.Buffer
 		ctx := tflogtest.RootLogger(context.Background(), &buf)
 
-		// This is a direct reproduction of the removed vulnerable line.
-		password := plaintextStorePassword
+		// The line part 2 looks for.
+		password := testStorePassword
 		tflog.Trace(ctx, fmt.Sprintf("Password for store %s: %s", "test-store-id", password))
 
 		messages := strings.Join(decodedLogMessages(t, buf.String()), "\n")
-		if !strings.Contains(messages, plaintextStorePassword) {
+		if !strings.Contains(messages, testStorePassword) {
 			t.Fatalf(
-				"expected the reproduction of the removed vulnerable log line to leak the plaintext password, "+
-					"but it did not appear in captured output -- the reproduction no longer matches the fixed "+
-					"finding: %s", messages,
+				"expected this log line to write the password, but it did not appear in captured "+
+					"output -- this subtest no longer matches the line part 2 looks for: %s", messages,
 			)
 		}
 	})
 
-	t.Run("regression guard: production source no longer logs store_password by value", func(t *testing.T) {
+	t.Run("regression guard: production source does not log store_password by value", func(t *testing.T) {
 		path := filepath.Join(".", "data_source_keyfactor_certificate_store.go")
 		src, err := os.ReadFile(path)
 		if err != nil {
@@ -71,7 +65,7 @@ func TestUnitCertificateStoreDataSourcePasswordNotLogged(t *testing.T) {
 		}
 		source := string(src)
 
-		// The exact vulnerable format string/pattern that was removed.
+		// The format string and assignment of that line.
 		forbidden := []string{
 			`"Password for store %s: %s"`,
 			"password := state.StorePassword.Value",
@@ -79,8 +73,8 @@ func TestUnitCertificateStoreDataSourcePasswordNotLogged(t *testing.T) {
 		for _, pattern := range forbidden {
 			if strings.Contains(source, pattern) {
 				t.Fatalf(
-					"data_source_keyfactor_certificate_store.go contains %q -- the plaintext store_password "+
-						"logging regression has been reintroduced", pattern,
+					"data_source_keyfactor_certificate_store.go contains %q -- store_password is logged by "+
+						"value", pattern,
 				)
 			}
 		}

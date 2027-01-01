@@ -73,7 +73,7 @@ func TestUnitEscapePQLValue(t *testing.T) {
 		"embedded quote":          {`Lab "quoted" x`, `Lab \"quoted\" x`},
 		"backslash then quote":    {`a\"b`, `a\\\"b`},
 		"quote then backslash":    {`a"\b`, `a\"\\b`},
-		"injection attempt":       {`x") or (Name -ne "`, `x\") or (Name -ne \"`},
+		"quotes and an operator":  {`x") or (Name -ne "`, `x\") or (Name -ne \"`},
 		"parentheses and spaces":  {`Lab - AnyCA (Alt DV SSL)`, `Lab - AnyCA (Alt DV SSL)`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -83,9 +83,8 @@ func TestUnitEscapePQLValue(t *testing.T) {
 	}
 }
 
-// The escaped literal must read back as the original value under PQL's rules (`\\` -> `\`, `\"` -> `"`),
-// and must never end in an unescaped quote early: no unescaped double quote inside, no odd trailing run of
-// backslashes before the closing quote.
+// The escaped literal must read back as the original value under PQL's rules (`\\` -> `\`, `\"` -> `"`):
+// every double quote inside it is escaped, and no odd trailing run of backslashes precedes the closing quote.
 func TestUnitPQLQuoteRoundTrips(t *testing.T) {
 	for _, in := range []string{``, `a`, `\`, `\\`, `"`, `""`, `\"`, `"\`, `a\b"c\`, `DOMAIN\user`, `x") or (Name -ne "`} {
 		lit := pqlQuote(in)
@@ -102,7 +101,7 @@ func TestUnitPQLQuoteRoundTrips(t *testing.T) {
 				got.WriteByte(body[i+1])
 				i++
 			case '"':
-				t.Fatalf("%q: unescaped quote inside the literal %s", in, lit)
+				t.Fatalf("%q: a double quote inside the literal %s is not escaped", in, lit)
 			default:
 				got.WriteByte(body[i])
 			}
@@ -299,8 +298,8 @@ func TestUnitGetSecurityClaimByTypeAndValueAndScheme_NotFoundIsSentinel(t *testi
 	}
 }
 
-// The orphan-recovery common-name lookup sends the CN escaped (it used to be sent verbatim, with
-// backslashes and quotes rejected), so a CN with either is searched as itself.
+// The orphan-recovery common-name lookup sends the CN escaped, so a CN with a backslash or a double quote is
+// searched as itself.
 func TestUnitSearchCertificatesForOrphanRecovery_EscapesCommonName(t *testing.T) {
 	srv, query := pqlCapturingServer(t, `[]`)
 	client := newTemplateUpdateSDKClient(srv)

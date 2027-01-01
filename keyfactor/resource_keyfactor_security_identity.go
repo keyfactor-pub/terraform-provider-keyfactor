@@ -129,11 +129,9 @@ func (r resourceSecurityIdentity) Read(
 		// same identity.
 		if strings.EqualFold(accountName, identity.AccountName) {
 			identityFound = true
-			// accountName is logged %q-quoted (escaping embedded control
-			// characters like \r\n) rather than with %s, so an account name
-			// crafted to contain a CRLF sequence can't forge fake log lines
-			// under TF_LOG=INFO (CWE-117 log injection); see the identical
-			// rationale on roleLookupLogMessage in this file.
+			// accountName is logged %q-quoted, which escapes control
+			// characters such as \r\n, rather than with %s, so the value
+			// stays on one log line; see roleLookupLogMessage in this file.
 			tflog.Info(ctx, fmt.Sprintf("Found identity with account name: %q", accountName))
 
 			// identityRolesResultForRead builds the roles list from the
@@ -282,13 +280,11 @@ func identityRolesResultForRead(stateRoles types.List, serverRoles []api.Securit
 }
 
 // roleLookupLogMessage builds the tflog.Debug message logged before looking
-// up a declared `roles` entry. roleStr is a declared config value -- not a
-// shape this provider controls -- so it is logged %q-quoted (escaping
-// embedded control characters like \r\n) rather than with %v/%s, so a role
-// string crafted to contain a CRLF sequence can't forge fake log lines under
-// TF_LOG=DEBUG/TRACE (CWE-117 log injection). hclog's plain-text writer
-// emits the message string verbatim with no control-character escaping of
-// its own, so the escaping has to happen here.
+// up a declared `roles` entry. roleStr is a declared config value, so it is
+// logged %q-quoted, which escapes control characters such as \r\n, rather
+// than with %v/%s, so the value stays on one log line. hclog's plain-text
+// writer emits the message string verbatim with no control-character
+// escaping of its own, so the escaping has to happen here.
 func roleLookupLogMessage(roleStr string) string {
 	return fmt.Sprintf("Looking up role %q in Keyfactor", roleStr)
 }
@@ -307,30 +303,23 @@ func roleLookupLogMessage(roleStr string) string {
 //     more likely intent for a numeric declaration and saves an API call in
 //     the common numeric-ID case.
 //  2. If that ID lookup resolves a real role, this unconditionally appends a
-//     WARNING diagnostic to diags (never silent) before returning it: this
-//     is the specific, previously-impossible outcome this change enables --
-//     a declared numeric string that used to always fail to resolve (every
-//     release before this one only ever looked up roles by name, and a
-//     purely numeric string almost never matches an actual role Name) can
-//     now silently start granting a real, possibly highly-privileged role on
-//     nothing more than a routine provider upgrade, purely because Command
-//     happens to have a role with that literal numeric ID. The warning
+//     WARNING diagnostic to diags (never silent) before returning it: a
+//     declared numeric string resolves to the role with that ID, purely
+//     because Command has a role with that literal numeric ID, and a purely
+//     numeric string almost never matches an actual role Name.
+//     The warning
 //     surfaces that in `terraform plan`/`apply` output so an operator
 //     notices, without blocking the apply. diags may be nil (defensive;
 //     every real caller passes &response.Diagnostics), in which case the ID
 //     lookup still resolves but no warning can be emitted.
 //  3. If the ID lookup fails (an error, a 404/not-found, or a nil result),
 //     this falls back to the case-insensitive name-based lookup
-//     (resolveDeclaredSecurityRoleByName). This preserves the one
-//     pre-existing case that already worked before any numeric-ID
-//     resolution existed: a role whose Name is itself a numeric string
-//     (e.g. a role literally named "123") always resolved via name lookup,
-//     and still does. NO warning is emitted for this fallback, whether it
-//     succeeds or fails: name-based resolution of a numeric string was
-//     already possible pre-this-PR, so it is not new, surprising behavior.
+//     (resolveDeclaredSecurityRoleByName), so a role whose Name is itself a
+//     numeric string (e.g. a role literally named "123") resolves by name.
+//     NO warning is emitted for this fallback, whether it succeeds or fails.
 //
 // A declared string that does not parse as an integer skips straight to the
-// name-based lookup, with no warning, exactly as before.
+// name-based lookup, with no warning.
 //
 // This is unrelated to identityRolesResultForRead (used by Read purely for
 // drift-detection/state-hygiene display -- it never grants or mutates
@@ -371,25 +360,11 @@ func resolveDeclaredSecurityRole(client *api.Client, roleStr string, diags *diag
 // lookup and verification that resolveDeclaredSecurityRole delegates to for
 // every declared role string.
 //
-// GetSecurityRole's string branch builds `name -eq "<value>"` PQL with ZERO
-// escaping of the value (keyfactor-go-client v3/api/security.go). Before this
-// resource's roles attribute accepted arbitrary role name strings, a `[^\w]`
-// regex used to strip every non-word character -- including quotes and PQL
-// operators -- before the lookup, which accidentally closed off query
-// injection via a role name containing an embedded `"`. That regex was
-// removed because it also mangled legitimate names (e.g. "Power Users" ->
-// "PowerUsers"), but nothing replaced the safeguard it happened to provide: a
-// role string like `Foo" -or name -eq "Administrators` reaches Command's
-// predicate-query parser unescaped, and if Command's parser honors the
-// injected clause, GetSecurityRole could return an unintended (possibly
-// higher-privileged) role. Since the escaping itself isn't fixed here (that's
-// the go-client library's responsibility, out of scope for this
-// provider-side change), this instead verifies the returned role's Name
-// actually matches the declared string -- case-insensitively, consistent with
-// identityRolesResultForRead's role-name matching convention -- before
-// trusting kfRole.Id. A mismatch is treated as unresolved ((nil, nil), same
-// shape as a genuine "not found") so callers' existing not-found handling
-// rejects it rather than silently trusting an unverified query match.
+// It checks that the returned role's Name matches the declared string --
+// case-insensitively, consistent with identityRolesResultForRead's role-name
+// matching convention -- before it uses kfRole.Id. A mismatch is treated as
+// unresolved ((nil, nil), same shape as a genuine "not found"), so callers'
+// existing not-found handling rejects it.
 func resolveDeclaredSecurityRoleByName(client *api.Client, roleStr string) (*api.GetSecurityRoleResponse, error) {
 	kfRole, err := client.GetSecurityRole(roleStr)
 	if err != nil || kfRole == nil {
@@ -439,9 +414,9 @@ func (r resourceSecurityIdentity) Update(
 	// Only run it when the plan explicitly declares the roles attribute. When
 	// roles is genuinely undeclared (Null) : the user simply omitted it from
 	// config : Null must not be conflated with an explicit empty list; the former
-	// preserves the identity's existing roles, the latter clears them. Running
-	// the full-replace sync on an undeclared Null plan stripped every real role
-	// assignment on any unrelated Update.
+	// preserves the identity's existing roles, the latter clears them, so an
+	// unrelated Update with roles undeclared keeps the identity's role
+	// assignments.
 	result := SecurityIdentity{
 		ID:           types.Int64{Value: int64(state.ID.Value)},
 		AccountName:  types.String{Value: state.AccountName.Value},
@@ -454,23 +429,19 @@ func (r resourceSecurityIdentity) Update(
 		// Generate API request body from plan. Every declared role MUST
 		// resolve to a real Keyfactor role before setIdentityRole is ever
 		// called: setIdentityRole performs a full-replace sync of the
-		// identity's role membership, so silently dropping a role here (e.g.
-		// on a lookup error or "not found") would cause setIdentityRole to
-		// actively REVOKE the identity's existing membership in that role :
-		// a silent access change on what looks like a successful apply. A
-		// lookup failure for a declared role must fail the apply with
-		// nothing mutated, matching this project's standing rule that
+		// identity's role membership, so a declared role left out here (e.g.
+		// after a lookup error or "not found") would be removed from the
+		// identity. A lookup failure for a declared role therefore fails the
+		// apply with nothing mutated, matching this project's standing rule that
 		// transient/lookup errors are surfaced, never swallowed.
 		var validRolesInterface []interface{}
 		for _, role := range plan.Roles.Elems {
 			tflog.Info(ctx, fmt.Sprintf("Adding role: %s", role))
 
 			// Use the role's underlying string value directly. role.String()
-			// returns the framework's %q-quoted representation, and the old
-			// `[^\w]` sanitizer stripped more than just the surrounding
-			// quotes -- it also stripped spaces and hyphens from legitimate
-			// role names (e.g. "Power Users" -> "PowerUsers"), causing the
-			// lookup below to look for a role that doesn't exist.
+			// returns the framework's %q-quoted representation; the raw value
+			// keeps spaces and hyphens in legitimate role names (e.g.
+			// "Power Users"), so the lookup below finds the declared role.
 			roleVal, ok := role.(types.String)
 			if !ok {
 				response.Diagnostics.AddError(
@@ -520,11 +491,11 @@ func (r resourceSecurityIdentity) Update(
 			// explicit State.Set would rely on the framework's implicit
 			// default (terraform-plugin-framework's server_updateresource.go
 			// pre-seeds updateResp.State from req.PriorState before calling
-			// Update, so an early return silently persists the untouched OLD
-			// state) -- technically safe (it doesn't claim the plan's roles
-			// were granted), but it gives the operator zero indication that a
-			// partial mutation may have happened on Command itself. Make that
-			// persistence explicit and make the diagnostic say so: state is
+			// Update, so an early return persists the untouched OLD state) --
+			// safe (it doesn't claim the plan's roles were granted), but it
+			// doesn't tell the operator that a partial mutation may have
+			// happened on Command itself. Make that persistence explicit and
+			// make the diagnostic say so: state is
 			// left as the untouched prior values (state, not result, since
 			// result.Roles was never advanced to plan.Roles on this path), and
 			// the next `terraform plan`/refresh will run Read()'s existing
@@ -664,24 +635,19 @@ func (r resourceSecurityIdentity) Create(
 
 	if len(plan.Roles.Elems) > 0 {
 		// Every declared role MUST resolve to a real Keyfactor role before
-		// setIdentityRole is ever called -- mirrors Update()'s fix (see
-		// its comment above for the full rationale: silently dropping an
-		// unresolvable role here previously let it disappear from
-		// validRolesInterface while state still recorded the full declared
-		// list as granted, a silent gap between state and reality). Unlike
-		// Update(), the identity here has already been created, so a lookup
-		// failure can't "abort before mutating anything" -- it aborts before
-		// granting ANY of the declared roles, and persists the tainted
-		// `result` above (identity tracked in state, zero roles) so the
-		// failure is unambiguous and nothing is silently claimed granted.
+		// setIdentityRole is ever called, as in Update() (see its comment
+		// above). Unlike Update(), the identity here has already been
+		// created, so a lookup failure can't "abort before mutating
+		// anything" -- it aborts before adding ANY of the declared roles,
+		// and persists the tainted `result` above (identity tracked in
+		// state, zero roles), so state records no role that was not added.
 		var validRolesInterface []interface{}
 		for _, role := range plan.Roles.Elems {
 			tflog.Info(ctx, fmt.Sprintf("Adding role: %s", role))
 
-			// Use the role's underlying string value directly -- see the
-			// matching fix in Update() for why the old `[^\w]` regex
-			// sanitizer over role.String() mangled legitimate role names
-			// (e.g. names containing spaces or hyphens).
+			// Use the role's underlying string value directly, as in Update()
+			// (see its comment), so role names containing spaces or hyphens
+			// are looked up as declared.
 			roleVal, ok := role.(types.String)
 			if !ok {
 				response.Diagnostics.AddError(
@@ -778,17 +744,14 @@ func (r resourceSecurityIdentity) ImportState(
 	for _, identity := range identities {
 		// Account names are case-insensitive (Active Directory); see Read.
 		if strings.EqualFold(accountName, identity.AccountName) {
-			// accountName is logged %q-quoted (escaping embedded control
-			// characters like \r\n) rather than with %s, so an account name
-			// crafted to contain a CRLF sequence can't forge fake log lines
-			// under TF_LOG=INFO (CWE-117 log injection); see the identical
-			// rationale on roleLookupLogMessage in this file.
+			// accountName is logged %q-quoted, which escapes control
+			// characters such as \r\n, rather than with %s, so the value
+			// stays on one log line; see roleLookupLogMessage in this file.
 			tflog.Info(ctx, fmt.Sprintf("Found identity with account name: %q", accountName))
 			identityExists = true
-			// identityRolesCanonical builds the same (server canonical role
-			// name, ElemType String) types.List this loop used to build
-			// inline -- reuse it instead of maintaining a second copy of the
-			// same logic.
+			// identityRolesCanonical builds the (server canonical role name,
+			// ElemType String) types.List -- reuse it instead of maintaining a
+			// second copy of the same logic.
 			//
 			// account_name is the ID as given, not Command's spelling of it,
 			// for the reason Read keeps the account_name in state: the

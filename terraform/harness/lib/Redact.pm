@@ -2,7 +2,7 @@ package Redact;
 # Secret redaction for harness output. Shared by parse-log.pl (error excerpts
 # that land in the summary JSON) and redact.pl (stdin->stdout filter used on
 # everything run.sh prints). Conservative by design: it prefers over-redacting
-# (e.g. a variable merely NAMED like a secret) to leaking.
+# (e.g. a variable merely NAMED like a secret) to missing a secret.
 #
 # What it removes:
 #   - PEM private-key blocks (multi-line, stateful in redact_text)

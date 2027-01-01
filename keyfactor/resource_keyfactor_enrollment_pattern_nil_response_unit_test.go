@@ -21,10 +21,8 @@ import (
 // enrollment_pattern.go checked `if err != nil` and then immediately
 // dereferenced the response pointer (enrollmentPatternResponseToState(resp),
 // preserveUndeclaredEnrollmentPatternFields(&plan, current)) with no nil
-// guard at all -- a real, remotely-triggerable panic from a compromised/
-// malicious Command server, a MITM (this provider supports
-// KEYFACTOR_SKIP_VERIFY), or a buggy proxy/load balancer returning an empty
-// 200. Each call site now checks `resp == nil` / `current == nil`
+// guard at all -- a panic when an empty 200 came back (for example from a
+// proxy or load balancer that strips the body). Each call site now checks `resp == nil` / `current == nil`
 // immediately after the err-check block and returns a diagnostics error
 // instead of proceeding.
 //

@@ -66,7 +66,7 @@ var (
 // passwordRandSource is the entropy source for generated passwords. It is
 // crypto/rand's Reader in production; it is a variable only so tests can
 // inject a failing reader to prove that a generation failure is returned to
-// the caller instead of producing a weak or empty password.
+// the caller and no password is produced.
 var passwordRandSource io.Reader = cryptoRand.Reader
 
 // cryptoRandIntn returns a uniformly distributed random integer in [0, n)
@@ -96,8 +96,7 @@ func randomCharFrom(set string) (byte, error) {
 //
 // Every random choice (each character and the final shuffle) is drawn from
 // crypto/rand, because these passwords protect PFX/JKS/ZIP private-key
-// material. math/rand must never be used here: it is a deterministic,
-// predictable generator.
+// material.
 //
 // Parameters:
 //   - passwordLength: The total length of the password to generate
@@ -107,8 +106,7 @@ func randomCharFrom(set string) (byte, error) {
 //
 // Returns:
 //   - A string containing the generated password meeting all specified requirements
-//   - An error if the system random number generator fails; no partial or weaker password is
-//     ever returned in that case
+//   - An error if the system random number generator fails; no password is returned in that case
 func generatePassword(passwordLength, minSpecialChar, minNum, minUpperCase int) (string, error) {
 	var password strings.Builder
 
@@ -144,8 +142,8 @@ func generatePassword(passwordLength, minSpecialChar, minNum, minUpperCase int) 
 		return "", err
 	}
 
-	// Fisher-Yates shuffle with crypto-random indices, so the position of
-	// the guaranteed special/digit/uppercase characters is not predictable.
+	// Fisher-Yates shuffle with crypto-random indices, so the guaranteed
+	// special/digit/uppercase characters end up at random positions.
 	chars := []byte(password.String())
 	for i := len(chars) - 1; i > 0; i-- {
 		j, err := cryptoRandIntn(i + 1)
@@ -730,12 +728,8 @@ func parseRetryAfter(resp *http.Response) time.Duration {
 //	ClaimValue -eq "DOMAIN\user"    400 "Invalid escaped character u"
 //	the same with `\\`              200: an escaped backslash parses
 //
-// So a value with a backslash that is sent unescaped fails with "Invalid escaped character", and a quote or
-// a trailing backslash breaks out of the literal. Limit of the evidence: no object on the lab has a
-// backslash in its name, so an escaped backslash was seen to parse but not to match a name that contains one.
-//
-// Known remaining gap: keyfactor-go-client's GetSecurityRole (used by keyfactor_identity role lookups, see
-// resolveDeclaredSecurityRoleByName) builds its `name -eq` query without escaping; it cannot be fixed here.
+// Limit of the evidence: no object on the lab has a backslash in its name, so an escaped backslash was seen
+// to parse but not to match a name that contains one.
 func escapePQLValue(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `"`, `\"`)
@@ -744,7 +738,7 @@ func escapePQLValue(s string) string {
 
 // pqlQuote returns v as a double-quoted PQL string literal, escaped by escapePQLValue. Every string value
 // the provider builds into a QueryString goes through it, so a name or value containing a backslash or a
-// double quote is looked up as itself and cannot change the meaning of the query.
+// double quote is looked up as itself.
 func pqlQuote(v string) string {
 	return `"` + escapePQLValue(v) + `"`
 }
@@ -1933,65 +1927,37 @@ const enrollmentTimeoutSkew = 2 * time.Minute
 // enrollmentTimeoutSkewTightened is used instead of enrollmentTimeoutSkew
 // when neither Template nor CertificateAuthority is available as a
 // discriminator for this request (orphanRecoveryCriteria.weakSignalPath --
-// the mainstream v25+ enrollment-pattern path). CommonName, freshness, and
-// requester identity are carrying more of the load in that path, so the
-// freshness window is narrowed accordingly: 2 minutes of skew tolerance is
-// reasonable when it's one signal among six, but leaves an unnecessarily
-// wide gap for colliding with a genuinely unrelated, concurrent enrollment
-// of the same CN by the same requester when it's one of only three. 30
-// seconds still comfortably absorbs realistic clock skew between this
-// process and Command (the scenario enrollmentTimeoutSkew exists for) while
-// meaningfully narrowing that collision window.
+// the mainstream v25+ enrollment-pattern path), and when the provider's own
+// identity is permanently unavailable
+// (orphanRecoveryIdentity.permanentlyUnavailable). Those requests have fewer
+// discriminators than one with a template, a CA and a requester name the
+// provider can compare. The requester name takes part only where Command
+// records a name the provider knows (see orphanRecoveryIdentity); otherwise
+// a sole match is adopted without comparing it. The freshness window is
+// narrowed accordingly, so a concurrent enrollment of the same CN is less
+// likely to fall inside it. 30 seconds still comfortably absorbs realistic
+// clock skew between this process and Command (the scenario
+// enrollmentTimeoutSkew exists for).
 const enrollmentTimeoutSkewTightened = 30 * time.Second
 
-// Historical note: this package used to keep the plaintext PFX enrollment
-// password (auto-generated or user-supplied via key_password) out of
-// TF_LOG=DEBUG output via a maskPFXEnrollmentPasswordInLogs helper that
-// called tflog.MaskFieldValuesWithFieldKeys / MaskAllFieldValuesStrings /
-// MaskMessageStrings with the RAW password value -- i.e. masking a literal
-// substring of the raw secret out of already-rendered/serialized log text.
-//
-// That approach missed JSON-escaped forms, as did
-// maskCertificateStoreCredentialsInLogs (see redactUpdateStoreFctArgsForLogging
-// above): resource_keyfactor_certificate.go's PFX enrollment path marshaled
-// *api.EnrollPFXFctArgsV2 (carrying the real password in its Password field)
-// to JSON before logging it, and encoding/json escapes '"' and '\\' when
-// serializing a string field, so a password containing either character no
-// longer appears as a contiguous substring of the raw password in the
-// JSON-rendered text -- confirmed via direct reproduction. The fix now
-// redacts the Password field on a copy of *api.EnrollPFXFctArgsV2 BEFORE
-// marshaling for logging (see enrollPFXV2 in resource_keyfactor_certificate.go),
-// rather than masking the rendered JSON afterward; no helper function is
-// needed for that single-field case, unlike the certificate-store case
-// which also has to rebuild a nested pre-serialized PropertiesString.
-
-// redactedSecretLogPlaceholder replaces a plaintext secret value in a
-// logging-only copy of a struct/map, in place of the real value, wherever
-// this file redacts-before-formatting rather than masking already-rendered
-// text (see redactUpdateStoreFctArgsForLogging).
+// redactedSecretLogPlaceholder takes the place of a secret value in a
+// logging-only copy of a struct or map. The provider builds that copy, with
+// the secret values replaced, before it formats anything for the log (see
+// redactUpdateStoreFctArgsForLogging). The PFX enrollment path does the same
+// for its single Password field: enrollPFXV2 in resource_keyfactor_certificate.go
+// marshals a copy of *api.EnrollPFXFctArgsV2 whose Password is this
+// placeholder, so it needs no helper function.
 const redactedSecretLogPlaceholder = "***REDACTED***"
 
-// redactUpdateStoreFctArgsForLogging returns a copy of args safe to log at
-// TF_LOG=DEBUG, with plaintext certificate-store credentials -- store_password
-// (Password.SecretValue), and server_username/server_password (embedded in
-// both the Properties map and the pre-serialized PropertiesString) -- replaced
-// with redactedSecretLogPlaceholder BEFORE any %v/json.Marshal formatting
-// happens, instead of masking substrings of the raw secret out of already
-// rendered/serialized text.
-//
-// This replaces an earlier approach (maskCertificateStoreCredentialsInLogs,
-// removed) that called tflog.MaskMessageStrings / tflog.MaskAllFieldValuesStrings
-// to strip the RAW secret value as a literal substring out of the rendered
-// log text. That worked for the %v struct-dump call in Update() (fmt.Sprintf
-// ("...: %v", *updateStoreArgs)) because %v on a pointer field only prints its
-// address, never expanding the actual secret bytes unescaped -- but it did NOT
-// work for the json.Marshal-based dump (fmt.Sprintf("...: %s", json.Marshal
-// (updateStoreArgs))): encoding/json escapes '"', '\\', and other characters
-// in string field values, so a secret containing any of those no longer
-// appears as a contiguous substring of the raw secret in the JSON-rendered
-// text, and the substring mask misses it entirely (confirmed via direct
-// reproduction with a password containing a literal '"'). Redacting the
-// value itself, before either formatting call, covers every escaped form.
+// redactUpdateStoreFctArgsForLogging returns a copy of args for logging at
+// TF_LOG=DEBUG, with the certificate-store credentials -- store_password
+// (Password.SecretValue), server_username/server_password and the store
+// type's Secret properties (in both the Properties map and the
+// pre-serialized PropertiesString) -- replaced with
+// redactedSecretLogPlaceholder. The copy is built before any %v or
+// json.Marshal formatting, so the log output contains no form of those
+// values, whatever characters they hold (encoding/json escapes '"' and '\\',
+// among others, in string values).
 //
 // Only a shallow copy is made: Properties is copied into a new map (so the
 // caller's original map is untouched), and Password -- if it carries a
@@ -2059,29 +2025,25 @@ var updateStoreResponseCredentialPropertyKeys = map[string]bool{
 	"Password":       true,
 }
 
-// redactUpdateStoreResponseForLogging returns a copy of resp safe to log,
-// with plaintext certificate-store credentials redacted out of
-// PropertiesString.
+// redactUpdateStoreResponseForLogging returns a copy of resp for logging,
+// with the certificate-store credentials in PropertiesString replaced with
+// redactedSecretLogPlaceholder.
 //
-// Command's PUT /CertificateStores (UpdateStore) response ECHOES BACK the
-// store's server_username/server_password inside PropertiesString in
-// cleartext -- confirmed via a real recorded cassette fixture
-// (testdata/cassettes/certificate_store_resource_container_preservation_update.yaml),
-// where the Update response body contains
-// "Properties":"{...,\"ServerPassword\":\"<plaintext>\",...,\"ServerUsername\":\"<plaintext>\"}".
-// resource_keyfactor_certificate_store.go's Update() previously logged this
-// response directly at Trace level (fmt.Sprintf("UpdateStoreResponse: %v",
-// *updateResponse)) with no redaction at all.
+// Command's PUT /CertificateStores (UpdateStore) response returns the
+// store's server_username/server_password inside PropertiesString, as the
+// recorded cassette
+// testdata/cassettes/certificate_store_resource_container_preservation_update.yaml
+// shows: its Update response body contains
+// "Properties":"{...,\"ServerPassword\":\"<value>\",...,\"ServerUsername\":\"<value>\"}".
+// resource_keyfactor_certificate_store.go's Update() logs this response at
+// Trace level through redactUpdateStoreResponseForLoggingWithSecretNames.
 //
-// This mirrors redactUpdateStoreFctArgsForLogging's redact-before-format
-// approach: PropertiesString is decoded, the credential-shaped keys are
-// replaced with redactedSecretLogPlaceholder, and it is re-serialized BEFORE
-// being handed to any logging call -- rather than masking substrings out of
-// already-rendered text, which misses secret values whose JSON form escapes
-// characters like '"' and '\\' (see the doc comment on
-// redactUpdateStoreFctArgsForLogging for the full rationale). Only a shallow
-// copy of resp is made; the caller's original response (with real
-// credential values) is untouched and still used to build Terraform state.
+// It follows redactUpdateStoreFctArgsForLogging: PropertiesString is decoded,
+// the credential-shaped keys are replaced with redactedSecretLogPlaceholder,
+// and it is re-serialized before it is handed to any logging call. Only a
+// shallow copy of resp is made; the caller's original response (with the
+// real credential values) is untouched, and Terraform state is still built
+// from it.
 func redactUpdateStoreResponseForLogging(resp *api.UpdateStoreResponse) (*api.UpdateStoreResponse, error) {
 	return redactUpdateStoreResponseForLoggingWithSecretNames(resp, nil)
 }
@@ -2089,8 +2051,8 @@ func redactUpdateStoreResponseForLogging(resp *api.UpdateStoreResponse) (*api.Up
 // redactUpdateStoreResponseForLoggingWithSecretNames is redactUpdateStoreResponseForLogging that also redacts the
 // store type's own Secret properties (secretNames, from secretStorePropertyNames), which a property set through
 // `properties` can be (GH-158), and, whatever its name, any property whose value carries a SecretValue (the form
-// Command takes and may echo for a Secret property, as an object or as a JSON string). The fixed
-// updateStoreResponseCredentialPropertyKeys allowlist alone missed both.
+// Command takes and may echo for a Secret property, as an object or as a JSON string), in addition to the fixed
+// updateStoreResponseCredentialPropertyKeys allowlist.
 func redactUpdateStoreResponseForLoggingWithSecretNames(
 	resp *api.UpdateStoreResponse,
 	secretNames map[string]bool,
@@ -2331,27 +2293,18 @@ type orphanRecoveryIdentity struct {
 	// records, so a candidate recorded under another name is excluded.
 	recordedNameUnknown bool
 
-	// permanentlyUnavailable is true when candidates is empty AND that
-	// emptiness is a KNOWN, structural property of the configured auth mode
-	// -- not just an incidental "nothing relevant happened to be configured"
-	// case. Kerberos authentication via a credential cache
-	// (kerberos_ccache) without an explicit kerberos_username is the one
-	// confirmed case today: keyfactor-auth-client-go's
-	// CommandAuthConfigKerberos.ValidateAuthConfig never requires or derives
-	// Username for that combination, so GetServerConfig().Username is ALWAYS
-	// empty for every request made under this auth mode -- even though the
-	// gokrb5 client it builds via client.NewFromCCache actually has the real
-	// principal available internally (Client.Credentials.UserName()/
-	// Domain()); it is simply never surfaced through GetServerConfig(). The
-	// correct fix is upstream in keyfactor-auth-client-go (populate Username
-	// from the ccache's default principal there); independently re-parsing
-	// the ccache file from this provider would duplicate that auth-layer's
-	// responsibility in the wrong module, for what is -- even when it works
-	// -- only a best-effort discriminator. Until that lands,
-	// findOrphanedCertificateMatch treats this as reduced confidence
-	// (tightened freshness window, matching weakSignalPath's treatment)
-	// rather than silently conflating "not populated" with "nothing to
-	// verify" the way excludes() does for the ordinary empty-candidates case.
+	// permanentlyUnavailable is true when candidates is empty because of the
+	// configured auth mode itself, not because nothing relevant happened to
+	// be configured. Kerberos authentication via a credential cache
+	// (kerberos_ccache) without an explicit kerberos_username is that case:
+	// keyfactor-auth-client-go's CommandAuthConfigKerberos.ValidateAuthConfig
+	// neither requires nor derives Username for that combination, so
+	// GetServerConfig().Username is empty for every request made with it.
+	// (The gokrb5 client it builds via client.NewFromCCache holds the
+	// principal, in Client.Credentials.UserName()/Domain(), but
+	// GetServerConfig() does not return it, and this provider does not parse
+	// the ccache file itself.) selectOrphanedCertificate then uses the
+	// tightened freshness window, as it does for weakSignalPath.
 	permanentlyUnavailable bool
 }
 
@@ -2724,30 +2677,22 @@ func orphanRecoveryCAMatches(candidateCA, expectedCA string) bool {
 // request sent for them to be checked against -- leaving CommonName,
 // ImportDate freshness, Subject/SANs (when the plan populated them), and
 // requester identity (when derivable) as what's actually available. Two
-// mitigations narrow the residual exposure this leaves for that path
-// specifically (see findOrphanedCertificateMatch and
-// recoverOrphanedPFXEnrollment): the freshness window is tightened when
+// further checks apply to that path specifically (see
+// findOrphanedCertificateMatch and recoverOrphanedPFXEnrollment): the
+// freshness window is tightened when
 // Template and CertificateAuthority are both empty, and -- when Command's
 // certificate record exposes it (25.1.0+) -- the resolved EnrollmentPatternId
 // for this request is cross-checked against the adopted candidate as
 // an extra, out-of-band confirmation.
 //
-// Requester-identity discriminator gap for Kerberos-via-credential-cache:
-// when this provider authenticates via kerberos_ccache
-// without an explicit kerberos_username, the client's own username can NEVER
-// be determined from GetServerConfig() (see
-// orphanRecoveryIdentity.permanentlyUnavailable) -- this is a permanent,
-// structural gap for that auth mode specifically, not the ordinary
-// "nothing to compare" case every other auth mode can also hit incidentally.
-// The requester-identity check is one of the few discriminators still
-// meaningful in the weak-signal path above, so this narrows that path's
-// residual margin further for Kerberos-ccache users specifically. Mitigation:
-// findOrphanedCertificateMatch tightens the freshness window for this case
-// exactly as it does for the Template/CertificateAuthority-blank path, even
-// outside that path. The proper fix -- populating Username from the ccache's
-// principal upstream in keyfactor-auth-client-go -- is out of scope here (see
-// permanentlyUnavailable's doc comment for why); this is a documented,
-// deliberate mitigation of a known gap, not a silent one.
+// Kerberos via a credential cache without kerberos_username: the provider
+// can't derive its own name from GetServerConfig() (see
+// orphanRecoveryIdentity.permanentlyUnavailable), and the name Command
+// records is unknown (recordedNameUnknown), so the requester name only
+// breaks ties between several candidates; with no name of its own to
+// compare, it chooses none of them. selectOrphanedCertificate tightens
+// the freshness window for this case as it does for the
+// Template/CertificateAuthority-blank path, also outside that path.
 //
 // What is adopted, then, is a certificate that satisfies every discriminator
 // above within the freshness window: the requester name takes part where
@@ -2783,8 +2728,8 @@ type orphanRecoveryCriteria struct {
 // weakSignalPath reports whether neither Template nor CertificateAuthority
 // is available as a discriminator for this request -- the mainstream v25+
 // enrollment-pattern path (see orphanRecoveryCriteria doc comment). This
-// governs which selectOrphanedCertificate/recoverOrphanedPFXEnrollment
-// mitigations apply.
+// governs which of the additional selectOrphanedCertificate/
+// recoverOrphanedPFXEnrollment checks apply.
 func (c orphanRecoveryCriteria) weakSignalPath() bool {
 	return c.Template == "" && c.CertificateAuthority == ""
 }
@@ -2840,10 +2785,9 @@ func selectOrphanedCertificate(
 	skew := enrollmentTimeoutSkew
 	if criteria.weakSignalPath() || criteria.Identity.permanentlyUnavailable {
 		// Template and CertificateAuthority aren't usable discriminators for
-		// this request (see orphanRecoveryCriteria doc comment) -- CN,
-		// freshness, and requester identity are carrying more of the load, so
-		// tighten the freshness window rather than relying on the same
-		// margin as the template/CA-populated path. The same tightening
+		// this request (see orphanRecoveryCriteria doc comment), so tighten
+		// the freshness window rather than relying on the same margin as the
+		// template/CA-populated path. The same tightening
 		// applies whenever the requester-identity discriminator itself is
 		// known to be structurally unavailable for this request's auth mode
 		// (see orphanRecoveryIdentity.permanentlyUnavailable -- e.g.
@@ -3240,7 +3184,7 @@ type orphanRecoveryRequest struct {
 // The template's numeric ID is resolved so the discriminator can compare IDs instead of names: Command's
 // certificate record (TemplateName) always carries the template's DISPLAY name, while the request -- and the
 // schema's documented, common configuration -- carries the SHORT name. Comparing those two strings directly
-// almost never matches, which silently defeated recovery for the mainstream case. A lookup failure is not
+// almost never matches, so recovery would fail for the mainstream case. A lookup failure is not
 // fatal: selectOrphanedCertificate falls back to a case-insensitive name comparison when no ID could be
 // resolved.
 func newOrphanRecoveryCriteria(
@@ -3323,35 +3267,30 @@ func locateOrphanForAdoption(
 		),
 	)
 
-	// F2 pattern-based-path hardening: when Template and CertificateAuthority
+	// Pattern-based path: when Template and CertificateAuthority
 	// were both unavailable as discriminators (weakSignalPath -- see
-	// orphanRecoveryCriteria), CommonName, freshness, and requester identity
-	// did the narrowing above. If this request resolved a specific enrollment
-	// pattern and Command's certificate record exposes EnrollmentPatternId
+	// orphanRecoveryCriteria), the remaining discriminators (see
+	// selectOrphanedCertificate) did the narrowing above. If this request
+	// resolved a specific enrollment pattern and Command's certificate record
+	// exposes EnrollmentPatternId
 	// (25.1.0+), cross-check it against the adopted candidate as an
 	// extra, independent confirmation. An explicit disagreement (both sides
 	// non-zero and different) is rejected outright. A server that doesn't
 	// return the field at all (pre-25.1, or this specific candidate omitted
 	// it) means "cannot verify" -- not a mismatch -- so recovery proceeds on
-	// the already-tightened freshness window alone, consistent with this
-	// path's documented residual risk.
+	// the already-tightened freshness window alone.
 	//
-	// Round 3 (F2) hardening: a FAILED confirmation call (ctxErr != nil --
-	// transient network error, rate limiting, anything) is deliberately NOT
-	// treated the same as "the field is absent" above. "Absent" is an
-	// expected, steady-state shape (older Command versions never send this
-	// field at all); an API error is a one-off failure of a check that, had
-	// it succeeded, could have confirmed OR refuted the match. Silently
-	// falling back to tflog.Warn-only and proceeding on the freshness-only
-	// signal alone would degrade EXACTLY the confirmation this weak-signal
-	// path added this check to get, with no operator-visible record
-	// distinguishing "the check ran and passed" from "the check errored and
-	// was skipped" -- an auditor reviewing `terraform apply` output could not
-	// tell the difference. Given this path's discriminators are already
-	// thin, fail closed instead: refuse the adoption and surface a distinct,
-	// explicit diagnostic. The cost of a spurious refusal here is a retried
-	// apply; the cost of a wrong fail-open adoption is Terraform state bound
-	// to the wrong certificate's private key material.
+	// A FAILED confirmation call (ctxErr != nil -- transient network error,
+	// rate limiting, anything) is deliberately NOT treated the same as "the
+	// field is absent" above. "Absent" is an expected, steady-state shape
+	// (older Command versions never send this field at all); an API error
+	// means a check that could have confirmed OR refuted the match did not
+	// run. Recovery then refuses the adoption and returns an error diagnostic
+	// that names the enrollment-pattern confirmation and the underlying
+	// error, so the apply output shows the check did not run. Recovery runs
+	// only after a timeout-shaped enrollment error, so a retried apply enrolls
+	// a new certificate; the certificate found here is adopted only by
+	// importing it with `terraform import`.
 	if criteria.weakSignalPath() && criteria.EnrollmentPatternId > 0 && client != nil {
 		ctxCert, ctxErr := client.GetCertificateContext(&api.GetCertificateContextArgs{Id: match.Id})
 		if ctxErr != nil {
@@ -4039,7 +3978,7 @@ func checkCertDiags(
 				),
 			)
 			// Revocation and expiry are independent, so a revoked certificate still gets its validity period
-			// checked below (it used to return here, which made every revoked certificate report expired = false).
+			// checked below, and its expired value reflects that period.
 		}
 	}
 

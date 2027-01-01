@@ -40,35 +40,33 @@ func decodedLogMessages(t *testing.T, captured string) []string {
 	return messages
 }
 
-// TestUnitCertificateStoreCredentialsNotLoggedInPlaintext is a regression
-// test for a HIGH-severity security bug: resource_keyfactor_certificate_store.go's Update() logs
-// *api.UpdateStoreFctArgs -- which carries plaintext Sensitive: true
-// store/server credentials -- twice at Debug level:
+// TestUnitCertificateStoreCredentialsRedactedInLogs checks that
+// resource_keyfactor_certificate_store.go's Update(), which logs
+// *api.UpdateStoreFctArgs -- carrying the Sensitive: true store/server
+// credentials -- twice at Debug level, logs them redacted:
 //
 //  1. fmt.Sprintf("UpdateStoreFctArgs: %v", *updateStoreArgs) fully expands
 //     the Properties map (built from plan.ServerUsername.Value /
-//     plan.ServerPassword.Value) inline, leaking server_username and
+//     plan.ServerPassword.Value) inline, including server_username and
 //     server_password.
 //  2. fmt.Sprintf("UpdateStoreFctArgs: %s", json.Marshal(updateStoreArgs))
 //     fully serializes the Password pointer (built from
-//     plan.StorePassword.Value), leaking store_password, and re-embeds the
-//     server credentials a second time via PropertiesString.
+//     plan.StorePassword.Value), including store_password, and the server
+//     credentials a second time via PropertiesString.
 //
-// An initial fix attempt masked these by calling tflog.MaskMessageStrings /
-// tflog.MaskAllFieldValuesStrings with the RAW secret value, which does a
-// literal strings.ReplaceAll of that raw value against the rendered log
-// text. That is sufficient for call site 1 (a %v on a pointer field only
-// ever prints its address, never the unescaped secret), but NOT for call
-// site 2: encoding/json escapes '"', '\\', and other characters when
-// serializing a string field, so a secret containing any of those no longer
-// survives as a contiguous substring of the JSON-rendered text and the mask
-// misses it -- reachable at DEBUG, not just TRACE.
+// Masking with tflog.MaskMessageStrings / tflog.MaskAllFieldValuesStrings and
+// the RAW secret value does a literal strings.ReplaceAll of that raw value
+// against the rendered log text. That is sufficient for call site 1 (a %v on
+// a pointer field only ever prints its address, never the secret itself),
+// but NOT for call site 2: encoding/json escapes '"', '\\', and other
+// characters when serializing a string field, so a secret containing any of
+// those is no longer a contiguous substring of the JSON-rendered text.
 //
-// The fix (redactUpdateStoreFctArgsForLogging in helpers.go) builds a
-// REDACTED COPY of the args -- secrets replaced with a fixed placeholder --
-// before either formatting call happens, closing the bypass class entirely
-// instead of masking rendered/serialized text after the fact.
-func TestUnitCertificateStoreCredentialsNotLoggedInPlaintext(t *testing.T) {
+// So redactUpdateStoreFctArgsForLogging in helpers.go builds a REDACTED COPY
+// of the args -- secrets replaced with a fixed placeholder -- before either
+// formatting call happens, instead of masking rendered/serialized text after
+// the fact.
+func TestUnitCertificateStoreCredentialsRedactedInLogs(t *testing.T) {
 	const (
 		// secretStorePassword and secretServerPassword each embed a literal
 		// double quote, which encoding/json escapes to \" when serializing --
@@ -122,17 +120,17 @@ func TestUnitCertificateStoreCredentialsNotLoggedInPlaintext(t *testing.T) {
 		return decodedLogMessages(t, buf.String())
 	}
 
-	t.Run("without any redaction both dumps leak the secrets (reproduces the finding)", func(t *testing.T) {
+	t.Run("without redaction both dumps contain the secrets", func(t *testing.T) {
 		messages := strings.Join(logBothDumps(buildArgs()), "\n")
 		// %v struct-dump call: server_username/server_password appear
-		// unescaped (Go's %v on a map[string]interface{} doesn't
+		// as is (Go's %v on a map[string]interface{} doesn't
 		// JSON-encode), and json.Marshal call: all three appear
 		// JSON-escaped.
 		for _, secret := range []string{secretServerUsername} {
 			if !strings.Contains(messages, secret) {
 				t.Fatalf(
-					"expected unredacted log output to contain plaintext secret %q (demonstrating the bug being "+
-						"fixed), but it did not -- the reproduction no longer matches the vulnerable code path: %s",
+					"expected unredacted log output to contain secret %q, but it did not -- this subtest no "+
+						"longer matches the logging call sites: %s",
 					secret, messages,
 				)
 			}
@@ -140,18 +138,17 @@ func TestUnitCertificateStoreCredentialsNotLoggedInPlaintext(t *testing.T) {
 		for _, secret := range []string{escapedStorePassword, escapedServerPassword} {
 			if !strings.Contains(messages, secret) {
 				t.Fatalf(
-					"expected unredacted log output to contain JSON-escaped plaintext secret %q (demonstrating "+
-						"the bug being fixed), but it did not -- the reproduction no longer matches the "+
-						"vulnerable code path: %s", secret, messages,
+					"expected unredacted log output to contain JSON-escaped secret %q, but it did not -- this "+
+						"subtest no longer matches the logging call sites: %s", secret, messages,
 				)
 			}
 		}
 	})
 
-	t.Run("substring masking of the raw secret against rendered text is bypassed by JSON escaping", func(t *testing.T) {
-		// This reproduces the initial fix attempt's approach directly to prove the
-		// bypass exists independent of whatever the production code does
-		// today.
+	t.Run("substring masking of the raw secret misses its JSON-escaped form", func(t *testing.T) {
+		// This runs the substring-masking approach directly, to show that it
+		// misses the escaped form independent of whatever the production code
+		// does today.
 		var buf bytes.Buffer
 		ctx := tflogtest.RootLogger(context.Background(), &buf)
 		for _, secret := range []string{secretStorePassword, secretServerUsername, secretServerPassword} {
@@ -169,21 +166,21 @@ func TestUnitCertificateStoreCredentialsNotLoggedInPlaintext(t *testing.T) {
 
 		messages := strings.Join(decodedLogMessages(t, buf.String()), "\n")
 		// The quote in each secret is escaped to \" by json.Marshal, so the
-		// literal (unescaped) secret substring no longer appears in the JSON
-		// dump line -- but the ESCAPED form does, proving the leak survived
-		// the mask via the json.Marshal call site.
+		// literal secret substring no longer appears in the JSON
+		// dump line -- but the ESCAPED form does, so the mask misses it at the
+		// json.Marshal call site.
 		if !strings.Contains(messages, escapedStorePassword) {
 			t.Fatalf(
-				"expected substring masking to be bypassed by JSON escaping for the store password, but the "+
-					"escaped secret %q was not found in output -- the reproduction no longer matches the "+
-					"documented bypass: %s", escapedStorePassword, messages,
+				"expected substring masking to miss the JSON-escaped store password, but the escaped secret "+
+					"%q was not found in output -- this subtest no longer shows why masking isn't used: %s",
+				escapedStorePassword, messages,
 			)
 		}
 		if !strings.Contains(messages, escapedServerPassword) {
 			t.Fatalf(
-				"expected substring masking to be bypassed by JSON escaping for the server password, but the "+
-					"escaped secret %q was not found in output -- the reproduction no longer matches the "+
-					"documented bypass: %s", escapedServerPassword, messages,
+				"expected substring masking to miss the JSON-escaped server password, but the escaped secret "+
+					"%q was not found in output -- this subtest no longer shows why masking isn't used: %s",
+				escapedServerPassword, messages,
 			)
 		}
 	})
@@ -198,12 +195,12 @@ func TestUnitCertificateStoreCredentialsNotLoggedInPlaintext(t *testing.T) {
 
 		for _, secret := range []string{secretStorePassword, secretServerUsername, secretServerPassword} {
 			if strings.Contains(messages, secret) {
-				t.Fatalf("plaintext secret %q leaked into log output: %s", secret, messages)
+				t.Fatalf("secret %q appears in the log output: %s", secret, messages)
 			}
 		}
 		for _, escaped := range []string{escapedStorePassword, escapedServerPassword} {
 			if strings.Contains(messages, escaped) {
-				t.Fatalf("JSON-escaped plaintext secret %q leaked into log output: %s", escaped, messages)
+				t.Fatalf("JSON-escaped secret %q appears in the log output: %s", escaped, messages)
 			}
 		}
 		if !strings.Contains(messages, redactedSecretLogPlaceholder) {
@@ -273,40 +270,38 @@ func TestUnitRedactUpdateStoreFctArgsForLoggingPreservesNonSecretFields(t *testi
 	}
 }
 
-// TestUnitCertificateStoreUpdateResponseNotLoggedInPlaintext is a regression
-// test for a HIGH-severity security bug, adjacent to the one above:
-// resource_keyfactor_certificate_store.go's Update() logs the RESPONSE it
-// gets back from Command's PUT /CertificateStores at Trace level --
-// fmt.Sprintf("UpdateStoreResponse: %v", *updateResponse) -- with no
-// redaction at all. Command's own API response ECHOES BACK the store's
+// TestUnitCertificateStoreUpdateResponseRedactedInLogs checks that
+// resource_keyfactor_certificate_store.go's Update(), which logs the RESPONSE
+// it gets back from Command's PUT /CertificateStores at Trace level --
+// fmt.Sprintf("UpdateStoreResponse: %v", *updateResponse) -- logs it
+// redacted. Command's API response echoes the store's
 // server_username/server_password inside the response's PropertiesString
-// field in cleartext. This is confirmed via a real recorded cassette
-// fixture (testdata/cassettes/certificate_store_resource_container_preservation_update.yaml),
+// field. This is confirmed via a real recorded cassette fixture
+// (testdata/cassettes/certificate_store_resource_container_preservation_update.yaml),
 // whose PUT/Update response body contains
-// "Properties":"{...,\"ServerPassword\":\"<plaintext-guid>\",...,\"ServerUsername\":\"<plaintext-guid>\"}".
+// "Properties":"{...,\"ServerPassword\":\"<guid>\",...,\"ServerUsername\":\"<guid>\"}".
 //
 // *api.UpdateStoreResponse is a different type from *api.UpdateStoreFctArgs
 // (the request type redactUpdateStoreFctArgsForLogging above handles), so
-// that helper does not apply here. The fix
-// (redactUpdateStoreResponseForLogging in helpers.go) follows the same
-// redact-before-format convention: PropertiesString is decoded, the
+// that helper does not apply here. redactUpdateStoreResponseForLogging in
+// helpers.go follows the same redact-before-format convention: PropertiesString is decoded, the
 // credential-shaped keys are replaced with redactedSecretLogPlaceholder,
 // and it is re-serialized BEFORE the Trace call formats it.
-func TestUnitCertificateStoreUpdateResponseNotLoggedInPlaintext(t *testing.T) {
+func TestUnitCertificateStoreUpdateResponseRedactedInLogs(t *testing.T) {
 	const (
-		plaintextServerUsername = "11376ee5-d19d-4265-948e-ce167a320544"
-		// Embeds a literal double quote, matching the JSON-escaping-bypass
-		// class the sibling request-side test above guards against.
-		plaintextServerPassword = `c37bad9a-0e5e-4165-a1c6-a0"feab389cbd`
+		rawServerUsername = "11376ee5-d19d-4265-948e-ce167a320544"
+		// Embeds a literal double quote, the JSON-escaping case the sibling
+		// request-side test above checks.
+		rawServerPassword = `c37bad9a-0e5e-4165-a1c6-a0"feab389cbd`
 	)
-	escapedServerPassword := strings.ReplaceAll(plaintextServerPassword, `"`, `\"`)
+	escapedServerPassword := strings.ReplaceAll(rawServerPassword, `"`, `\"`)
 
 	buildResponse := func() *api.UpdateStoreResponse {
 		properties := map[string]interface{}{
 			"KubeSecretType": "tls",
-			"ServerPassword": plaintextServerPassword,
+			"ServerPassword": rawServerPassword,
 			"ServerUseSsl":   "true",
-			"ServerUsername": plaintextServerUsername,
+			"ServerUsername": rawServerUsername,
 		}
 		propertiesStr, err := mapToEscapedJSONString(properties)
 		if err != nil {
@@ -328,20 +323,18 @@ func TestUnitCertificateStoreUpdateResponseNotLoggedInPlaintext(t *testing.T) {
 		return decodedLogMessages(t, buf.String())
 	}
 
-	t.Run("without redaction the raw response leaks server credentials (reproduces the finding)", func(t *testing.T) {
+	t.Run("without redaction the raw response contains the server credentials", func(t *testing.T) {
 		messages := strings.Join(logResponse(buildResponse()), "\n")
-		if !strings.Contains(messages, plaintextServerUsername) {
+		if !strings.Contains(messages, rawServerUsername) {
 			t.Fatalf(
-				"expected unredacted log output to contain plaintext server_username %q (demonstrating the bug "+
-					"being fixed), but it did not -- the reproduction no longer matches the vulnerable code "+
-					"path: %s", plaintextServerUsername, messages,
+				"expected unredacted log output to contain server_username %q, but it did not -- this "+
+					"subtest no longer matches the response shape: %s", rawServerUsername, messages,
 			)
 		}
 		if !strings.Contains(messages, escapedServerPassword) {
 			t.Fatalf(
-				"expected unredacted log output to contain plaintext server_password %q (demonstrating the bug "+
-					"being fixed), but it did not -- the reproduction no longer matches the vulnerable code "+
-					"path: %s", escapedServerPassword, messages,
+				"expected unredacted log output to contain server_password %q, but it did not -- this "+
+					"subtest no longer matches the response shape: %s", escapedServerPassword, messages,
 			)
 		}
 	})
@@ -353,9 +346,9 @@ func TestUnitCertificateStoreUpdateResponseNotLoggedInPlaintext(t *testing.T) {
 		}
 
 		messages := strings.Join(logResponse(redacted), "\n")
-		for _, secret := range []string{plaintextServerUsername, plaintextServerPassword, escapedServerPassword} {
+		for _, secret := range []string{rawServerUsername, rawServerPassword, escapedServerPassword} {
 			if strings.Contains(messages, secret) {
-				t.Fatalf("plaintext secret %q leaked into log output: %s", secret, messages)
+				t.Fatalf("secret %q appears in the log output: %s", secret, messages)
 			}
 		}
 		if !strings.Contains(messages, redactedSecretLogPlaceholder) {

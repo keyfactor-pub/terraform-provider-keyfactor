@@ -11,8 +11,8 @@ import (
 
 // Regression tests for Secret-typed store properties set through the `properties` attribute (GH-158 sends them
 // as {"value":{"SecretValue":...}}). `properties` is not Sensitive, so the provider warns, and the Update
-// response trace log must not print them: it used to redact only a fixed allowlist of names
-// (ServerUsername, ServerPassword, Password).
+// response trace log must not print them, whatever their names (not only ServerUsername, ServerPassword and
+// Password).
 
 func secretPropertyTestStoreType() *api.CertificateStoreType {
 	return &api.CertificateStoreType{
@@ -93,8 +93,8 @@ func decodedResponseProperties(t *testing.T, resp *api.UpdateStoreResponse) map[
 	return out
 }
 
-// Red at 05a9f7d: the response redaction matched only ServerUsername/ServerPassword/Password by name, so a
-// SecretValue under any other name was logged in the clear.
+// The response redaction replaces a property whose value carries a SecretValue, whatever the property's name,
+// not only ServerUsername/ServerPassword/Password.
 func TestUnitCertificateStoreUpdateResponseRedactsSecretValueShape(t *testing.T) {
 	const s1, s2 = "shape-secret-object-91c2", "shape-secret-string-44ab"
 	resp := updateResponseWithProperties(t, map[string]interface{}{
@@ -110,7 +110,7 @@ func TestUnitCertificateStoreUpdateResponseRedactsSecretValueShape(t *testing.T)
 	}
 	for _, s := range []string{s1, s2} {
 		if strings.Contains(redacted.PropertiesString, s) {
-			t.Fatalf("SecretValue %q leaked into the logged response: %s", s, redacted.PropertiesString)
+			t.Fatalf("SecretValue %q appears in the logged response: %s", s, redacted.PropertiesString)
 		}
 	}
 	got := decodedResponseProperties(t, redacted)
@@ -137,7 +137,7 @@ func TestUnitCertificateStoreUpdateResponseRedactsSecretTypedNames(t *testing.T)
 		t.Fatalf("redactUpdateStoreResponseForLoggingWithSecretNames: %v", err)
 	}
 	if strings.Contains(redacted.PropertiesString, plain) {
-		t.Fatalf("Secret-typed property leaked into the logged response: %s", redacted.PropertiesString)
+		t.Fatalf("Secret-typed property appears in the logged response: %s", redacted.PropertiesString)
 	}
 	got := decodedResponseProperties(t, redacted)
 	if got["ApiKey"] != redactedSecretLogPlaceholder || got["Region"] != "eu-west-1" {

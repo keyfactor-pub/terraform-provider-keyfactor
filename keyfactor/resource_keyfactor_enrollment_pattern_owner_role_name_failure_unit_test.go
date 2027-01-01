@@ -14,21 +14,19 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Regression tests: owner-role-name audit signal on a failed update.
+// Owner-role-name log line on a failed update.
 //
 // enrollmentPatternPolicyRelevantFieldChanges logs an "attempted"
 // policies.default_certificate_owner_role_id change line BEFORE the
-// Update() PUT call runs, so that field always has audit signal even when
-// the PUT subsequently fails. Its sibling,
-// policies.default_certificate_owner_role_name, is audited by a separate
-// function (enrollmentPatternOwnerRoleNameChange) that only runs AFTER a
-// successful PUT response -- so on a PUT failure, the id field logs its
-// attempt but the name field logs nothing at all, leaving an auditor with
-// no human-readable context for a failed ownership-role change (and no way
-// to recover it later if the role is renamed/deleted).
+// Update() PUT call runs, so that field is logged even when the PUT
+// subsequently fails. Its sibling, policies.default_certificate_owner_role_name,
+// is logged by a separate function (enrollmentPatternOwnerRoleNameChange)
+// that runs only AFTER a successful PUT response, because the resolved name
+// comes from that response.
 //
-// enrollmentPatternOwnerRoleNameChangeAttemptedOnFailure closes this gap
-// with a best-effort substitute logged from Update()'s PUT-error branch.
+// On a PUT failure, Update()'s PUT-error branch logs
+// enrollmentPatternOwnerRoleNameChangeAttemptedOnFailure's best-effort line
+// instead: the attempted change and the prior role name.
 // ---------------------------------------------------------------------------
 
 func TestUnitEnrollmentPatternOwnerRoleNameChangeAttemptedOnFailure(t *testing.T) {
@@ -106,10 +104,9 @@ func newEnrollmentPatternFailingUpdateTestServer(t *testing.T) *httptest.Server 
 }
 
 // TestUnitEnrollmentPatternUpdateLogsOwnerRoleNameAttemptOnFailedPUT is the
-// end-to-end regression test: with a real (simulated) PUT
-// failure, and an owner-role-id change in flight, Update() must still emit
-// a role-name-related audit log line -- previously nothing would have been
-// logged for this field on this path at all.
+// end-to-end test: with a real (simulated) PUT failure, and an
+// owner-role-id change in flight, Update() logs a role-name line that
+// includes the prior role name.
 func TestUnitEnrollmentPatternUpdateLogsOwnerRoleNameAttemptOnFailedPUT(t *testing.T) {
 	var buf bytes.Buffer
 	ctx := tflogtest.RootLogger(context.Background(), &buf)
@@ -162,8 +159,8 @@ func TestUnitEnrollmentPatternUpdateLogsOwnerRoleNameAttemptOnFailedPUT(t *testi
 	messages := strings.Join(decodedLogMessages(t, buf.String()), "\n")
 	if !strings.Contains(messages, "policies.default_certificate_owner_role_name") {
 		t.Errorf(
-			"expected a policies.default_certificate_owner_role_name audit log line on the failed-PUT path "+
-				"(previously nothing was logged for this field at all when the PUT failed), got log output: %s",
+			"expected a policies.default_certificate_owner_role_name audit log line on the failed-PUT path, "+
+				"got log output: %s",
 			messages,
 		)
 	}

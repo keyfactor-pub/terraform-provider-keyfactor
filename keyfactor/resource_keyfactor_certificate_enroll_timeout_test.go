@@ -494,13 +494,11 @@ func TestUnitEnrollPFX_NonTimeoutErrorNotRecovered(t *testing.T) {
 }
 
 // TestUnitEnrollPFX_TimeoutRecovery_RejectsWrongCertificateSameCN is the F2
-// regression test. The original implementation identified a candidate by CN
-// + freshness ONLY, so a DIFFERENT certificate sharing the requested CN --
-// e.g. an unrelated concurrent enrollment for the same hostname -- could be
-// silently adopted: its private key exported into Terraform state and
-// revoked on destroy. Every other discriminator available from the original
-// request (subject, template, CA, SANs, requester identity) must now also
-// match, or Create must fall back to the original timeout error rather than
+// regression test. A candidate must match every discriminator available from
+// the original request (subject, template, CA, SANs, requester identity), not
+// only CN + freshness: a DIFFERENT certificate sharing the requested CN --
+// e.g. an unrelated concurrent enrollment for the same hostname -- is not
+// adopted, and Create falls back to the original timeout error rather than
 // guess.
 func TestUnitEnrollPFX_TimeoutRecovery_RejectsWrongCertificateSameCN(t *testing.T) {
 	const commonName = "tf-unit-wrong-cert.example.com"
@@ -538,7 +536,7 @@ func TestUnitEnrollPFX_TimeoutRecovery_RejectsWrongCertificateSameCN(t *testing.
 	}
 	if result != nil {
 		t.Fatalf(
-			"SECURITY: adopted certificate id %d, which never matched the enrollment request's template/subject; got result %+v",
+			"adopted certificate id %d, which never matched the enrollment request's template/subject; got result %+v",
 			wrongCert.Id, result,
 		)
 	}
@@ -736,9 +734,8 @@ func TestUnitEnrollPFX_TimeoutRecovery_ZIPFormatThreadedWithDecodeTolerance(t *t
 
 // TestUnitFindOrphanedCertificateMatch_StrictDiscriminators is a focused F2
 // unit test directly exercising findOrphanedCertificateMatch's discriminator
-// logic: a certificate that would previously have matched on CN + freshness
-// alone must now also match on subject, template, certificate authority,
-// and SANs, or be rejected.
+// logic: a certificate that matches on CN + freshness must also match on
+// subject, template, certificate authority, and SANs, or be rejected.
 func TestUnitFindOrphanedCertificateMatch_StrictDiscriminators(t *testing.T) {
 	const commonName = "tf-unit-strict-match.example.com"
 	now := time.Now().UTC()
@@ -924,15 +921,14 @@ func TestUnitFindOrphanedCertificateMatch_RequesterIdentityMismatch(t *testing.T
 }
 
 // TestUnitOrphanRecoveryIdentityForClient_KerberosCCacheWithoutUsername_MarkedPermanentlyUnavailable
-// is the regression test for the auth-config-detection half of
-// the fix: keyfactor-auth-client-go's CommandAuthConfigKerberos never
-// requires or populates Username when authenticating via kerberos_ccache
-// without an explicit kerberos_username, so GetServerConfig().Username is
-// ALWAYS empty for that auth mode -- a permanent, structural gap, not the
-// ordinary "nothing relevant happened to be configured" case every other
-// auth mode can also hit incidentally. orphanRecoveryIdentityForClient must
-// distinguish the two so callers can treat this case as reduced confidence
-// rather than silently treating "not populated" as "nothing to verify".
+// checks the auth-config detection: keyfactor-auth-client-go's
+// CommandAuthConfigKerberos neither requires nor populates Username when
+// authenticating via kerberos_ccache without an explicit kerberos_username, so
+// GetServerConfig().Username is empty for every request in that auth mode,
+// unlike the ordinary "nothing relevant happened to be configured" case every
+// other auth mode can also hit. orphanRecoveryIdentityForClient marks this
+// case permanentlyUnavailable, so selectOrphanedCertificate uses the
+// tightened freshness window for it.
 func TestUnitOrphanRecoveryIdentityForClient_KerberosCCacheWithoutUsername_MarkedPermanentlyUnavailable(t *testing.T) {
 	ctx := context.Background()
 
@@ -954,8 +950,8 @@ func TestUnitOrphanRecoveryIdentityForClient_KerberosCCacheWithoutUsername_Marke
 	if !identity.permanentlyUnavailable {
 		t.Fatal(
 			"expected the identity discriminator to be marked permanentlyUnavailable for Kerberos-ccache auth " +
-				"without an explicit username -- this is a KNOWN structural gap, not an incidental " +
-				"'nothing configured' case, and must be handled as reduced confidence rather than a silent no-op",
+				"without an explicit username -- it is a property of that auth mode, not an incidental " +
+				"'nothing configured' case, and gets the tightened freshness window",
 		)
 	}
 
@@ -992,14 +988,13 @@ func TestUnitOrphanRecoveryIdentityForClient_KerberosCCacheWithoutUsername_Marke
 }
 
 // TestUnitFindOrphanedCertificateMatch_KerberosCCacheIdentityUnavailable_TightensFreshnessEvenWithTemplateAndCA
-// is the regression test proving the mitigation is a real,
-// active behavior change and not a documentation-only no-op: when the
-// requester-identity discriminator is known permanently unavailable
-// (Kerberos-ccache without a username), findOrphanedCertificateMatch must
+// checks the tightened freshness window: when the
+// provider can't derive its own requester name (Kerberos-ccache without a
+// username, permanentlyUnavailable), findOrphanedCertificateMatch must
 // tighten the freshness window to enrollmentTimeoutSkewTightened even when
 // Template and CertificateAuthority are BOTH populated -- i.e. even OUTSIDE
-// weakSignalPath, since this request is independently missing a
-// discriminator other configurations would have.
+// weakSignalPath, since this request has one discriminator fewer than other
+// configurations.
 func TestUnitFindOrphanedCertificateMatch_KerberosCCacheIdentityUnavailable_TightensFreshnessEvenWithTemplateAndCA(t *testing.T) {
 	const commonName = "tf-unit-kerberos-ccache-identity.example.com"
 	now := time.Now().UTC()
@@ -1034,8 +1029,8 @@ func TestUnitFindOrphanedCertificateMatch_KerberosCCacheIdentityUnavailable_Tigh
 		t.Fatal(
 			"expected the tightened freshness window to reject a 90s-stale candidate once the requester-identity " +
 				"discriminator is known permanently unavailable (Kerberos-ccache without username), even with " +
-				"Template/CertificateAuthority both populated -- if this now succeeds, the F3 mitigation silently " +
-				"stopped applying",
+				"Template/CertificateAuthority both populated -- if this succeeds, the F3 tightened window " +
+				"is not applied",
 		)
 	}
 }
@@ -1241,8 +1236,7 @@ func TestUnitEnrollPFX_TimeoutRecovery_PatternBasedPath_EnrollmentPatternIdAgree
 // is the F2 "cannot verify" case: a pre-25.1 Command server (or any response
 // that simply omits EnrollmentPatternId) means the confirmation signal isn't
 // available -- that must NOT be treated as a mismatch. Recovery proceeds on
-// the already-tightened freshness window alone, per the documented residual
-// risk.
+// the already-tightened freshness window alone.
 func TestUnitEnrollPFX_TimeoutRecovery_PatternBasedPath_UnknownEnrollmentPatternIdNotRejected(t *testing.T) {
 	const (
 		commonName = "tf-unit-pattern-unknown.example.com"
@@ -1288,15 +1282,11 @@ func TestUnitEnrollPFX_TimeoutRecovery_PatternBasedPath_UnknownEnrollmentPattern
 // cross-check call (as opposed to a successful call whose response simply
 // omits EnrollmentPatternId -- the "cannot verify" case covered by
 // TestUnitEnrollPFX_TimeoutRecovery_PatternBasedPath_UnknownEnrollmentPatternIdNotRejected
-// above) must NOT be silently treated the same way. Before the fix, an
-// errored confirmation call only logged a tflog.Warn (invisible without
-// TF_LOG) and proceeded to adopt on the freshness-only signal alone --
-// silently degrading to a weaker safety level than the earlier fix established for
-// exactly this weak-signal path, with no operator-visible record
-// distinguishing "the check ran and passed" from "the check errored and was
-// skipped". The fix fails closed: refuse the adoption with a diagnostic that
-// explicitly names the failed compensating control, distinct from both the
-// generic "adopted" success warning and the "disagreement" rejection.
+// above) is not treated the same way. Recovery fails closed: it refuses the
+// adoption with a diagnostic that explicitly names the check that could not
+// run, distinct from both the generic "adopted" success warning and the
+// "disagreement" rejection, so "the check ran and passed" and "the check
+// errored" are distinguishable in the apply output.
 func TestUnitEnrollPFX_TimeoutRecovery_PatternBasedPath_EnrollmentPatternIdCrossCheckErrorRefusesAdoption(t *testing.T) {
 	const (
 		commonName = "tf-unit-pattern-crosscheck-error.example.com"
@@ -1350,7 +1340,7 @@ func TestUnitEnrollPFX_TimeoutRecovery_PatternBasedPath_EnrollmentPatternIdCross
 	}
 	if !found {
 		t.Errorf(
-			"expected the error diagnostic to explicitly name the failed compensating control, got: %v",
+			"expected the error diagnostic to explicitly name the check that could not run, got: %v",
 			diags.Errors(),
 		)
 	}

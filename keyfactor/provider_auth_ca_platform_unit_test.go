@@ -90,8 +90,8 @@ func requireCertNotIn(t *testing.T, bundle string, ca *testCA, what string) {
 func TestUnitAuthCATrustBundle_MacOSWithoutSSLCertFileIsNotApplied(t *testing.T) {
 	asPlatform(t, "darwin")
 	isolateCertEnv(t)
-	// A readable system root file, as macOS has at /etc/ssl/cert.pem: before the fix it was used, and the bundle
-	// built from it replaced the keychain trust.
+	// A readable system root file, as macOS has at /etc/ssl/cert.pem: it is not used, so no bundle built from it
+	// replaces the keychain trust.
 	withSystemRootFiles(t, writeFile(t, "cert.pem", newTestCA(t, "apple-shipped root").pem))
 	authCA := writeFile(t, "idp-ca.pem", newTestCA(t, "idp ca").pem)
 

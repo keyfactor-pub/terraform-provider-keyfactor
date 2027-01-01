@@ -1225,11 +1225,11 @@ func buildTemplateUpdateRequest(
 // /Templates is a full-replace endpoint: buildTemplateUpdateRequest skips
 // any plan field left Null/Unknown (or, for the native-Go-slice/pointer
 // nested fields, nil/empty), and Command then clears that field
-// server-side rather than leaving it unchanged. Before this fix, an update
-// that only declared (say) friendly_name silently reset every OTHER
-// undeclared Optional field on the template -- observed live: key_retention
-// "FromIssuance" -> "None" and allow_one_click_renewals true -> false. This
-// mirrors the same systematic sweep already applied to
+// server-side rather than leaving it unchanged (observed live: key_retention
+// "FromIssuance" -> "None" and allow_one_click_renewals true -> false when
+// they are left off the request). Filling each undeclared field from current
+// keeps the template's other settings when an update declares only (say)
+// friendly_name. This mirrors the same systematic sweep already applied to
 // keyfactor_template_role_binding's buildTemplateRoleBindingUpdateArg.
 //
 // current must come from a GET performed immediately before this update
@@ -1283,27 +1283,27 @@ func preserveUndeclaredTemplateFields(plan *KeyfactorCertificateTemplateState, c
 	// PUT (clearing the role server-side) BEFORE this template's own Update
 	// runs, in the same apply. Keying off "plan is non-null" then
 	// (wrongly) reads as "config declared this list" and skips the fresh
-	// GET, so buildTemplateUpdateRequest re-PUTs the stale, just-revoked
-	// role list with UseAllowedRequesters=true -- silently re-granting an
-	// enrollment permission the user just removed, with no diff and no
-	// error, forever (the next Read just re-absorbs the re-granted role
-	// back into state).
+	// GET, so buildTemplateUpdateRequest re-PUTs the stale role list with
+	// UseAllowedRequesters=true -- putting back a requester the user just
+	// removed, with no diff and no error (the next Read just re-absorbs
+	// that role back into state).
 	//
 	// Keying off CONFIG instead: when config does not declare
 	// allowed_requesters, the fresh GET's value always wins over plan,
 	// regardless of whether plan happens to be null, unknown, or a known
 	// (possibly stale) list. This is a no-op change for every apply where no
 	// concurrent binding mutation happened (plan and the fresh GET already
-	// agree there), and it never re-grants a revoked role. Its one trade-off:
+	// agree there), and it keeps the template's requesters as Command has
+	// them. Its one trade-off:
 	// in the exact binding-destroy-during-this-apply interleaving above, the
 	// fresh GET's value can legitimately disagree with the KNOWN (pinned)
 	// value Terraform core already recorded during planning, which surfaces
 	// as a one-time "Provider produced inconsistent result after apply"
 	// error on that apply. There is no plan-time fix available for that: the
 	// binding resource's Delete that invalidates the pinned plan value runs
-	// AFTER planning, so no plan modifier can see it coming. A loud, one-time
-	// error that self-corrects on retry is the deliberate trade-off versus a
-	// silent, permanent privilege re-grant.
+	// AFTER planning, so no plan modifier can see it coming. A one-time error
+	// that self-corrects on retry is the deliberate trade-off versus quietly
+	// putting a removed requester back.
 	if config == nil || config.AllowedRequesters.Null {
 		plan.AllowedRequesters = c.AllowedRequesters
 	}
@@ -1577,19 +1577,15 @@ func (r resourceCertificateTemplate) Update(
 	// preserveUndeclaredTemplateFields (see its doc comment) to every other
 	// writable field, not just allowed_requesters.
 	//
-	// This fetch used to be gated behind templateUpdateNeedsPreservationFetch,
-	// skipped only when every writable field was already declared on plan.
-	// That gate's field roster had already drifted from
-	// preserveUndeclaredTemplateFields's own logic (the gate only checked
-	// plan.TemplatePolicy == nil, but preserveUndeclaredTemplateFields also
-	// fills nested-null template_policy fields when TemplatePolicy itself is
-	// non-nil) -- a plan fully declared except for one nested template_policy
-	// field would skip the fetch and silently lose that field, the same
-	// bug class the gate existed to prevent. The fetch is now unconditional:
-	// one extra cheap GET in the (rare, for a resource with this many optional
-	// fields) fully-declared case, in exchange for removing that drift hazard
-	// entirely -- preserveUndeclaredTemplateFields is already a no-op when
-	// every field is declared, so this is otherwise behavior-identical.
+	// The fetch is unconditional. A gate that skips it when every writable
+	// field is declared on plan would have to track
+	// preserveUndeclaredTemplateFields's own logic exactly (which also fills
+	// nested-null template_policy fields when TemplatePolicy itself is
+	// non-nil), or a plan declaring everything except one nested
+	// template_policy field would skip the fetch and lose that field. The
+	// cost is one extra cheap GET in the (rare, for a resource with this many
+	// optional fields) fully-declared case; preserveUndeclaredTemplateFields
+	// is a no-op when every field is declared.
 	getReq := templateAPI.NewGetTemplatesByIdRequest(ctx, int32(plan.ID.Value))
 	current, httpResp, err := getReq.Execute()
 	if err != nil {

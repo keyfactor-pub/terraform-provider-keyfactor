@@ -5,8 +5,7 @@
 #        scripts/token-url-host-check.sh --gateway <gateway URL>
 #
 # Some lab targets read a token URL from a Command record (a CA's TokenURL) and send the env file's
-# KEYFACTOR_AUTH_CLIENT_SECRET to it. Whoever can edit that record could otherwise point it at a host they control
-# and collect the secret. This exits 0 only when the URL is https and its host equals the host of
+# KEYFACTOR_AUTH_CLIENT_SECRET to it. This exits 0 only when the URL is https and its host equals the host of
 # KEYFACTOR_AUTH_TOKEN_URL (from the env file), or is listed in KEYFACTOR_TOKEN_URL_HOST_ALLOWLIST (also from the
 # env file; hosts separated by spaces or commas). Hosts compare case-insensitively, without port or trailing dot.
 # Prints nothing on success and one line on stderr on refusal; never prints a credential.

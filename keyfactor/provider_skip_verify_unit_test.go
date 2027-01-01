@@ -129,14 +129,15 @@ func skipVerifyConfig(t *testing.T, serverURL string, skip types.Bool) *provider
 	}
 }
 
-// TestUnitGetServerConfig_SkipTLSVerifyPrecedence is the regression test for an
-// explicit `skip_tls_verify = false` being overridden by KEYFACTOR_SKIP_VERIFY=true.
+// TestUnitGetServerConfig_SkipTLSVerifyPrecedence checks the precedence of
+// `skip_tls_verify` over KEYFACTOR_SKIP_VERIFY, including that an explicit
+// `skip_tls_verify = false` wins over KEYFACTOR_SKIP_VERIFY=true.
 // The fake Command server presents a self-signed certificate, so authentication
 // only succeeds when TLS verification is really off.
 //
-// Before the fix the provider treated an explicit false as "unset" and let the
-// environment variable disable verification (case 1), and keyfactor-auth-client-go
-// then re-applied the environment value for every API client (case 3).
+// The explicit-false cases cover both the provider's own precedence and the
+// environment value the provider normalises for the process, which
+// keyfactor-auth-client-go reads again for every API client.
 func TestUnitGetServerConfig_SkipTLSVerifyPrecedence(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -192,7 +193,7 @@ func TestUnitGetServerConfig_SkipTLSVerifyPrecedence(t *testing.T) {
 }
 
 // TestUnitGetServerConfig_ExplicitFalseKeepsAPIClientVerifying checks the
-// downstream half of the fix on its own: with the environment variable set to
+// API-client side on its own: with the environment variable set to
 // true and `skip_tls_verify = false`, even a client built from a Server config
 // (the API clients' entry point) must still refuse the untrusted server.
 func TestUnitGetServerConfig_ExplicitFalseKeepsAPIClientVerifying(t *testing.T) {

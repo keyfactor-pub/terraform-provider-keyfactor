@@ -10,15 +10,12 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Regression test:
-//
-// resourceEnrollmentPattern.Update logged only "Updating enrollment pattern
-// ID %d" -- no old/new values for the policy-relevant fields actually
-// changing (who can enroll, how strictly, who owns the resulting
-// certificates), leaving an incomplete audit trail for a compliance review.
-// enrollmentPatternPolicyRelevantFieldChanges is the pure diff-detection
-// function factored out of Update() so this can be verified directly,
-// without standing up an HTTP mock for the full Update() call.
+// resourceEnrollmentPattern.Update logs the old and new values of each
+// policy-relevant field that changes (who can enroll, how strictly, who owns
+// the resulting certificates). enrollmentPatternPolicyRelevantFieldChanges is
+// the pure diff-detection function factored out of Update() so this can be
+// verified directly, without standing up an HTTP mock for the full Update()
+// call.
 // ---------------------------------------------------------------------------
 
 func TestUnitEnrollmentPatternPolicyRelevantFieldChanges(t *testing.T) {
@@ -64,12 +61,10 @@ func TestUnitEnrollmentPatternPolicyRelevantFieldChanges(t *testing.T) {
 	})
 
 	// ---------------------------------------------------------------------
-	// Regression tests:
-	// use_ad_permissions, restrict_cas, and allowed_enrollment_types were
-	// missing from Update()'s audit trail even though they are the master
-	// switches governing whether certificate_authority_ids is enforced at all,
-	// and (for allowed_enrollment_types) whether server-side private-key
-	// generation is permitted for the pattern.
+	// Update() logs changes to use_ad_permissions, restrict_cas, and
+	// allowed_enrollment_types: they govern whether certificate_authority_ids
+	// is enforced at all, and (for allowed_enrollment_types) whether
+	// server-side private-key generation is permitted for the pattern.
 	// ---------------------------------------------------------------------
 
 	t.Run("use_ad_permissions change is reported", func(t *testing.T) {
@@ -157,12 +152,10 @@ func TestUnitEnrollmentPatternPolicyRelevantFieldChanges(t *testing.T) {
 	})
 
 	// ---------------------------------------------------------------------
-	// Regression tests:
-	// policies.default_certificate_owner_override, policies.primary_key_
-	// algorithms, and policies.alternative_key_algorithms were not audited
-	// on Update() despite being exactly as security-relevant as the
-	// adjacent fields already covered (access-control override, allowed
-	// key types/sizes/curves).
+	// Update() logs changes to policies.default_certificate_owner_override
+	// (the owner override), policies.primary_key_algorithms and
+	// policies.alternative_key_algorithms (allowed key types, sizes and
+	// curves), like the adjacent policy fields.
 	// ---------------------------------------------------------------------
 
 	t.Run("policies.default_certificate_owner_override change is reported", func(t *testing.T) {
@@ -282,14 +275,11 @@ func TestUnitEnrollmentPatternPolicyRelevantFieldChanges(t *testing.T) {
 	})
 
 	// ---------------------------------------------------------------------
-	// Regression tests:
-	// metadata_fields, defaults, and enrollment_fields were completely
-	// absent from the Update() audit diff despite being sent to Command on
-	// every create/update (buildEnrollmentPatternUpdateRequest/
-	// buildEnrollmentPatternCreateRequest) and being exactly the kind of
-	// "how strictly enrollment is validated" / "what ends up in issued
-	// certificates" control already tracked here for regexes and
-	// policies.rfc_enforcement.
+	// Update() logs changes to metadata_fields, defaults, and
+	// enrollment_fields, which are sent to Command on every create/update
+	// (buildEnrollmentPatternUpdateRequest/buildEnrollmentPatternCreateRequest)
+	// and, like regexes and policies.rfc_enforcement, govern how strictly
+	// enrollment is validated and what ends up in issued certificates.
 	// ---------------------------------------------------------------------
 
 	t.Run("metadata_fields change is reported", func(t *testing.T) {
@@ -392,10 +382,8 @@ func TestUnitEnrollmentPatternPolicyRelevantFieldChanges(t *testing.T) {
 	})
 
 	// ---------------------------------------------------------------------
-	// Regression tests:
-	// template_default (the persisted field, distinct from the one-shot
-	// force_template_default directive) was completely absent from the
-	// Update() audit diff.
+	// Update() logs changes to template_default (the persisted field,
+	// distinct from the one-shot force_template_default directive).
 	// ---------------------------------------------------------------------
 
 	t.Run("template_default change is reported", func(t *testing.T) {
@@ -414,8 +402,7 @@ func TestUnitEnrollmentPatternPolicyRelevantFieldChanges(t *testing.T) {
 	})
 
 	// ---------------------------------------------------------------------
-	// Regression tests: name
-	// (mutable) changes never appeared in the Update() audit diff.
+	// Update() logs changes to name (mutable).
 	// ---------------------------------------------------------------------
 
 	t.Run("name change is reported", func(t *testing.T) {
@@ -434,10 +421,9 @@ func TestUnitEnrollmentPatternPolicyRelevantFieldChanges(t *testing.T) {
 	})
 
 	// ---------------------------------------------------------------------
-	// Regression tests: regexes
-	// (subject-validation regex policy) was untracked in the Update() audit
-	// diff despite matching the established rationale for sibling fields
-	// like policies.rfc_enforcement/policies.allow_wildcards.
+	// Update() logs changes to regexes (subject-validation regex policy),
+	// like sibling fields such as policies.rfc_enforcement and
+	// policies.allow_wildcards.
 	// ---------------------------------------------------------------------
 
 	t.Run("regexes change is reported", func(t *testing.T) {
@@ -583,16 +569,15 @@ func TestUnitTfLogStringHelpers(t *testing.T) {
 		if old == newVal {
 			t.Errorf("got equal renderings %q == %q for different query values", old, newVal)
 		}
-		// CWE-117 regression: an embedded newline must be escaped (rendered
-		// as the two characters '\' 'n'), not passed through raw where it
-		// could forge a second, visually-separate log line under
-		// TF_LOG=DEBUG.
-		injected := tfStringLogString(types.String{Value: "Administrator\nlog line forged"})
-		if strings.Contains(injected, "\n") {
-			t.Errorf("got %q, want no raw newline in rendered log value", injected)
+		// Regression: an embedded newline must be escaped (rendered as the
+		// two characters '\' 'n'), not passed through raw, so the value stays
+		// on one log line under TF_LOG=DEBUG.
+		rendered := tfStringLogString(types.String{Value: "Administrator\nsecond line"})
+		if strings.Contains(rendered, "\n") {
+			t.Errorf("got %q, want no raw newline in rendered log value", rendered)
 		}
-		if !strings.Contains(injected, `\n`) {
-			t.Errorf("got %q, want an escaped \\n sequence", injected)
+		if !strings.Contains(rendered, `\n`) {
+			t.Errorf("got %q, want an escaped \\n sequence", rendered)
 		}
 	})
 
@@ -609,29 +594,23 @@ func TestUnitTfLogStringHelpers(t *testing.T) {
 		if got != `["a"]` {
 			t.Errorf("got %q, want %q", got, `["a"]`)
 		}
-		// CWE-117 regression: an embedded newline in a list element must be
+		// Regression: an embedded newline in a list element must be
 		// escaped, not passed through raw.
-		injected := tfListLogString(
+		rendered := tfListLogString(
 			ctx, types.List{ElemType: types.StringType, Elems: []attr.Value{types.String{Value: "a\nb"}}},
 		)
-		if strings.Contains(injected, "\n") {
-			t.Errorf("got %q, want no raw newline in rendered log value", injected)
+		if strings.Contains(rendered, "\n") {
+			t.Errorf("got %q, want no raw newline in rendered log value", rendered)
 		}
 	})
 }
 
 // ---------------------------------------------------------------------------
-// Regression test:
-//
-// Create() logged only "Created enrollment pattern ID %d" -- no field-level
-// detail for the access-control-relevant fields set on the initial create
-// (associated_role_names, certificate_authority_ids, policies.*), unlike
-// Update(), which enrollmentPatternPolicyRelevantFieldChanges already
-// audits in full. An auditor reconstructing "who was granted enrollment/CA
-// access to what, and when" found a bare ID for every creation event and
-// full detail for every subsequent update.
-// enrollmentPatternCreationAuditFields is the pure function factored out of
-// Create() so this can be verified directly.
+// Create() logs the access-control-relevant fields set on the initial create
+// (certificate_authority_ids, policies.* and the others below), with the
+// same field detail enrollmentPatternPolicyRelevantFieldChanges logs for
+// Update(). enrollmentPatternCreationAuditFields is the pure function
+// factored out of Create() so this can be verified directly.
 // ---------------------------------------------------------------------------
 
 func TestUnitEnrollmentPatternCreationAuditFields(t *testing.T) {
@@ -650,10 +629,9 @@ func TestUnitEnrollmentPatternCreationAuditFields(t *testing.T) {
 	})
 
 	// -----------------------------------------------------------------------
-	// Regression tests:
-	// use_ad_permissions, restrict_cas, and allowed_enrollment_types were
-	// missing from Create()'s audit trail too (see the equivalent Update()-
-	// path tests above).
+	// Create() logs use_ad_permissions, restrict_cas, and
+	// allowed_enrollment_types too (see the equivalent Update()-path tests
+	// above).
 	// -----------------------------------------------------------------------
 
 	t.Run("reports use_ad_permissions, restrict_cas, and allowed_enrollment_types", func(t *testing.T) {
@@ -708,26 +686,23 @@ func TestUnitEnrollmentPatternCreationAuditFields(t *testing.T) {
 	t.Run("values are escaped", func(t *testing.T) {
 		t.Parallel()
 		created := KeyfactorEnrollmentPatternState{
-			Name:                    types.String{Value: "Pattern\nforged"},
+			Name:                    types.String{Value: "Pattern\nsecond line"},
 			CertificateAuthorityIds: types.Set{Null: true, ElemType: types.Int64Type},
 		}
 		got := enrollmentPatternCreationAuditFields(ctx, created, types.Bool{Null: true})
 		for _, entry := range got {
 			if strings.Contains(entry, "\n") {
-				t.Errorf("got %q, want no raw newline (CWE-117 escaping) in audit entry", entry)
+				t.Errorf("got %q, want no raw newline (escaped) in audit entry", entry)
 			}
 		}
 	})
 
 	// -----------------------------------------------------------------------
-	// Regression test:
-	//
-	// force_template_default was missing from enrollmentPatternCreationAudit-
-	// Fields entirely, and even if referenced directly off `created` would
-	// always read back "(null)" -- Create() force-resets
-	// newState.ForceTemplateDefault to Null (it's never persisted
-	// server-side) BEFORE calling this function. The value that was actually
-	// submitted to the API must be sourced from the pre-reset plan value,
+	// Create() logs force_template_default from the submitted value. Read
+	// directly off `created` it would always be "(null)" -- Create()
+	// force-resets newState.ForceTemplateDefault to Null (it's never
+	// persisted server-side) BEFORE calling this function -- so the value
+	// actually submitted to the API comes from the pre-reset plan value,
 	// passed in as submittedForceTemplateDefault.
 	// -----------------------------------------------------------------------
 
@@ -761,11 +736,9 @@ func TestUnitEnrollmentPatternCreationAuditFields(t *testing.T) {
 	})
 
 	// -----------------------------------------------------------------------
-	// Regression tests:
-	// policies.default_certificate_owner_override, policies.primary_key_
-	// algorithms, and policies.alternative_key_algorithms were missing from
-	// Create()'s audit trail too (see the equivalent Update()-path tests
-	// above).
+	// Create() logs policies.default_certificate_owner_override,
+	// policies.primary_key_algorithms, and policies.alternative_key_algorithms
+	// too (see the equivalent Update()-path tests above).
 	// -----------------------------------------------------------------------
 
 	t.Run("reports policies.default_certificate_owner_override, primary/alternative_key_algorithms", func(t *testing.T) {
@@ -795,8 +768,7 @@ func TestUnitEnrollmentPatternCreationAuditFields(t *testing.T) {
 	})
 
 	// -----------------------------------------------------------------------
-	// Regression test:
-	// template_default was completely absent from Create()'s audit trail.
+	// Create() logs template_default.
 	// -----------------------------------------------------------------------
 
 	t.Run("reports template_default", func(t *testing.T) {
@@ -812,8 +784,7 @@ func TestUnitEnrollmentPatternCreationAuditFields(t *testing.T) {
 	})
 
 	// -----------------------------------------------------------------------
-	// Regression tests: name
-	// and template_id never appeared in Create()'s audit trail.
+	// Create() logs name and template_id.
 	// -----------------------------------------------------------------------
 
 	t.Run("reports name and template_id", func(t *testing.T) {
@@ -833,8 +804,7 @@ func TestUnitEnrollmentPatternCreationAuditFields(t *testing.T) {
 	})
 
 	// -----------------------------------------------------------------------
-	// Regression test: regexes
-	// was untracked in Create()'s audit trail.
+	// Create() logs regexes.
 	// -----------------------------------------------------------------------
 
 	t.Run("reports regexes", func(t *testing.T) {
@@ -858,10 +828,8 @@ func TestUnitEnrollmentPatternCreationAuditFields(t *testing.T) {
 	})
 
 	// -----------------------------------------------------------------------
-	// Regression test:
-	// metadata_fields, defaults, and enrollment_fields were completely
-	// absent from Create()'s audit trail too, despite being sent to Command
-	// on every create (buildEnrollmentPatternCreateRequest).
+	// Create() logs metadata_fields, defaults, and enrollment_fields, which
+	// are sent to Command on every create (buildEnrollmentPatternCreateRequest).
 	// -----------------------------------------------------------------------
 
 	t.Run("reports metadata_fields, defaults, and enrollment_fields", func(t *testing.T) {
@@ -925,15 +893,15 @@ func TestUnitAlgorithmListLogString(t *testing.T) {
 		t.Errorf("got %q, want the algorithm name %%q-escaped", got)
 	}
 
-	// CWE-117 regression: an embedded newline in the algorithm name must be
+	// Regression: an embedded newline in the algorithm name must be
 	// escaped, not passed through raw.
-	injected := algorithmListLogString(
+	rendered := algorithmListLogString(
 		ctx, []EnrollmentPatternResourceAlgorithm{
-			{Name: types.String{Value: "RSA\nforged"}},
+			{Name: types.String{Value: "RSA\nsecond line"}},
 		},
 	)
-	if strings.Contains(injected, "\n") {
-		t.Errorf("got %q, want no raw newline in rendered log value", injected)
+	if strings.Contains(rendered, "\n") {
+		t.Errorf("got %q, want no raw newline in rendered log value", rendered)
 	}
 }
 
@@ -968,15 +936,15 @@ func TestUnitRegexListLogString(t *testing.T) {
 		t.Errorf("got %q, want the regex %%q-escaped", got)
 	}
 
-	// CWE-117 regression: an embedded newline in any string field must be
+	// Regression: an embedded newline in any string field must be
 	// escaped, not passed through raw.
-	injected := regexListLogString(
+	rendered := regexListLogString(
 		[]EnrollmentPatternResourceRegex{
-			{SubjectPart: types.String{Value: "CommonName\nforged"}},
+			{SubjectPart: types.String{Value: "CommonName\nsecond line"}},
 		},
 	)
-	if strings.Contains(injected, "\n") {
-		t.Errorf("got %q, want no raw newline in rendered log value", injected)
+	if strings.Contains(rendered, "\n") {
+		t.Errorf("got %q, want no raw newline in rendered log value", rendered)
 	}
 }
 
@@ -1013,15 +981,15 @@ func TestUnitMetadataFieldListLogString(t *testing.T) {
 		t.Errorf("got %q, want the metadata_id rendered", got)
 	}
 
-	// CWE-117 regression: an embedded newline in any string field must be
+	// Regression: an embedded newline in any string field must be
 	// escaped, not passed through raw.
-	injected := metadataFieldListLogString(
+	rendered := metadataFieldListLogString(
 		[]EnrollmentPatternResourceMetadataField{
-			{DefaultValue: types.String{Value: "CHG0000123\nforged"}},
+			{DefaultValue: types.String{Value: "CHG0000123\nsecond line"}},
 		},
 	)
-	if strings.Contains(injected, "\n") {
-		t.Errorf("got %q, want no raw newline in rendered log value", injected)
+	if strings.Contains(rendered, "\n") {
+		t.Errorf("got %q, want no raw newline in rendered log value", rendered)
 	}
 }
 
@@ -1051,15 +1019,15 @@ func TestUnitDefaultListLogString(t *testing.T) {
 		t.Errorf("got %q, want the value %%q-escaped", got)
 	}
 
-	// CWE-117 regression: an embedded newline in any string field must be
+	// Regression: an embedded newline in any string field must be
 	// escaped, not passed through raw.
-	injected := defaultListLogString(
+	rendered := defaultListLogString(
 		[]EnrollmentPatternResourceDefault{
-			{Value: types.String{Value: "Keyfactor\nforged"}},
+			{Value: types.String{Value: "Keyfactor\nsecond line"}},
 		},
 	)
-	if strings.Contains(injected, "\n") {
-		t.Errorf("got %q, want no raw newline in rendered log value", injected)
+	if strings.Contains(rendered, "\n") {
+		t.Errorf("got %q, want no raw newline in rendered log value", rendered)
 	}
 }
 
@@ -1094,15 +1062,15 @@ func TestUnitEnrollmentFieldListLogString(t *testing.T) {
 		t.Errorf("got %q, want the data_type rendered", got)
 	}
 
-	// CWE-117 regression: an embedded newline in any string field must be
+	// Regression: an embedded newline in any string field must be
 	// escaped, not passed through raw.
-	injected := enrollmentFieldListLogString(
+	rendered := enrollmentFieldListLogString(
 		ctx, []EnrollmentPatternResourceField{
-			{Name: types.String{Value: "TicketNumber\nforged"}},
+			{Name: types.String{Value: "TicketNumber\nsecond line"}},
 		},
 	)
-	if strings.Contains(injected, "\n") {
-		t.Errorf("got %q, want no raw newline in rendered log value", injected)
+	if strings.Contains(rendered, "\n") {
+		t.Errorf("got %q, want no raw newline in rendered log value", rendered)
 	}
 }
 

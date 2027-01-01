@@ -342,7 +342,7 @@ func TestUnitCertificateStore_SecretProperties_AreRedactedInLogs(t *testing.T) {
 		require.NoError(t, err)
 		rendered := fmt.Sprintf("%v | %s", *redacted, asJSON)
 		for _, secret := range secrets {
-			assert.NotContains(t, rendered, secret, "secret leaked into the redacted copy")
+			assert.NotContains(t, rendered, secret, "secret appears in the redacted copy")
 		}
 		assert.Contains(t, rendered, redactedSecretLogPlaceholder)
 		assert.Contains(t, rendered, "prod", "a non-secret property is not redacted")
@@ -366,8 +366,8 @@ func TestUnitCertificateStore_SecretProperties_AreRedactedInLogs(t *testing.T) {
 			messages := strings.Join(decodedLogMessages(t, buf.String()), "\n")
 			require.Contains(t, messages, "Request body", "the go client's TRACE line for the request must be in the capture")
 			for _, secret := range secrets {
-				assert.NotContains(t, messages, secret, "secret leaked into the logs")
-				assert.NotContains(t, buf.String(), secret, "secret leaked into the raw log output")
+				assert.NotContains(t, messages, secret, "secret appears in the logs")
+				assert.NotContains(t, buf.String(), secret, "secret appears in the raw log output")
 			}
 		})
 	}

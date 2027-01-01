@@ -268,7 +268,7 @@ func (r resourceCertStoreTypeDefType) GetSchema(_ context.Context) (tfsdk.Schema
 				Type:        types.StringType,
 				Optional:    true,
 				Computed:    true,
-				Description: "Password style (e.g. Default).",
+				Description: "The store type's password style, in its password options (`PasswordOptions.Style`): `Default` or `Custom`. Create and Update send `Default` when this is not set or empty.",
 			},
 			// Computed-only job/registration fields
 			"import_type": {

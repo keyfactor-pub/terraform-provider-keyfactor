@@ -91,14 +91,11 @@ func (r resourceSecurityRole) Read(
 		// of erroring, so Terraform plans a re-create. Any other error (5xx,
 		// auth, network) still fails Read.
 		if isNotFoundError(err) {
-			// roleName is logged %q-quoted (escaping embedded control
-			// characters like \r\n) rather than with %s, so a role name
-			// crafted to contain a CRLF sequence can't forge fake log lines
-			// under TF_LOG=INFO (CWE-117 log injection); see the identical
-			// rationale on roleLookupLogMessage in
+			// roleName is logged %q-quoted, which escapes control characters
+			// such as \r\n, rather than with %s, so the value stays on one
+			// log line; see roleLookupLogMessage in
 			// resource_keyfactor_security_identity.go. roleId is a numeric
-			// types.Int64 value, not attacker-controlled text, so it is left
-			// as %v.
+			// types.Int64 value, so it is left as %v.
 			tflog.Info(ctx, fmt.Sprintf("Security role %q (id %v) not found on Keyfactor, removing from state", roleName, roleId))
 			response.State.RemoveResource(ctx)
 			return
@@ -327,7 +324,7 @@ func (r resourceSecurityRole) Update(
 	// every identity/group bound to the role, with no diagnostic.
 	remoteRole, err := r.p.client.GetSecurityRole(int(roleId))
 	if err != nil {
-		// %q-quoted for the same CWE-117 reason as Read() above.
+		// %q-quoted, which escapes control characters, as in Read() above.
 		response.Diagnostics.AddError(
 			"Error reading role from Keyfactor.",
 			fmt.Sprintf("Unable to read role %q (id %v) from Keyfactor before update: ", state.Name.Value, roleId)+err.Error(),
@@ -335,7 +332,7 @@ func (r resourceSecurityRole) Update(
 		return
 	}
 	if remoteRole == nil {
-		// %q-quoted for the same CWE-117 reason as Read() above.
+		// %q-quoted, which escapes control characters, as in Read() above.
 		response.Diagnostics.AddError(
 			"Error reading role from Keyfactor.",
 			fmt.Sprintf("Role %q (id %v) not found on Keyfactor while preparing update.", state.Name.Value, roleId),
@@ -366,7 +363,7 @@ func (r resourceSecurityRole) Update(
 
 	remoteState, err := r.p.client.UpdateSecurityRole(updateArg)
 	if err != nil {
-		// %q-quoted for the same CWE-117 reason as Read() above.
+		// %q-quoted, which escapes control characters, as in Read() above.
 		response.Diagnostics.AddError(
 			"Identity role update error.",
 			fmt.Sprintf("Error updating identity role %q: ", plan.Name.Value)+err.Error(),

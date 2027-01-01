@@ -119,7 +119,7 @@ func TestUnitMapOAuthSecurityClaimsFromRole_NilIdAndNilProviderStillWarns(t *tes
 	assert.Empty(t, diagnostics.Warnings())
 }
 
-// A provider that is present but reports no scheme no longer maps to "": since v2.10.0 it fails closed.
+// A provider that is present but reports no scheme is an error (the mapping fails closed), not an empty scheme.
 func TestUnitMapOAuthSecurityClaimsFromRole_NilSchemeOnPresentProviderDoesNotPanic(t *testing.T) {
 	result, ok, diagnostics := mapClaims(t, nil,
 		roleClaim(1, func(c *kfv2.SecurityRoleClaimDefinitionsRoleClaimDefinitionResponse) {

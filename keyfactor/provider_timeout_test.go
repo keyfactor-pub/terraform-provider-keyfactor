@@ -82,10 +82,9 @@ func TestUnitResolveClientTimeout(t *testing.T) {
 			wantIsWarning: true,
 		},
 		{
-			// Regression test for a HIGH/LOW-severity finding: an
-			// unbounded request_timeout produces an effectively-unbounded
-			// HTTP client timeout, since no other layer bounds it before it
-			// becomes c.HttpClient.Timeout in keyfactor-auth-client-go.
+			// Regression test: request_timeout is clamped to
+			// MaxClientTimeoutSeconds, since no other layer bounds it before
+			// it becomes c.HttpClient.Timeout in keyfactor-auth-client-go.
 			name:          "config value above the maximum is clamped with a warning",
 			configValue:   MaxClientTimeoutSeconds + 1,
 			envVarSet:     false,
@@ -298,12 +297,12 @@ func TestUnitGetServerConfig_RequestTimeoutConfigOverridesEnv(t *testing.T) {
 	}
 }
 
-// TestUnitGetServerConfig_RequestTimeoutClamped is a regression test for a
-// LOW-severity availability finding: resolveClientTimeout previously applied
-// no upper bound, so a very large or typo'd request_timeout flowed straight
-// through to c.HttpClient.Timeout in keyfactor-auth-client-go with nothing
-// else bounding it. This confirms getServerConfig() clamps an oversized
-// configured value to MaxClientTimeoutSeconds rather than honoring it as-is.
+// TestUnitGetServerConfig_RequestTimeoutClamped is a regression test:
+// resolveClientTimeout applies an upper bound to request_timeout, which
+// otherwise flows straight through to c.HttpClient.Timeout in
+// keyfactor-auth-client-go with nothing else bounding it. This confirms
+// getServerConfig() clamps an oversized configured value to
+// MaxClientTimeoutSeconds rather than honoring it as-is.
 func TestUnitGetServerConfig_RequestTimeoutClamped(t *testing.T) {
 	clearTimeoutEnv(t)
 	server := newFakeCommandServer(t)

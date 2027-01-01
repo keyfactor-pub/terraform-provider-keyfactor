@@ -73,8 +73,8 @@ else
 TF            := TF_CLI_CONFIG_FILE=$(PROVIDER_ROOT)/terraform/.terraformrc.registry terraform
 endif
 endif
-# umask 077: terraform state, tf_state.json (`show -json`, plaintext sensitive values),
-# plan files etc. are created owner-only (they were 0644 before).
+# umask 077: terraform state, tf_state.json (`show -json`, which includes sensitive values),
+# plan files etc. are created owner-only.
 UNSET_BASIC   := unset KEYFACTOR_USERNAME KEYFACTOR_PASSWORD KEYFACTOR_DOMAIN; umask 077;
 
 # ---------------------------------------------------------------------------
@@ -220,7 +220,7 @@ lab-env-refresh:
 # out-of-band) now lives in terraform/kf-curl-auth.mk, shared with the root
 # GNUmakefile's KF_API_PUT (full-review round 3 advisory: that was the last
 # remaining duplicate of this same credential-handling block). See that
-# file's header comment for the full history and usage.
+# file's header comment for usage.
 include ../kf-curl-auth.mk
 
 # ---------------------------------------------------------------------------

@@ -34,7 +34,7 @@
 #   Data sources, outputs and refresh-only notes (resource_drift) are not looked at.
 #
 # Output (stable, greppable; values are NEVER printed, only names and the kind of change, so a
-# sensitive value cannot leak):
+# sensitive value is never printed):
 #   DRIFT-RESOURCE <address>: <actions>
 #   DRIFT-ATTR <address>.<attribute> (known-after-apply|null->set|set->null|changed)
 #   KNOWN-DRIFT <resource_type>.<attribute> (<reference>) at <address>

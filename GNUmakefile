@@ -97,7 +97,7 @@ test-docs-gate:
 	@scripts/test-docs-gate.sh
 
 ## curl-secrets-selftest: Proves no make target or script puts the OAuth client secret or a bearer token on a curl
-##   command line (visible to every local user in `ps`): a static scan plus real api-* targets run against a stub curl.
+##   command line: a static scan plus real api-* targets run against a stub curl.
 ##   No network, lab or credentials.
 curl-secrets-selftest:
 	@scripts/curl-secrets-selftest.sh
@@ -1149,16 +1149,16 @@ api-list-cas:
 		-H "x-keyfactor-api-version: 1" \
 		-K "$$KFAUTH" | jq .
 
-## api-get-ca is hardened via the shared KF_API_GET recipe (see its
-## definition below, next to KF_API_PUT): unlike the other api-list-*/api-get-*
-## debugging targets in this file, api-get-ca is called by the
-## ca_schedule_demo harness's step3/4/5 seed/verify targets, chained straight
-## into api-update-ca (which is already hardened) to read-modify-write a
-## CA's schedule out-of-band -- so it shares api-update-ca's credential
-## exposure and hardcoded-TLS-skip fix (full-review round 4 finding #2). The
+## api-get-ca uses the shared KF_API_GET recipe (see its definition below,
+## next to KF_API_PUT): unlike the other api-list-*/api-get-* debugging
+## targets in this file, api-get-ca is called by the ca_schedule_demo
+## harness's step3/4/5 seed/verify targets, chained straight into
+## api-update-ca to read-modify-write a CA's schedule out-of-band -- so it
+## shares api-update-ca's credential handling, TLS settings
+## (KEYFACTOR_SKIP_VERIFY / KEYFACTOR_CA_CERT) and HTTP-status gate. The
 ## sibling api-list-cas/api-list-cas-short/api-ca-gap-fields/api-list-agents
 ## targets just above are plain ad-hoc debugging aids no harness or Makefile
-## target calls, so they're left as-is rather than churning unrelated code.
+## target calls; they get their token through KF_API_TOKEN and call `curl -sk`.
 api-get-ca:
 	@if [ -z "$(CA_ID)" ]; then echo "Usage: make api-get-ca CA_ID=<id>"; exit 1; fi
 	$(call KF_API_GET,https://$$KEYFACTOR_HOSTNAME/$${KEYFACTOR_API_PATH:-Keyfactor/API}/CertificateAuthority/$(CA_ID))
@@ -1251,13 +1251,8 @@ api-ca-gap-fields:
 
 # KF_API_PUT: shared canned recipe for a stdin-body PUT against a Command API
 # endpoint, parameterized on the full target URL ($(1)). api-update-ca and
-# api-update-template both call this -- they were previously two
-# byte-for-byte-identical ~20-line recipes (api-update-template's own comment
-# said "mirrors api-update-ca") differing only in this URL, which meant the
-# security-sensitive credential-handling block below had to be hand-patched
-# in two places every time it changed (as it just was, twice, to add the
-# HTTP-status gate below). Deduping to one edit point makes that impossible
-# to reintroduce (full-review round 2 advisory A).
+# api-update-template both call this, so their credential handling and
+# HTTP-status gate live in one place.
 #
 # Usage: make api-get-ca CA_ID=1 | make api-update-ca
 #
@@ -1265,16 +1260,12 @@ api-ca-gap-fields:
 # KEYFACTOR_ENV_FILE): only "true" adds curl's -k; anything else leaves
 # verification on. KEYFACTOR_CA_CERT may additionally point at a CA bundle
 # to trust via --cacert. Client credentials and the resulting bearer token
-# never appear on curl's command line (and so never in the process table any
-# other local user on a shared machine could read via `ps`) -- they're
-# written to a curl -K config file created with `mktemp` + `chmod 600` and
-# removed immediately after use.
+# are written to a curl -K config file created with `mktemp` + `chmod 600`
+# and removed immediately after use, not passed on curl's command line.
 #
 # KF_CURL_AUTH (the credential-handling preamble below) lives in
 # terraform/kf-curl-auth.mk, shared with terraform/demo-common.mk's own
-# lab-oob-* targets -- full-review round 3 advisory: that demo-side copy and
-# this one were the last remaining byte-identical duplicate of this
-# security-sensitive block. A dedicated file (rather than including
+# lab-oob-* targets. A dedicated file (rather than including
 # demo-common.mk itself) keeps this Makefile from also inheriting
 # demo-common.mk's PROVIDER_ROOT/TF/LAB_ENV variables and demo-only targets.
 include terraform/kf-curl-auth.mk
@@ -1318,15 +1309,14 @@ endef
 # KF_API_GET: shared canned recipe for a read-only GET against a Command API
 # endpoint, parameterized on the full target URL ($(1)). The GET-side
 # counterpart of KF_API_PUT above -- same KF_CURL_AUTH preamble (gated TLS,
-# mktemp+chmod-600 curl -K config so credentials/bearer token never appear on
-# curl's argv/in `ps`), same HTTP-status gate so a failed GET (expired OAuth
-# secret, bad ID) exits non-zero instead of jq silently parsing an error body
-# and returning 0. Introduced so api-get-ca -- called out-of-band by the
-# ca_schedule_demo harness's step3/4/5 seed/verify targets, piped straight
-# into the already-hardened api-update-ca -- gets the same credential
-# handling instead of the ad-hoc `curl -sk` + argv-token pattern the other
-# plain debugging api-list-*/api-get-* targets in this file still use
-# (full-review round 4 finding #2).
+# mktemp+chmod-600 curl -K config for the credentials and bearer token),
+# same HTTP-status gate so a failed GET (expired OAuth secret, bad ID) exits
+# non-zero instead of jq parsing an error body and returning 0.
+# api-get-ca uses it because the ca_schedule_demo harness's step3/4/5
+# seed/verify targets call it out-of-band and pipe it straight into
+# api-update-ca. The other plain debugging api-list-*/api-get-* targets in
+# this file get their token through KF_API_TOKEN (the bearer header reaches
+# curl with -K from a mode-600 file) and call `curl -sk`.
 #
 # Usage: make api-get-ca CA_ID=1
 define KF_API_GET

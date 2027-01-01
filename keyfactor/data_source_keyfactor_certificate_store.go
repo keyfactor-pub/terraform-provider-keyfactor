@@ -221,13 +221,10 @@ func (r dataSourceCertificateStore) Read(
 		sResp = &(*sRespList)[0]
 	}
 
-	// NOTE: a previous version of this block logged the plaintext value of
-	// the store_password schema field (a declared Sensitive: true
-	// attribute) at Trace level, unconditionally, on every read. There is no
-	// legitimate debugging value in logging a credential by its literal
-	// value, so it was removed outright rather than replaced with a
-	// redacted equivalent. See TestUnitCertificateStoreDataSourcePasswordNotLogged
-	// for the regression test guarding against reintroduction.
+	// NOTE: this block doesn't log the store_password schema field (a
+	// declared Sensitive: true attribute), not even redacted: a credential's
+	// value has no debugging value. See
+	// TestUnitCertificateStoreDataSourcePasswordNotLogged.
 
 	// parse inventory schedule
 	invSchedule := parseInventorySchedule(&sResp.InventorySchedule)

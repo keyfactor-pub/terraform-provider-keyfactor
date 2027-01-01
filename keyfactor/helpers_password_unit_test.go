@@ -28,8 +28,8 @@ func useRandSource(t *testing.T, r io.Reader) {
 	t.Cleanup(func() { passwordRandSource = orig })
 }
 
-// TestUnitGeneratePassword_Composition pins the composition rules that the
-// crypto/rand rewrite must keep: exact length (when the minimums fit), at least
+// TestUnitGeneratePassword_Composition pins the composition rules that
+// generatePassword follows: exact length (when the minimums fit), at least
 // the requested number of special, numeric and uppercase characters, and only
 // characters from the documented sets.
 func TestUnitGeneratePassword_Composition(t *testing.T) {
@@ -150,9 +150,9 @@ func TestUnitCryptoRandIntn_BoundsAndDistribution(t *testing.T) {
 	}
 }
 
-// TestUnitNoMathRandInProviderCode guards the whole provider package against
-// math/rand coming back: it is a predictable generator and must never feed a
-// password or any other secret. (Test files are not inspected.)
+// TestUnitNoMathRandInProviderCode checks that no source file of the provider
+// package imports math/rand or math/rand/v2, so passwords and other random
+// values come from crypto/rand. (Test files are not inspected.)
 func TestUnitNoMathRandInProviderCode(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	require.NoError(t, err)

@@ -553,7 +553,7 @@ func (r dataSourceEnrollmentPattern) Read(
 		tflog.Debug(ctx, "Searching for enrollment pattern by template short name")
 
 		// pqlQuote escapes backslashes and double quotes (see escapePQLValue), so the value
-		// is looked up as itself and cannot inject into the QueryString.
+		// is looked up as itself.
 		queryStr := fmt.Sprintf("TemplateShortName -eq %s", pqlQuote(templateShortName))
 
 		// templateDefaultFilterPtr mirrors the user's template_default config:

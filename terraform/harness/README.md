@@ -429,7 +429,7 @@ state_after=M` and shown in the summary. An interrupted run is NOT cleaned autom
 ## Files / permissions
 
 `umask 077` is set in `UNSET_BASIC` and `LAB_ENV` (demo-common.mk), so `terraform.tfstate*`,
-`tf_state.json` (plaintext sensitive values) and plan files are created owner-only. Terraform keeps the
+`tf_state.json` (which includes sensitive values) and plan files are created owner-only. Terraform keeps the
 mode of an existing state file, so `run.sh` also chmods leftovers after each run.
 
 ## Offline tests

@@ -178,11 +178,11 @@ NO_CLEANUP_REASON_certificate_template_demo  := imports shared lab certificate t
 ## REQUIRED, non-optional substitute regression gate and MUST be green
 ## before any release. In particular:
 ##   TestUnitSecurityIdentityResource_CreateFailsOnRoleLookupError
-##     (Create() silently dropping an unresolvable role instead of failing)
+##     (Create() fails on a declared role it cannot resolve)
 ##   TestUnitSecurityIdentityResource_ResolveDeclaredSecurityRoleIdPathResolvesWithWarning
 ##     (numeric role IDs never resolving via the name-query lookup)
 ##   TestUnitSecurityIdentityResource_UpdateRejectsUnverifiedRoleNameMatch
-##     (unescaped PQL role-name query allowing an unverified match through)
+##     (a returned role whose Name differs from the declared string is rejected)
 ## These are unit tests against a mock server, not live-lab coverage --
 ## they are the best available regression gate for this specific resource,
 ## not equivalent to it.

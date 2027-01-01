@@ -20,6 +20,9 @@ import (
 // match, that a Kerberos identity whose realm or user is unknown or not a plain
 // name does not match any qualified form, that a ccache identity without a
 // username is unchanged, and that basic and OAuth matching is unchanged.
+// Where the provider can't know the name Command records (OAuth, and Kerberos
+// with an unknown realm), the requester name only chooses between several
+// certificates: those cases use orphanTieBreakRequesterAdopted.
 
 const orphanKrbTestRealm = "CORP.EXAMPLE.COM"
 
@@ -46,6 +49,26 @@ func orphanRequesterAdopted(identity orphanRecoveryIdentity, requester string) b
 		Identity:        identity,
 	})
 	return err == nil
+}
+
+// orphanTieBreakRequesterAdopted reports whether findOrphanedCertificateMatch,
+// given two fresh certificates that match on every other discriminator, adopts
+// the one whose RequesterName is requester. The other one's requester is a name
+// no identity in these tests has, so the certificate is adopted only when the
+// requester name, as the tie-breaker, recognizes requester as identity's own.
+func orphanTieBreakRequesterAdopted(identity orphanRecoveryIdentity, requester string) bool {
+	const commonName = "tf-unit-orphan-kerberos-requester.example.com"
+	now := time.Now().UTC()
+	other := realisticOrphanCert(2, commonName, "", now)
+	other.RequesterName = "tf-unit-unrecognized-requester"
+	cert := realisticOrphanCert(1, commonName, "", now)
+	cert.RequesterName = requester
+	match, err := findOrphanedCertificateMatch([]api.GetCertificateResponse{other, cert}, orphanRecoveryCriteria{
+		CommonName:      commonName,
+		EnrollStartTime: now,
+		Identity:        identity,
+	})
+	return err == nil && match.Id == cert.Id
 }
 
 // orphanKrbTestIdentities are the Kerberos server configs whose principal is
@@ -147,10 +170,15 @@ func TestUnitOrphanRecoveryIdentity_KerberosUnknownOrAmbiguousFailsClosed(t *tes
 		identity := orphanIdentityForServer(t, &auth_providers.Server{
 			AuthType: "kerberos", Username: "alice", KerberosCCache: "/tmp/krb5cc_1000",
 		})
-		require.True(t, orphanRequesterAdopted(identity, "alice"), "the username itself")
+		// With the realm unknown, the name Command records can't be derived, so the requester name only
+		// chooses between several certificates, and a sole certificate is adopted whatever its requester.
+		require.True(t, identity.recordedNameUnknown, "recordedNameUnknown with the realm unknown")
+		require.True(t, orphanTieBreakRequesterAdopted(identity, "alice"), "the username itself")
 		for _, requester := range []string{"alice@CORP.EXAMPLE.COM", `CORP.EXAMPLE.COM\alice`, `CORP\alice`, "bob"} {
-			require.Falsef(t, orphanRequesterAdopted(identity, requester),
-				"requester %q was adopted although the identity's realm is unknown (candidates %v)", requester, identity.candidates)
+			require.Falsef(t, orphanTieBreakRequesterAdopted(identity, requester),
+				"requester %q was recognized although the identity's realm is unknown (candidates %v)", requester, identity.candidates)
+			require.Truef(t, orphanRequesterAdopted(identity, requester),
+				"a sole certificate with requester %q was not adopted", requester)
 		}
 	})
 
@@ -198,6 +226,9 @@ func TestUnitOrphanRecoveryIdentity_BasicAndOAuthUnchanged(t *testing.T) {
 		wantCandidates []string
 		adopted        []string
 		notAdopted     []string
+		// tieBreakOnly: the provider can't know the name Command records (OAuth), so the requester name only
+		// chooses between several certificates, and a sole certificate is adopted whatever its requester.
+		tieBreakOnly bool
 	}{
 		{
 			name:           "basic with domain",
@@ -235,6 +266,7 @@ func TestUnitOrphanRecoveryIdentity_BasicAndOAuthUnchanged(t *testing.T) {
 			wantCandidates: []string{"my-client"},
 			adopted:        []string{"my-client", "MY-CLIENT"},
 			notAdopted:     []string{"my-client@CORP.EXAMPLE.COM", `CORP\my-client`, "other-client"},
+			tieBreakOnly:   true,
 		},
 	}
 	for _, tc := range cases {
@@ -242,10 +274,19 @@ func TestUnitOrphanRecoveryIdentity_BasicAndOAuthUnchanged(t *testing.T) {
 			identity := orphanIdentityForServer(t, tc.server)
 			require.Equal(t, tc.wantCandidates, identity.candidates, "candidates")
 			require.False(t, identity.permanentlyUnavailable, "permanentlyUnavailable")
+			require.Equal(t, tc.tieBreakOnly, identity.recordedNameUnknown, "recordedNameUnknown")
 			for _, requester := range tc.adopted {
 				require.Truef(t, orphanRequesterAdopted(identity, requester), "requester %q was not adopted", requester)
+				if tc.tieBreakOnly {
+					require.Truef(t, orphanTieBreakRequesterAdopted(identity, requester), "requester %q was not recognized", requester)
+				}
 			}
 			for _, requester := range tc.notAdopted {
+				if tc.tieBreakOnly {
+					require.Falsef(t, orphanTieBreakRequesterAdopted(identity, requester), "requester %q was recognized", requester)
+					require.Truef(t, orphanRequesterAdopted(identity, requester), "a sole certificate with requester %q was not adopted", requester)
+					continue
+				}
 				require.Falsef(t, orphanRequesterAdopted(identity, requester), "requester %q was adopted", requester)
 			}
 		})

@@ -1,0 +1,11 @@
+[31m╷[0m[0m
+[31m│[0m [0m[1m[31mError: [0m[0m[1mError updating enrollment pattern.[0m
+[31m│[0m [0m
+[31m│[0m [0m[0m  with keyfactor_enrollment_pattern.demo,
+[31m│[0m [0m  on main.tf line 113, in resource "keyfactor_enrollment_pattern" "demo":
+[31m│[0m [0m 113: resource "keyfactor_enrollment_pattern" "demo" [4m{[0m[0m
+[31m│[0m [0m
+[31m│[0m [0mCould not update enrollment pattern 22: 400 Bad Request. Details:
+[31m│[0m [0m{"ErrorCode":"0xA011000F","Message":"Role has Certificate Ownership
+[31m│[0m [0mdisabled."}
+[31m╵[0m[0m

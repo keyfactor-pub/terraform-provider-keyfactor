@@ -1,0 +1,15 @@
+# Demos that must not run at the same time as certain others.
+#
+# Read by plan-batches.sh (`make -C terraform harness-batches`, which lays the demos out in batches that
+# respect this) and by with-lock.sh (a demo refuses to start while a conflicting one is running: exit 75).
+# `make harness` itself runs one demo at a time and is not affected.
+#
+# Columns, whitespace separated; the reason is the rest of the line and is shown in the plan and in the refusal:
+#   <demo>  exclusive  -       <reason>   no other demo may run while this one does
+#   <demo>  group      <name>  <reason>   never runs at the same time as another demo of the same group
+# A demo may appear on several lines (several groups). Every demo named here must exist (a test checks).
+
+certificate_pfx_demo        exclusive  -                 RSA-8192 key generation keeps Command busy for about 6 minutes; the load tips command-api NotReady and the ingress answers 503 to whatever else is running, and a short ingress read timeout cuts the enrollment off with a 504
+ca_schedule_demo            exclusive  -                 its weekly CA schedule makes every GET /CertificateAuthority fail while the CA exists (SDK #185), so any demo that looks up a CA at that moment fails
+certificate_template_demo   group      shared-template   edits the shared lab certificate template (template 6 on the remote lab), so a concurrent edit of it surfaces as inconsistent allowed_requesters
+template_role_binding_demo  group      shared-template   edits the same shared lab certificate template as certificate_template_demo

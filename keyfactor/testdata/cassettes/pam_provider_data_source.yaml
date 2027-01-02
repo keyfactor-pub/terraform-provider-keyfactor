@@ -6,10 +6,10 @@ interactions:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 39
-        host: int25-4-1.kftestlab.com:443
+        content_length: 40
+        host: command.lab.local
         body: |
-            {"Name":"tf-unit-pamtype-ds-20285000"}
+            {"Name":"tf-unit-pamtype-ds-167308000"}
         headers:
             Accept:
                 - application/json
@@ -21,43 +21,43 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders/Types
+        url: https://command.lab.local/KeyfactorAPI/PamProviders/Types
         method: POST
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 98
-        body: '{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","Parameters":[]}'
+        content_length: 99
+        body: '{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","Parameters":[]}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "98"
+                - "99"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:23 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "43"
+                - Mon, 14 Dec 2026 23:47:01 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - c8e44bca-3d0b-43ed-8bb7-cfa32ed0bf7b
+                - b905fb70-b854-4578-8700-214573db7624
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 1.19114919s
+        duration: 5.05139125s
     - id: 1
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 96
-        host: int25-4-1.kftestlab.com:443
+        content_length: 97
+        host: command.lab.local
         body: |
-            {"Name":"tf-unit-pam-ds-20285000","ProviderType":{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a"}}
+            {"Name":"tf-unit-pam-ds-167309000","ProviderType":{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592"}}
         headers:
             Accept:
                 - application/json
@@ -69,41 +69,46 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders
+        url: https://command.lab.local/KeyfactorAPI/PamProviders
         method: POST
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 238
-        body: '{"Id":17,"Name":"tf-unit-pam-ds-20285000","Area":1,"ProviderType":{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
+        content_length: 240
+        body: '{"Id":73,"Name":"tf-unit-pam-ds-167309000","Area":1,"ProviderType":{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "238"
+                - "240"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:25 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "53"
+                - Mon, 14 Dec 2026 23:47:06 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 9c8983d2-15fb-4939-b157-ac5ba73d26c5
+                - b733621a-1f53-4455-a7d1-028426dd7005
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 181.959708ms
+        duration: 30.955792ms
     - id: 2
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
+        form:
+            PageReturned:
+                - "1"
+            ReturnLimit:
+                - "100"
         headers:
             Accept:
                 - application/json
@@ -113,43 +118,48 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders
+        url: https://command.lab.local/KeyfactorAPI/PamProviders?PageReturned=1&ReturnLimit=100
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1511
-        body: '[{"Id":1,"Name":"tf-test-thycotic-updated","Area":1,"ProviderType":{"Id":"c09bbfa5-a081-4194-9dd2-31f3cc3fabcc","Name":"Thycotic","ProviderTypeParams":[{"Id":5,"Name":"SecretServerUrl","DisplayName":"Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":6,"Name":"RuleName","DisplayName":"Rule Name","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":7,"Name":"SecretId","DisplayName":"Thycotic Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":8,"Name":"RuleKey","DisplayName":"Rule Key","DataType":2,"InstanceLevel":false,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":1,"Value":"https://vault2.example.com","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":5,"Name":"SecretServerUrl","DisplayName":"Server URL","DataType":1,"InstanceLevel":false}},{"Id":2,"Value":"MyRule2","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":6,"Name":"RuleName","DisplayName":"Rule Name","DataType":1,"InstanceLevel":false}},{"Id":3,"Value":"d8c3d122-4574-48a9-8798-2020e108922e","InstanceId":null,"InstanceGuid":"d8c3d122-4574-48a9-8798-2020e108922e","ProviderTypeParam":{"Id":8,"Name":"RuleKey","DisplayName":"Rule Key","DataType":2,"InstanceLevel":false}}],"SecuredAreaId":null,"Remote":false},{"Id":17,"Name":"tf-unit-pam-ds-20285000","Area":1,"ProviderType":{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}]'
+        content_length: 17109
+        body: '[{"Id":2,"Name":"Akeyless-PAM","Area":1,"ProviderType":{"Id":"87635751-9ecc-4219-933d-c571d016f166","Name":"Akeyless","ProviderTypeParams":[{"Id":15,"Name":"Url","DisplayName":"Akeyless URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":16,"Name":"AccessId","DisplayName":"Access ID","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":17,"Name":"AccessKey","DisplayName":"Access Key","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":18,"Name":"AuthType","DisplayName":"Auth Type","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":21,"Name":"StaticSecretFieldName","DisplayName":"Static Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":127,"Value":"/pam/test/k8s-orchestrator","InstanceId":null,"InstanceGuid":"184c4582-5ee4-45db-b40b-9c6a9cbbad1a","ProviderTypeParam":{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":128,"Value":"static_json","InstanceId":null,"InstanceGuid":"184c4582-5ee4-45db-b40b-9c6a9cbbad1a","ProviderTypeParam":{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true}},{"Id":129,"Value":"/pam/test/k8s-orchestrator","InstanceId":null,"InstanceGuid":"445d2224-03b3-4622-a4fe-b87a021b0cf9","ProviderTypeParam":{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":130,"Value":"static_json","InstanceId":null,"InstanceGuid":"445d2224-03b3-4622-a4fe-b87a021b0cf9","ProviderTypeParam":{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":5,"Name":"Delinea","Area":1,"ProviderType":{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","ProviderTypeParams":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":266,"Value":"password","InstanceId":null,"InstanceGuid":"c6e78dcd-32da-46d6-ab80-ee945a7bae30","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":267,"Value":"9","InstanceId":null,"InstanceGuid":"c6e78dcd-32da-46d6-ab80-ee945a7bae30","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":9,"Name":"delinea-a-pw","Area":1,"ProviderType":{"Id":"e6ad16a2-3fe0-4bb3-b5d2-d269b0f3d33f","Name":"multi-Delinea-Password","ProviderTypeParams":[{"Id":32,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":33,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":34,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":85,"Value":"multi-pw-field","InstanceId":null,"InstanceGuid":"2bb9c62a-401f-4ff1-9a81-963908a13182","ProviderTypeParam":{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":86,"Value":"101","InstanceId":null,"InstanceGuid":"2bb9c62a-401f-4ff1-9a81-963908a13182","ProviderTypeParam":{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":270,"Value":"multi-pw-field","InstanceId":null,"InstanceGuid":"befe4b46-5bfa-4ee3-8489-1839aab39964","ProviderTypeParam":{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":271,"Value":"101","InstanceId":null,"InstanceGuid":"befe4b46-5bfa-4ee3-8489-1839aab39964","ProviderTypeParam":{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":8,"Name":"delinea-cc","Area":1,"ProviderType":{"Id":"ecd2abca-9bcc-44db-b006-23e9ece18e43","Name":"multi-Delinea-ClientCredentials","ProviderTypeParams":[{"Id":37,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":38,"Name":"ClientId","DisplayName":"OAuth2 Client ID","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":39,"Name":"ClientSecret","DisplayName":"OAuth2 Client Secret","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":89,"Value":"multi-cc-field","InstanceId":null,"InstanceGuid":"88e6b7f9-43b9-4cd7-abf8-597ba33d8973","ProviderTypeParam":{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":90,"Value":"202","InstanceId":null,"InstanceGuid":"88e6b7f9-43b9-4cd7-abf8-597ba33d8973","ProviderTypeParam":{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":276,"Value":"multi-cc-field","InstanceId":null,"InstanceGuid":"b761a35d-d934-4502-84a5-977657b63171","ProviderTypeParam":{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":277,"Value":"202","InstanceId":null,"InstanceGuid":"b761a35d-d934-4502-84a5-977657b63171","ProviderTypeParam":{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":48,"Name":"delinea-local-pw","Area":1,"ProviderType":{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","ProviderTypeParams":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":190,"Value":"https://cloudopsdevpki.keyfactorpki.com:4433/SecretServer","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false}},{"Id":191,"Value":"us-engineering-api1","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false}},{"Id":192,"Value":"8c8f59ae-4469-411d-b14b-2f6e9ae4e55b","InstanceId":null,"InstanceGuid":"8c8f59ae-4469-411d-b14b-2f6e9ae4e55b","ProviderTypeParam":{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false}},{"Id":274,"Value":"9","InstanceId":null,"InstanceGuid":"8b8aa317-17c1-4bbe-93d7-9304ec67420e","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":275,"Value":"password","InstanceId":null,"InstanceGuid":"8b8aa317-17c1-4bbe-93d7-9304ec67420e","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":false},{"Id":3,"Name":"Delinea-PAM","Area":1,"ProviderType":{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","ProviderTypeParams":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":215,"Value":"password","InstanceId":null,"InstanceGuid":"3828f0fb-aac6-4e69-ac65-8c2176aae1e2","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":216,"Value":"9","InstanceId":null,"InstanceGuid":"3828f0fb-aac6-4e69-ac65-8c2176aae1e2","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":268,"Value":"password","InstanceId":null,"InstanceGuid":"fbbe5c6f-3851-456f-a455-cbab7a1db088","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":269,"Value":"9","InstanceId":null,"InstanceGuid":"fbbe5c6f-3851-456f-a455-cbab7a1db088","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":272,"Value":"password","InstanceId":null,"InstanceGuid":"7216ca6b-3760-45fa-a40d-222202732699","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":273,"Value":"9","InstanceId":null,"InstanceGuid":"7216ca6b-3760-45fa-a40d-222202732699","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":278,"Value":"password","InstanceId":null,"InstanceGuid":"373bb10b-9cb9-45b1-96c5-faef86fb90c4","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":279,"Value":"9","InstanceId":null,"InstanceGuid":"373bb10b-9cb9-45b1-96c5-faef86fb90c4","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":4,"Name":"Delinea-PAM-T","Area":1,"ProviderType":{"Id":"2f1553c5-6ad5-4a22-a41c-ae3c130b55cf","Name":"Delinea","ProviderTypeParams":[{"Id":27,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":28,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":29,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":30,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":31,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":41,"Value":"password","InstanceId":null,"InstanceGuid":"a1836dfd-ffa0-43d5-b5b2-a8aca17a0d6b","ProviderTypeParam":{"Id":31,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":42,"Value":"9","InstanceId":null,"InstanceGuid":"a1836dfd-ffa0-43d5-b5b2-a8aca17a0d6b","ProviderTypeParam":{"Id":30,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":7,"Name":"delinea-pw","Area":1,"ProviderType":{"Id":"e6ad16a2-3fe0-4bb3-b5d2-d269b0f3d33f","Name":"multi-Delinea-Password","ProviderTypeParams":[{"Id":32,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":33,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":34,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":true},{"Id":1,"Name":"OpenBao-PAM","Area":1,"ProviderType":{"Id":"7b2b56c5-4cf8-4967-b4f8-a527cfd77dc7","Name":"Hashicorp-Vault","ProviderTypeParams":[{"Id":10,"Name":"Host","DisplayName":"Vault Host","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":11,"Name":"Token","DisplayName":"Vault Token","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":12,"Name":"Path","DisplayName":"Secret Path Prefix","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":1,"Value":"server-password","InstanceId":null,"InstanceGuid":"2928fd82-3dea-415f-9c71-9562efb0bf5f","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":2,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"2928fd82-3dea-415f-9c71-9562efb0bf5f","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":3,"Value":"server-password","InstanceId":null,"InstanceGuid":"4663a3c4-a717-4f17-9480-bdd4f41c1b69","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":4,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"4663a3c4-a717-4f17-9480-bdd4f41c1b69","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":5,"Value":"server-password","InstanceId":null,"InstanceGuid":"3ae3ea85-9ba1-4ca4-8a9e-97db3bc6b38e","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":6,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"3ae3ea85-9ba1-4ca4-8a9e-97db3bc6b38e","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":7,"Value":"server-password","InstanceId":null,"InstanceGuid":"6a699e81-110e-42d0-a04c-e43dbbfd283b","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":8,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"6a699e81-110e-42d0-a04c-e43dbbfd283b","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":9,"Value":"server-password","InstanceId":null,"InstanceGuid":"9459c336-1a80-4e75-900c-96e0b13a8e71","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":10,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"9459c336-1a80-4e75-900c-96e0b13a8e71","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":71,"Name":"tf-int-test-gh158-remote-1797289648","Area":1,"ProviderType":{"Id":"16fc28fa-d2e4-4152-9895-ebf261b011b5","Name":"CyberArk","ProviderTypeParams":[{"Id":1,"Name":"Safe","DisplayName":"PrivateArk Safe","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":2,"Name":"Folder","DisplayName":"PrivateArk Folder Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":3,"Name":"Object","DisplayName":"PrivateArk Protected Password Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":4,"Name":"AppId","DisplayName":"Application ID","DataType":1,"InstanceLevel":false,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":309,"Value":"Root","InstanceId":null,"InstanceGuid":"f2664424-6ede-4d6d-85c9-76eb9805e950","ProviderTypeParam":{"Id":2,"Name":"Folder","DisplayName":"PrivateArk Folder Name","DataType":1,"InstanceLevel":true}},{"Id":310,"Value":"credential_name","InstanceId":null,"InstanceGuid":"f2664424-6ede-4d6d-85c9-76eb9805e950","ProviderTypeParam":{"Id":3,"Name":"Object","DisplayName":"PrivateArk Protected Password Name","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":73,"Name":"tf-unit-pam-ds-167309000","Area":1,"ProviderType":{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}]'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1511"
+                - "17109"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:25 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "49"
+                - Mon, 14 Dec 2026 23:47:06 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - f0a3d640-8aa2-4353-b1a0-e6d085739916
+                - 344e8f0d-b822-401c-b93e-27b446bdc461
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
             X-Total-Count:
-                - "2"
+                - "11"
         status: 200 OK
         code: 200
-        duration: 220.263255ms
+        duration: 28.25225ms
     - id: 3
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
+        form:
+            PageReturned:
+                - "1"
+            ReturnLimit:
+                - "100"
         headers:
             Accept:
                 - application/json
@@ -159,43 +169,43 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders
+        url: https://command.lab.local/KeyfactorAPI/PamProviders?PageReturned=1&ReturnLimit=100
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1511
-        body: '[{"Id":1,"Name":"tf-test-thycotic-updated","Area":1,"ProviderType":{"Id":"c09bbfa5-a081-4194-9dd2-31f3cc3fabcc","Name":"Thycotic","ProviderTypeParams":[{"Id":5,"Name":"SecretServerUrl","DisplayName":"Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":6,"Name":"RuleName","DisplayName":"Rule Name","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":7,"Name":"SecretId","DisplayName":"Thycotic Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":8,"Name":"RuleKey","DisplayName":"Rule Key","DataType":2,"InstanceLevel":false,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":1,"Value":"https://vault2.example.com","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":5,"Name":"SecretServerUrl","DisplayName":"Server URL","DataType":1,"InstanceLevel":false}},{"Id":2,"Value":"MyRule2","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":6,"Name":"RuleName","DisplayName":"Rule Name","DataType":1,"InstanceLevel":false}},{"Id":3,"Value":"d8c3d122-4574-48a9-8798-2020e108922e","InstanceId":null,"InstanceGuid":"d8c3d122-4574-48a9-8798-2020e108922e","ProviderTypeParam":{"Id":8,"Name":"RuleKey","DisplayName":"Rule Key","DataType":2,"InstanceLevel":false}}],"SecuredAreaId":null,"Remote":false},{"Id":17,"Name":"tf-unit-pam-ds-20285000","Area":1,"ProviderType":{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}]'
+        content_length: 17109
+        body: '[{"Id":2,"Name":"Akeyless-PAM","Area":1,"ProviderType":{"Id":"87635751-9ecc-4219-933d-c571d016f166","Name":"Akeyless","ProviderTypeParams":[{"Id":15,"Name":"Url","DisplayName":"Akeyless URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":16,"Name":"AccessId","DisplayName":"Access ID","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":17,"Name":"AccessKey","DisplayName":"Access Key","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":18,"Name":"AuthType","DisplayName":"Auth Type","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":21,"Name":"StaticSecretFieldName","DisplayName":"Static Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":127,"Value":"/pam/test/k8s-orchestrator","InstanceId":null,"InstanceGuid":"184c4582-5ee4-45db-b40b-9c6a9cbbad1a","ProviderTypeParam":{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":128,"Value":"static_json","InstanceId":null,"InstanceGuid":"184c4582-5ee4-45db-b40b-9c6a9cbbad1a","ProviderTypeParam":{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true}},{"Id":129,"Value":"/pam/test/k8s-orchestrator","InstanceId":null,"InstanceGuid":"445d2224-03b3-4622-a4fe-b87a021b0cf9","ProviderTypeParam":{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":130,"Value":"static_json","InstanceId":null,"InstanceGuid":"445d2224-03b3-4622-a4fe-b87a021b0cf9","ProviderTypeParam":{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":5,"Name":"Delinea","Area":1,"ProviderType":{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","ProviderTypeParams":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":266,"Value":"password","InstanceId":null,"InstanceGuid":"c6e78dcd-32da-46d6-ab80-ee945a7bae30","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":267,"Value":"9","InstanceId":null,"InstanceGuid":"c6e78dcd-32da-46d6-ab80-ee945a7bae30","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":9,"Name":"delinea-a-pw","Area":1,"ProviderType":{"Id":"e6ad16a2-3fe0-4bb3-b5d2-d269b0f3d33f","Name":"multi-Delinea-Password","ProviderTypeParams":[{"Id":32,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":33,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":34,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":85,"Value":"multi-pw-field","InstanceId":null,"InstanceGuid":"2bb9c62a-401f-4ff1-9a81-963908a13182","ProviderTypeParam":{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":86,"Value":"101","InstanceId":null,"InstanceGuid":"2bb9c62a-401f-4ff1-9a81-963908a13182","ProviderTypeParam":{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":270,"Value":"multi-pw-field","InstanceId":null,"InstanceGuid":"befe4b46-5bfa-4ee3-8489-1839aab39964","ProviderTypeParam":{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":271,"Value":"101","InstanceId":null,"InstanceGuid":"befe4b46-5bfa-4ee3-8489-1839aab39964","ProviderTypeParam":{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":8,"Name":"delinea-cc","Area":1,"ProviderType":{"Id":"ecd2abca-9bcc-44db-b006-23e9ece18e43","Name":"multi-Delinea-ClientCredentials","ProviderTypeParams":[{"Id":37,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":38,"Name":"ClientId","DisplayName":"OAuth2 Client ID","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":39,"Name":"ClientSecret","DisplayName":"OAuth2 Client Secret","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":89,"Value":"multi-cc-field","InstanceId":null,"InstanceGuid":"88e6b7f9-43b9-4cd7-abf8-597ba33d8973","ProviderTypeParam":{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":90,"Value":"202","InstanceId":null,"InstanceGuid":"88e6b7f9-43b9-4cd7-abf8-597ba33d8973","ProviderTypeParam":{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":276,"Value":"multi-cc-field","InstanceId":null,"InstanceGuid":"b761a35d-d934-4502-84a5-977657b63171","ProviderTypeParam":{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":277,"Value":"202","InstanceId":null,"InstanceGuid":"b761a35d-d934-4502-84a5-977657b63171","ProviderTypeParam":{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":48,"Name":"delinea-local-pw","Area":1,"ProviderType":{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","ProviderTypeParams":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":190,"Value":"https://cloudopsdevpki.keyfactorpki.com:4433/SecretServer","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false}},{"Id":191,"Value":"us-engineering-api1","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false}},{"Id":192,"Value":"8c8f59ae-4469-411d-b14b-2f6e9ae4e55b","InstanceId":null,"InstanceGuid":"8c8f59ae-4469-411d-b14b-2f6e9ae4e55b","ProviderTypeParam":{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false}},{"Id":274,"Value":"9","InstanceId":null,"InstanceGuid":"8b8aa317-17c1-4bbe-93d7-9304ec67420e","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":275,"Value":"password","InstanceId":null,"InstanceGuid":"8b8aa317-17c1-4bbe-93d7-9304ec67420e","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":false},{"Id":3,"Name":"Delinea-PAM","Area":1,"ProviderType":{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","ProviderTypeParams":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":215,"Value":"password","InstanceId":null,"InstanceGuid":"3828f0fb-aac6-4e69-ac65-8c2176aae1e2","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":216,"Value":"9","InstanceId":null,"InstanceGuid":"3828f0fb-aac6-4e69-ac65-8c2176aae1e2","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":268,"Value":"password","InstanceId":null,"InstanceGuid":"fbbe5c6f-3851-456f-a455-cbab7a1db088","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":269,"Value":"9","InstanceId":null,"InstanceGuid":"fbbe5c6f-3851-456f-a455-cbab7a1db088","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":272,"Value":"password","InstanceId":null,"InstanceGuid":"7216ca6b-3760-45fa-a40d-222202732699","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":273,"Value":"9","InstanceId":null,"InstanceGuid":"7216ca6b-3760-45fa-a40d-222202732699","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":278,"Value":"password","InstanceId":null,"InstanceGuid":"373bb10b-9cb9-45b1-96c5-faef86fb90c4","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":279,"Value":"9","InstanceId":null,"InstanceGuid":"373bb10b-9cb9-45b1-96c5-faef86fb90c4","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":4,"Name":"Delinea-PAM-T","Area":1,"ProviderType":{"Id":"2f1553c5-6ad5-4a22-a41c-ae3c130b55cf","Name":"Delinea","ProviderTypeParams":[{"Id":27,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":28,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":29,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":30,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":31,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":41,"Value":"password","InstanceId":null,"InstanceGuid":"a1836dfd-ffa0-43d5-b5b2-a8aca17a0d6b","ProviderTypeParam":{"Id":31,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":42,"Value":"9","InstanceId":null,"InstanceGuid":"a1836dfd-ffa0-43d5-b5b2-a8aca17a0d6b","ProviderTypeParam":{"Id":30,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":7,"Name":"delinea-pw","Area":1,"ProviderType":{"Id":"e6ad16a2-3fe0-4bb3-b5d2-d269b0f3d33f","Name":"multi-Delinea-Password","ProviderTypeParams":[{"Id":32,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":33,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":34,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":true},{"Id":1,"Name":"OpenBao-PAM","Area":1,"ProviderType":{"Id":"7b2b56c5-4cf8-4967-b4f8-a527cfd77dc7","Name":"Hashicorp-Vault","ProviderTypeParams":[{"Id":10,"Name":"Host","DisplayName":"Vault Host","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":11,"Name":"Token","DisplayName":"Vault Token","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":12,"Name":"Path","DisplayName":"Secret Path Prefix","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":1,"Value":"server-password","InstanceId":null,"InstanceGuid":"2928fd82-3dea-415f-9c71-9562efb0bf5f","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":2,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"2928fd82-3dea-415f-9c71-9562efb0bf5f","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":3,"Value":"server-password","InstanceId":null,"InstanceGuid":"4663a3c4-a717-4f17-9480-bdd4f41c1b69","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":4,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"4663a3c4-a717-4f17-9480-bdd4f41c1b69","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":5,"Value":"server-password","InstanceId":null,"InstanceGuid":"3ae3ea85-9ba1-4ca4-8a9e-97db3bc6b38e","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":6,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"3ae3ea85-9ba1-4ca4-8a9e-97db3bc6b38e","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":7,"Value":"server-password","InstanceId":null,"InstanceGuid":"6a699e81-110e-42d0-a04c-e43dbbfd283b","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":8,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"6a699e81-110e-42d0-a04c-e43dbbfd283b","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":9,"Value":"server-password","InstanceId":null,"InstanceGuid":"9459c336-1a80-4e75-900c-96e0b13a8e71","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":10,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"9459c336-1a80-4e75-900c-96e0b13a8e71","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":71,"Name":"tf-int-test-gh158-remote-1797289648","Area":1,"ProviderType":{"Id":"16fc28fa-d2e4-4152-9895-ebf261b011b5","Name":"CyberArk","ProviderTypeParams":[{"Id":1,"Name":"Safe","DisplayName":"PrivateArk Safe","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":2,"Name":"Folder","DisplayName":"PrivateArk Folder Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":3,"Name":"Object","DisplayName":"PrivateArk Protected Password Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":4,"Name":"AppId","DisplayName":"Application ID","DataType":1,"InstanceLevel":false,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":309,"Value":"Root","InstanceId":null,"InstanceGuid":"f2664424-6ede-4d6d-85c9-76eb9805e950","ProviderTypeParam":{"Id":2,"Name":"Folder","DisplayName":"PrivateArk Folder Name","DataType":1,"InstanceLevel":true}},{"Id":310,"Value":"credential_name","InstanceId":null,"InstanceGuid":"f2664424-6ede-4d6d-85c9-76eb9805e950","ProviderTypeParam":{"Id":3,"Name":"Object","DisplayName":"PrivateArk Protected Password Name","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":73,"Name":"tf-unit-pam-ds-167309000","Area":1,"ProviderType":{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}]'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1511"
+                - "17109"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:26 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "34"
+                - Mon, 14 Dec 2026 23:47:06 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 017e9e4a-e5d3-476f-a1e7-cf76f5d0e800
+                - 3df96d64-1a0d-420e-b1b2-cb000447941e
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
             X-Total-Count:
-                - "2"
+                - "11"
         status: 200 OK
         code: 200
-        duration: 224.587306ms
+        duration: 21.1585ms
     - id: 4
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -205,41 +215,41 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders/Types
+        url: https://command.lab.local/KeyfactorAPI/PamProviders/Types
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1488
-        body: '[{"Id":"54ebf9ac-a1e4-48ae-b16e-1bfb9755465c","Name":"Command Secret Provider","Parameters":[{"Id":9,"Name":"SecretName","DisplayName":"Secret Reference Name","DataType":1,"InstanceLevel":true}]},{"Id":"c09bbfa5-a081-4194-9dd2-31f3cc3fabcc","Name":"Thycotic","Parameters":[{"Id":5,"Name":"SecretServerUrl","DisplayName":"Server URL","DataType":1,"InstanceLevel":false},{"Id":6,"Name":"RuleName","DisplayName":"Rule Name","DataType":1,"InstanceLevel":false},{"Id":7,"Name":"SecretId","DisplayName":"Thycotic Secret ID","DataType":1,"InstanceLevel":true},{"Id":8,"Name":"RuleKey","DisplayName":"Rule Key","DataType":2,"InstanceLevel":false}]},{"Id":"aca89e6b-8dcd-4558-9fad-4c56dfcc69e3","Name":"tf-int-pam-type-953367000.example.com","Parameters":[{"Id":16,"Name":"Host","DisplayName":"PAM Host","DataType":1,"InstanceLevel":false},{"Id":17,"Name":"ApiKey","DisplayName":"PAM API Key","DataType":2,"InstanceLevel":false}]},{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","Parameters":[]},{"Id":"16fc28fa-d2e4-4152-9895-ebf261b011b5","Name":"CyberArk","Parameters":[{"Id":1,"Name":"Safe","DisplayName":"PrivateArk Safe","DataType":1,"InstanceLevel":false},{"Id":2,"Name":"Folder","DisplayName":"PrivateArk Folder Name","DataType":1,"InstanceLevel":true},{"Id":3,"Name":"Object","DisplayName":"PrivateArk Protected Password Name","DataType":1,"InstanceLevel":true},{"Id":4,"Name":"AppId","DisplayName":"Application ID","DataType":1,"InstanceLevel":false}]}]'
+        content_length: 4706
+        body: '[{"Id":"54ebf9ac-a1e4-48ae-b16e-1bfb9755465c","Name":"Command Secret Provider","Parameters":[{"Id":9,"Name":"SecretName","DisplayName":"Secret Reference Name","DataType":1,"InstanceLevel":true}]},{"Id":"ecd2abca-9bcc-44db-b006-23e9ece18e43","Name":"multi-Delinea-ClientCredentials","Parameters":[{"Id":37,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false},{"Id":38,"Name":"ClientId","DisplayName":"OAuth2 Client ID","DataType":1,"InstanceLevel":false},{"Id":39,"Name":"ClientSecret","DisplayName":"OAuth2 Client Secret","DataType":2,"InstanceLevel":false},{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true},{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"c09bbfa5-a081-4194-9dd2-31f3cc3fabcc","Name":"Thycotic","Parameters":[{"Id":5,"Name":"SecretServerUrl","DisplayName":"Server URL","DataType":1,"InstanceLevel":false},{"Id":6,"Name":"RuleName","DisplayName":"Rule Name","DataType":1,"InstanceLevel":false},{"Id":7,"Name":"SecretId","DisplayName":"Thycotic Secret ID","DataType":1,"InstanceLevel":true},{"Id":8,"Name":"RuleKey","DisplayName":"Rule Key","DataType":2,"InstanceLevel":false}]},{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","Parameters":[]},{"Id":"7b2b56c5-4cf8-4967-b4f8-a527cfd77dc7","Name":"Hashicorp-Vault","Parameters":[{"Id":10,"Name":"Host","DisplayName":"Vault Host","DataType":1,"InstanceLevel":false},{"Id":11,"Name":"Token","DisplayName":"Vault Token","DataType":2,"InstanceLevel":false},{"Id":12,"Name":"Path","DisplayName":"Secret Path Prefix","DataType":1,"InstanceLevel":false},{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true},{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}]},{"Id":"2f1553c5-6ad5-4a22-a41c-ae3c130b55cf","Name":"Delinea","Parameters":[{"Id":27,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false},{"Id":28,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false},{"Id":29,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false},{"Id":30,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true},{"Id":31,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"87635751-9ecc-4219-933d-c571d016f166","Name":"Akeyless","Parameters":[{"Id":15,"Name":"Url","DisplayName":"Akeyless URL","DataType":1,"InstanceLevel":false},{"Id":16,"Name":"AccessId","DisplayName":"Access ID","DataType":2,"InstanceLevel":false},{"Id":17,"Name":"AccessKey","DisplayName":"Access Key","DataType":2,"InstanceLevel":false},{"Id":18,"Name":"AuthType","DisplayName":"Auth Type","DataType":1,"InstanceLevel":false},{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true},{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true},{"Id":21,"Name":"StaticSecretFieldName","DisplayName":"Static Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"e6ad16a2-3fe0-4bb3-b5d2-d269b0f3d33f","Name":"multi-Delinea-Password","Parameters":[{"Id":32,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false},{"Id":33,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false},{"Id":34,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false},{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true},{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","Parameters":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"16fc28fa-d2e4-4152-9895-ebf261b011b5","Name":"CyberArk","Parameters":[{"Id":1,"Name":"Safe","DisplayName":"PrivateArk Safe","DataType":1,"InstanceLevel":false},{"Id":2,"Name":"Folder","DisplayName":"PrivateArk Folder Name","DataType":1,"InstanceLevel":true},{"Id":3,"Name":"Object","DisplayName":"PrivateArk Protected Password Name","DataType":1,"InstanceLevel":true},{"Id":4,"Name":"AppId","DisplayName":"Application ID","DataType":1,"InstanceLevel":false}]}]'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1488"
+                - "4706"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:26 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "30"
+                - Mon, 14 Dec 2026 23:47:06 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - d8738d56-8abc-4a76-a937-13f338e06974
+                - 4f754d6f-9d35-432f-955d-005880f0d7c7
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 146.728462ms
+        duration: 19.27175ms
     - id: 5
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -249,41 +259,46 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders/17
+        url: https://command.lab.local/KeyfactorAPI/PamProviders/73
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 238
-        body: '{"Id":17,"Name":"tf-unit-pam-ds-20285000","Area":1,"ProviderType":{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
+        content_length: 240
+        body: '{"Id":73,"Name":"tf-unit-pam-ds-167309000","Area":1,"ProviderType":{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "238"
+                - "240"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:27 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "32"
+                - Mon, 14 Dec 2026 23:47:06 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - cba6323b-1970-4775-9b80-4d25e49d4cc7
+                - 3ab13676-fde8-4fc0-8620-36de680e6d98
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 147.049913ms
+        duration: 17.205416ms
     - id: 6
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
+        form:
+            PageReturned:
+                - "1"
+            ReturnLimit:
+                - "100"
         headers:
             Accept:
                 - application/json
@@ -293,43 +308,48 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders
+        url: https://command.lab.local/KeyfactorAPI/PamProviders?PageReturned=1&ReturnLimit=100
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1511
-        body: '[{"Id":1,"Name":"tf-test-thycotic-updated","Area":1,"ProviderType":{"Id":"c09bbfa5-a081-4194-9dd2-31f3cc3fabcc","Name":"Thycotic","ProviderTypeParams":[{"Id":5,"Name":"SecretServerUrl","DisplayName":"Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":6,"Name":"RuleName","DisplayName":"Rule Name","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":7,"Name":"SecretId","DisplayName":"Thycotic Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":8,"Name":"RuleKey","DisplayName":"Rule Key","DataType":2,"InstanceLevel":false,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":1,"Value":"https://vault2.example.com","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":5,"Name":"SecretServerUrl","DisplayName":"Server URL","DataType":1,"InstanceLevel":false}},{"Id":2,"Value":"MyRule2","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":6,"Name":"RuleName","DisplayName":"Rule Name","DataType":1,"InstanceLevel":false}},{"Id":3,"Value":"d8c3d122-4574-48a9-8798-2020e108922e","InstanceId":null,"InstanceGuid":"d8c3d122-4574-48a9-8798-2020e108922e","ProviderTypeParam":{"Id":8,"Name":"RuleKey","DisplayName":"Rule Key","DataType":2,"InstanceLevel":false}}],"SecuredAreaId":null,"Remote":false},{"Id":17,"Name":"tf-unit-pam-ds-20285000","Area":1,"ProviderType":{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}]'
+        content_length: 17109
+        body: '[{"Id":2,"Name":"Akeyless-PAM","Area":1,"ProviderType":{"Id":"87635751-9ecc-4219-933d-c571d016f166","Name":"Akeyless","ProviderTypeParams":[{"Id":15,"Name":"Url","DisplayName":"Akeyless URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":16,"Name":"AccessId","DisplayName":"Access ID","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":17,"Name":"AccessKey","DisplayName":"Access Key","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":18,"Name":"AuthType","DisplayName":"Auth Type","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":21,"Name":"StaticSecretFieldName","DisplayName":"Static Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":127,"Value":"/pam/test/k8s-orchestrator","InstanceId":null,"InstanceGuid":"184c4582-5ee4-45db-b40b-9c6a9cbbad1a","ProviderTypeParam":{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":128,"Value":"static_json","InstanceId":null,"InstanceGuid":"184c4582-5ee4-45db-b40b-9c6a9cbbad1a","ProviderTypeParam":{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true}},{"Id":129,"Value":"/pam/test/k8s-orchestrator","InstanceId":null,"InstanceGuid":"445d2224-03b3-4622-a4fe-b87a021b0cf9","ProviderTypeParam":{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":130,"Value":"static_json","InstanceId":null,"InstanceGuid":"445d2224-03b3-4622-a4fe-b87a021b0cf9","ProviderTypeParam":{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":5,"Name":"Delinea","Area":1,"ProviderType":{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","ProviderTypeParams":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":266,"Value":"password","InstanceId":null,"InstanceGuid":"c6e78dcd-32da-46d6-ab80-ee945a7bae30","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":267,"Value":"9","InstanceId":null,"InstanceGuid":"c6e78dcd-32da-46d6-ab80-ee945a7bae30","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":9,"Name":"delinea-a-pw","Area":1,"ProviderType":{"Id":"e6ad16a2-3fe0-4bb3-b5d2-d269b0f3d33f","Name":"multi-Delinea-Password","ProviderTypeParams":[{"Id":32,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":33,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":34,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":85,"Value":"multi-pw-field","InstanceId":null,"InstanceGuid":"2bb9c62a-401f-4ff1-9a81-963908a13182","ProviderTypeParam":{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":86,"Value":"101","InstanceId":null,"InstanceGuid":"2bb9c62a-401f-4ff1-9a81-963908a13182","ProviderTypeParam":{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":270,"Value":"multi-pw-field","InstanceId":null,"InstanceGuid":"befe4b46-5bfa-4ee3-8489-1839aab39964","ProviderTypeParam":{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":271,"Value":"101","InstanceId":null,"InstanceGuid":"befe4b46-5bfa-4ee3-8489-1839aab39964","ProviderTypeParam":{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":8,"Name":"delinea-cc","Area":1,"ProviderType":{"Id":"ecd2abca-9bcc-44db-b006-23e9ece18e43","Name":"multi-Delinea-ClientCredentials","ProviderTypeParams":[{"Id":37,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":38,"Name":"ClientId","DisplayName":"OAuth2 Client ID","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":39,"Name":"ClientSecret","DisplayName":"OAuth2 Client Secret","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":89,"Value":"multi-cc-field","InstanceId":null,"InstanceGuid":"88e6b7f9-43b9-4cd7-abf8-597ba33d8973","ProviderTypeParam":{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":90,"Value":"202","InstanceId":null,"InstanceGuid":"88e6b7f9-43b9-4cd7-abf8-597ba33d8973","ProviderTypeParam":{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":276,"Value":"multi-cc-field","InstanceId":null,"InstanceGuid":"b761a35d-d934-4502-84a5-977657b63171","ProviderTypeParam":{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":277,"Value":"202","InstanceId":null,"InstanceGuid":"b761a35d-d934-4502-84a5-977657b63171","ProviderTypeParam":{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":48,"Name":"delinea-local-pw","Area":1,"ProviderType":{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","ProviderTypeParams":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":190,"Value":"https://cloudopsdevpki.keyfactorpki.com:4433/SecretServer","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false}},{"Id":191,"Value":"us-engineering-api1","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false}},{"Id":192,"Value":"8c8f59ae-4469-411d-b14b-2f6e9ae4e55b","InstanceId":null,"InstanceGuid":"8c8f59ae-4469-411d-b14b-2f6e9ae4e55b","ProviderTypeParam":{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false}},{"Id":274,"Value":"9","InstanceId":null,"InstanceGuid":"8b8aa317-17c1-4bbe-93d7-9304ec67420e","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":275,"Value":"password","InstanceId":null,"InstanceGuid":"8b8aa317-17c1-4bbe-93d7-9304ec67420e","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":false},{"Id":3,"Name":"Delinea-PAM","Area":1,"ProviderType":{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","ProviderTypeParams":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":215,"Value":"password","InstanceId":null,"InstanceGuid":"3828f0fb-aac6-4e69-ac65-8c2176aae1e2","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":216,"Value":"9","InstanceId":null,"InstanceGuid":"3828f0fb-aac6-4e69-ac65-8c2176aae1e2","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":268,"Value":"password","InstanceId":null,"InstanceGuid":"fbbe5c6f-3851-456f-a455-cbab7a1db088","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":269,"Value":"9","InstanceId":null,"InstanceGuid":"fbbe5c6f-3851-456f-a455-cbab7a1db088","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":272,"Value":"password","InstanceId":null,"InstanceGuid":"7216ca6b-3760-45fa-a40d-222202732699","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":273,"Value":"9","InstanceId":null,"InstanceGuid":"7216ca6b-3760-45fa-a40d-222202732699","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":278,"Value":"password","InstanceId":null,"InstanceGuid":"373bb10b-9cb9-45b1-96c5-faef86fb90c4","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":279,"Value":"9","InstanceId":null,"InstanceGuid":"373bb10b-9cb9-45b1-96c5-faef86fb90c4","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":4,"Name":"Delinea-PAM-T","Area":1,"ProviderType":{"Id":"2f1553c5-6ad5-4a22-a41c-ae3c130b55cf","Name":"Delinea","ProviderTypeParams":[{"Id":27,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":28,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":29,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":30,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":31,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":41,"Value":"password","InstanceId":null,"InstanceGuid":"a1836dfd-ffa0-43d5-b5b2-a8aca17a0d6b","ProviderTypeParam":{"Id":31,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":42,"Value":"9","InstanceId":null,"InstanceGuid":"a1836dfd-ffa0-43d5-b5b2-a8aca17a0d6b","ProviderTypeParam":{"Id":30,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":7,"Name":"delinea-pw","Area":1,"ProviderType":{"Id":"e6ad16a2-3fe0-4bb3-b5d2-d269b0f3d33f","Name":"multi-Delinea-Password","ProviderTypeParams":[{"Id":32,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":33,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":34,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":true},{"Id":1,"Name":"OpenBao-PAM","Area":1,"ProviderType":{"Id":"7b2b56c5-4cf8-4967-b4f8-a527cfd77dc7","Name":"Hashicorp-Vault","ProviderTypeParams":[{"Id":10,"Name":"Host","DisplayName":"Vault Host","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":11,"Name":"Token","DisplayName":"Vault Token","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":12,"Name":"Path","DisplayName":"Secret Path Prefix","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":1,"Value":"server-password","InstanceId":null,"InstanceGuid":"2928fd82-3dea-415f-9c71-9562efb0bf5f","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":2,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"2928fd82-3dea-415f-9c71-9562efb0bf5f","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":3,"Value":"server-password","InstanceId":null,"InstanceGuid":"4663a3c4-a717-4f17-9480-bdd4f41c1b69","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":4,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"4663a3c4-a717-4f17-9480-bdd4f41c1b69","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":5,"Value":"server-password","InstanceId":null,"InstanceGuid":"3ae3ea85-9ba1-4ca4-8a9e-97db3bc6b38e","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":6,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"3ae3ea85-9ba1-4ca4-8a9e-97db3bc6b38e","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":7,"Value":"server-password","InstanceId":null,"InstanceGuid":"6a699e81-110e-42d0-a04c-e43dbbfd283b","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":8,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"6a699e81-110e-42d0-a04c-e43dbbfd283b","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":9,"Value":"server-password","InstanceId":null,"InstanceGuid":"9459c336-1a80-4e75-900c-96e0b13a8e71","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":10,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"9459c336-1a80-4e75-900c-96e0b13a8e71","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":71,"Name":"tf-int-test-gh158-remote-1797289648","Area":1,"ProviderType":{"Id":"16fc28fa-d2e4-4152-9895-ebf261b011b5","Name":"CyberArk","ProviderTypeParams":[{"Id":1,"Name":"Safe","DisplayName":"PrivateArk Safe","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":2,"Name":"Folder","DisplayName":"PrivateArk Folder Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":3,"Name":"Object","DisplayName":"PrivateArk Protected Password Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":4,"Name":"AppId","DisplayName":"Application ID","DataType":1,"InstanceLevel":false,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":309,"Value":"Root","InstanceId":null,"InstanceGuid":"f2664424-6ede-4d6d-85c9-76eb9805e950","ProviderTypeParam":{"Id":2,"Name":"Folder","DisplayName":"PrivateArk Folder Name","DataType":1,"InstanceLevel":true}},{"Id":310,"Value":"credential_name","InstanceId":null,"InstanceGuid":"f2664424-6ede-4d6d-85c9-76eb9805e950","ProviderTypeParam":{"Id":3,"Name":"Object","DisplayName":"PrivateArk Protected Password Name","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":73,"Name":"tf-unit-pam-ds-167309000","Area":1,"ProviderType":{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}]'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1511"
+                - "17109"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:27 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "37"
+                - Mon, 14 Dec 2026 23:47:06 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 7a1ebd09-f821-4ee3-92d5-7a3646036d3b
+                - 7ff5a061-e347-42a0-9e0a-8996f4a4f0d5
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
             X-Total-Count:
-                - "2"
+                - "11"
         status: 200 OK
         code: 200
-        duration: 193.542926ms
+        duration: 24.764ms
     - id: 7
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
+        form:
+            PageReturned:
+                - "1"
+            ReturnLimit:
+                - "100"
         headers:
             Accept:
                 - application/json
@@ -339,43 +359,43 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders
+        url: https://command.lab.local/KeyfactorAPI/PamProviders?PageReturned=1&ReturnLimit=100
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1511
-        body: '[{"Id":1,"Name":"tf-test-thycotic-updated","Area":1,"ProviderType":{"Id":"c09bbfa5-a081-4194-9dd2-31f3cc3fabcc","Name":"Thycotic","ProviderTypeParams":[{"Id":5,"Name":"SecretServerUrl","DisplayName":"Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":6,"Name":"RuleName","DisplayName":"Rule Name","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":7,"Name":"SecretId","DisplayName":"Thycotic Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":8,"Name":"RuleKey","DisplayName":"Rule Key","DataType":2,"InstanceLevel":false,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":1,"Value":"https://vault2.example.com","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":5,"Name":"SecretServerUrl","DisplayName":"Server URL","DataType":1,"InstanceLevel":false}},{"Id":2,"Value":"MyRule2","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":6,"Name":"RuleName","DisplayName":"Rule Name","DataType":1,"InstanceLevel":false}},{"Id":3,"Value":"d8c3d122-4574-48a9-8798-2020e108922e","InstanceId":null,"InstanceGuid":"d8c3d122-4574-48a9-8798-2020e108922e","ProviderTypeParam":{"Id":8,"Name":"RuleKey","DisplayName":"Rule Key","DataType":2,"InstanceLevel":false}}],"SecuredAreaId":null,"Remote":false},{"Id":17,"Name":"tf-unit-pam-ds-20285000","Area":1,"ProviderType":{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}]'
+        content_length: 17109
+        body: '[{"Id":2,"Name":"Akeyless-PAM","Area":1,"ProviderType":{"Id":"87635751-9ecc-4219-933d-c571d016f166","Name":"Akeyless","ProviderTypeParams":[{"Id":15,"Name":"Url","DisplayName":"Akeyless URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":16,"Name":"AccessId","DisplayName":"Access ID","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":17,"Name":"AccessKey","DisplayName":"Access Key","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":18,"Name":"AuthType","DisplayName":"Auth Type","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":21,"Name":"StaticSecretFieldName","DisplayName":"Static Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":127,"Value":"/pam/test/k8s-orchestrator","InstanceId":null,"InstanceGuid":"184c4582-5ee4-45db-b40b-9c6a9cbbad1a","ProviderTypeParam":{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":128,"Value":"static_json","InstanceId":null,"InstanceGuid":"184c4582-5ee4-45db-b40b-9c6a9cbbad1a","ProviderTypeParam":{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true}},{"Id":129,"Value":"/pam/test/k8s-orchestrator","InstanceId":null,"InstanceGuid":"445d2224-03b3-4622-a4fe-b87a021b0cf9","ProviderTypeParam":{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":130,"Value":"static_json","InstanceId":null,"InstanceGuid":"445d2224-03b3-4622-a4fe-b87a021b0cf9","ProviderTypeParam":{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":5,"Name":"Delinea","Area":1,"ProviderType":{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","ProviderTypeParams":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":266,"Value":"password","InstanceId":null,"InstanceGuid":"c6e78dcd-32da-46d6-ab80-ee945a7bae30","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":267,"Value":"9","InstanceId":null,"InstanceGuid":"c6e78dcd-32da-46d6-ab80-ee945a7bae30","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":9,"Name":"delinea-a-pw","Area":1,"ProviderType":{"Id":"e6ad16a2-3fe0-4bb3-b5d2-d269b0f3d33f","Name":"multi-Delinea-Password","ProviderTypeParams":[{"Id":32,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":33,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":34,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":85,"Value":"multi-pw-field","InstanceId":null,"InstanceGuid":"2bb9c62a-401f-4ff1-9a81-963908a13182","ProviderTypeParam":{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":86,"Value":"101","InstanceId":null,"InstanceGuid":"2bb9c62a-401f-4ff1-9a81-963908a13182","ProviderTypeParam":{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":270,"Value":"multi-pw-field","InstanceId":null,"InstanceGuid":"befe4b46-5bfa-4ee3-8489-1839aab39964","ProviderTypeParam":{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":271,"Value":"101","InstanceId":null,"InstanceGuid":"befe4b46-5bfa-4ee3-8489-1839aab39964","ProviderTypeParam":{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":8,"Name":"delinea-cc","Area":1,"ProviderType":{"Id":"ecd2abca-9bcc-44db-b006-23e9ece18e43","Name":"multi-Delinea-ClientCredentials","ProviderTypeParams":[{"Id":37,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":38,"Name":"ClientId","DisplayName":"OAuth2 Client ID","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":39,"Name":"ClientSecret","DisplayName":"OAuth2 Client Secret","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":89,"Value":"multi-cc-field","InstanceId":null,"InstanceGuid":"88e6b7f9-43b9-4cd7-abf8-597ba33d8973","ProviderTypeParam":{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":90,"Value":"202","InstanceId":null,"InstanceGuid":"88e6b7f9-43b9-4cd7-abf8-597ba33d8973","ProviderTypeParam":{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":276,"Value":"multi-cc-field","InstanceId":null,"InstanceGuid":"b761a35d-d934-4502-84a5-977657b63171","ProviderTypeParam":{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":277,"Value":"202","InstanceId":null,"InstanceGuid":"b761a35d-d934-4502-84a5-977657b63171","ProviderTypeParam":{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":48,"Name":"delinea-local-pw","Area":1,"ProviderType":{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","ProviderTypeParams":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":190,"Value":"https://cloudopsdevpki.keyfactorpki.com:4433/SecretServer","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false}},{"Id":191,"Value":"us-engineering-api1","InstanceId":null,"InstanceGuid":null,"ProviderTypeParam":{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false}},{"Id":192,"Value":"8c8f59ae-4469-411d-b14b-2f6e9ae4e55b","InstanceId":null,"InstanceGuid":"8c8f59ae-4469-411d-b14b-2f6e9ae4e55b","ProviderTypeParam":{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false}},{"Id":274,"Value":"9","InstanceId":null,"InstanceGuid":"8b8aa317-17c1-4bbe-93d7-9304ec67420e","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":275,"Value":"password","InstanceId":null,"InstanceGuid":"8b8aa317-17c1-4bbe-93d7-9304ec67420e","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":false},{"Id":3,"Name":"Delinea-PAM","Area":1,"ProviderType":{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","ProviderTypeParams":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":215,"Value":"password","InstanceId":null,"InstanceGuid":"3828f0fb-aac6-4e69-ac65-8c2176aae1e2","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":216,"Value":"9","InstanceId":null,"InstanceGuid":"3828f0fb-aac6-4e69-ac65-8c2176aae1e2","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":268,"Value":"password","InstanceId":null,"InstanceGuid":"fbbe5c6f-3851-456f-a455-cbab7a1db088","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":269,"Value":"9","InstanceId":null,"InstanceGuid":"fbbe5c6f-3851-456f-a455-cbab7a1db088","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":272,"Value":"password","InstanceId":null,"InstanceGuid":"7216ca6b-3760-45fa-a40d-222202732699","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":273,"Value":"9","InstanceId":null,"InstanceGuid":"7216ca6b-3760-45fa-a40d-222202732699","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}},{"Id":278,"Value":"password","InstanceId":null,"InstanceGuid":"373bb10b-9cb9-45b1-96c5-faef86fb90c4","ProviderTypeParam":{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":279,"Value":"9","InstanceId":null,"InstanceGuid":"373bb10b-9cb9-45b1-96c5-faef86fb90c4","ProviderTypeParam":{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":4,"Name":"Delinea-PAM-T","Area":1,"ProviderType":{"Id":"2f1553c5-6ad5-4a22-a41c-ae3c130b55cf","Name":"Delinea","ProviderTypeParams":[{"Id":27,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":28,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":29,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":30,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":31,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":41,"Value":"password","InstanceId":null,"InstanceGuid":"a1836dfd-ffa0-43d5-b5b2-a8aca17a0d6b","ProviderTypeParam":{"Id":31,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}},{"Id":42,"Value":"9","InstanceId":null,"InstanceGuid":"a1836dfd-ffa0-43d5-b5b2-a8aca17a0d6b","ProviderTypeParam":{"Id":30,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":7,"Name":"delinea-pw","Area":1,"ProviderType":{"Id":"e6ad16a2-3fe0-4bb3-b5d2-d269b0f3d33f","Name":"multi-Delinea-Password","ProviderTypeParams":[{"Id":32,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":33,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":34,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":true},{"Id":1,"Name":"OpenBao-PAM","Area":1,"ProviderType":{"Id":"7b2b56c5-4cf8-4967-b4f8-a527cfd77dc7","Name":"Hashicorp-Vault","ProviderTypeParams":[{"Id":10,"Name":"Host","DisplayName":"Vault Host","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":11,"Name":"Token","DisplayName":"Vault Token","DataType":2,"InstanceLevel":false,"ProviderType":null},{"Id":12,"Name":"Path","DisplayName":"Secret Path Prefix","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":1,"Value":"server-password","InstanceId":null,"InstanceGuid":"2928fd82-3dea-415f-9c71-9562efb0bf5f","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":2,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"2928fd82-3dea-415f-9c71-9562efb0bf5f","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":3,"Value":"server-password","InstanceId":null,"InstanceGuid":"4663a3c4-a717-4f17-9480-bdd4f41c1b69","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":4,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"4663a3c4-a717-4f17-9480-bdd4f41c1b69","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":5,"Value":"server-password","InstanceId":null,"InstanceGuid":"3ae3ea85-9ba1-4ca4-8a9e-97db3bc6b38e","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":6,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"3ae3ea85-9ba1-4ca4-8a9e-97db3bc6b38e","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":7,"Value":"server-password","InstanceId":null,"InstanceGuid":"6a699e81-110e-42d0-a04c-e43dbbfd283b","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":8,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"6a699e81-110e-42d0-a04c-e43dbbfd283b","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}},{"Id":9,"Value":"server-password","InstanceId":null,"InstanceGuid":"9459c336-1a80-4e75-900c-96e0b13a8e71","ProviderTypeParam":{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}},{"Id":10,"Value":"kfclab-pam/certstore-creds","InstanceId":null,"InstanceGuid":"9459c336-1a80-4e75-900c-96e0b13a8e71","ProviderTypeParam":{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":71,"Name":"tf-int-test-gh158-remote-1797289648","Area":1,"ProviderType":{"Id":"16fc28fa-d2e4-4152-9895-ebf261b011b5","Name":"CyberArk","ProviderTypeParams":[{"Id":1,"Name":"Safe","DisplayName":"PrivateArk Safe","DataType":1,"InstanceLevel":false,"ProviderType":null},{"Id":2,"Name":"Folder","DisplayName":"PrivateArk Folder Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":3,"Name":"Object","DisplayName":"PrivateArk Protected Password Name","DataType":1,"InstanceLevel":true,"ProviderType":null},{"Id":4,"Name":"AppId","DisplayName":"Application ID","DataType":1,"InstanceLevel":false,"ProviderType":null}]},"ProviderTypeParamValues":[{"Id":309,"Value":"Root","InstanceId":null,"InstanceGuid":"f2664424-6ede-4d6d-85c9-76eb9805e950","ProviderTypeParam":{"Id":2,"Name":"Folder","DisplayName":"PrivateArk Folder Name","DataType":1,"InstanceLevel":true}},{"Id":310,"Value":"credential_name","InstanceId":null,"InstanceGuid":"f2664424-6ede-4d6d-85c9-76eb9805e950","ProviderTypeParam":{"Id":3,"Name":"Object","DisplayName":"PrivateArk Protected Password Name","DataType":1,"InstanceLevel":true}}],"SecuredAreaId":null,"Remote":true},{"Id":73,"Name":"tf-unit-pam-ds-167309000","Area":1,"ProviderType":{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}]'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1511"
+                - "17109"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:27 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "34"
+                - Mon, 14 Dec 2026 23:47:06 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 38d023d5-e375-4b8e-bad7-036d68f4fe62
+                - 886068f5-5f16-4b0d-8309-cd55ef6cffb5
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
             X-Total-Count:
-                - "2"
+                - "11"
         status: 200 OK
         code: 200
-        duration: 216.424996ms
+        duration: 20.641125ms
     - id: 8
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -385,41 +405,41 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders/Types
+        url: https://command.lab.local/KeyfactorAPI/PamProviders/Types
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1488
-        body: '[{"Id":"54ebf9ac-a1e4-48ae-b16e-1bfb9755465c","Name":"Command Secret Provider","Parameters":[{"Id":9,"Name":"SecretName","DisplayName":"Secret Reference Name","DataType":1,"InstanceLevel":true}]},{"Id":"c09bbfa5-a081-4194-9dd2-31f3cc3fabcc","Name":"Thycotic","Parameters":[{"Id":5,"Name":"SecretServerUrl","DisplayName":"Server URL","DataType":1,"InstanceLevel":false},{"Id":6,"Name":"RuleName","DisplayName":"Rule Name","DataType":1,"InstanceLevel":false},{"Id":7,"Name":"SecretId","DisplayName":"Thycotic Secret ID","DataType":1,"InstanceLevel":true},{"Id":8,"Name":"RuleKey","DisplayName":"Rule Key","DataType":2,"InstanceLevel":false}]},{"Id":"aca89e6b-8dcd-4558-9fad-4c56dfcc69e3","Name":"tf-int-pam-type-953367000.example.com","Parameters":[{"Id":16,"Name":"Host","DisplayName":"PAM Host","DataType":1,"InstanceLevel":false},{"Id":17,"Name":"ApiKey","DisplayName":"PAM API Key","DataType":2,"InstanceLevel":false}]},{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","Parameters":[]},{"Id":"16fc28fa-d2e4-4152-9895-ebf261b011b5","Name":"CyberArk","Parameters":[{"Id":1,"Name":"Safe","DisplayName":"PrivateArk Safe","DataType":1,"InstanceLevel":false},{"Id":2,"Name":"Folder","DisplayName":"PrivateArk Folder Name","DataType":1,"InstanceLevel":true},{"Id":3,"Name":"Object","DisplayName":"PrivateArk Protected Password Name","DataType":1,"InstanceLevel":true},{"Id":4,"Name":"AppId","DisplayName":"Application ID","DataType":1,"InstanceLevel":false}]}]'
+        content_length: 4706
+        body: '[{"Id":"54ebf9ac-a1e4-48ae-b16e-1bfb9755465c","Name":"Command Secret Provider","Parameters":[{"Id":9,"Name":"SecretName","DisplayName":"Secret Reference Name","DataType":1,"InstanceLevel":true}]},{"Id":"ecd2abca-9bcc-44db-b006-23e9ece18e43","Name":"multi-Delinea-ClientCredentials","Parameters":[{"Id":37,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false},{"Id":38,"Name":"ClientId","DisplayName":"OAuth2 Client ID","DataType":1,"InstanceLevel":false},{"Id":39,"Name":"ClientSecret","DisplayName":"OAuth2 Client Secret","DataType":2,"InstanceLevel":false},{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true},{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"c09bbfa5-a081-4194-9dd2-31f3cc3fabcc","Name":"Thycotic","Parameters":[{"Id":5,"Name":"SecretServerUrl","DisplayName":"Server URL","DataType":1,"InstanceLevel":false},{"Id":6,"Name":"RuleName","DisplayName":"Rule Name","DataType":1,"InstanceLevel":false},{"Id":7,"Name":"SecretId","DisplayName":"Thycotic Secret ID","DataType":1,"InstanceLevel":true},{"Id":8,"Name":"RuleKey","DisplayName":"Rule Key","DataType":2,"InstanceLevel":false}]},{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","Parameters":[]},{"Id":"7b2b56c5-4cf8-4967-b4f8-a527cfd77dc7","Name":"Hashicorp-Vault","Parameters":[{"Id":10,"Name":"Host","DisplayName":"Vault Host","DataType":1,"InstanceLevel":false},{"Id":11,"Name":"Token","DisplayName":"Vault Token","DataType":2,"InstanceLevel":false},{"Id":12,"Name":"Path","DisplayName":"Secret Path Prefix","DataType":1,"InstanceLevel":false},{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true},{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}]},{"Id":"2f1553c5-6ad5-4a22-a41c-ae3c130b55cf","Name":"Delinea","Parameters":[{"Id":27,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false},{"Id":28,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false},{"Id":29,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false},{"Id":30,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true},{"Id":31,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"87635751-9ecc-4219-933d-c571d016f166","Name":"Akeyless","Parameters":[{"Id":15,"Name":"Url","DisplayName":"Akeyless URL","DataType":1,"InstanceLevel":false},{"Id":16,"Name":"AccessId","DisplayName":"Access ID","DataType":2,"InstanceLevel":false},{"Id":17,"Name":"AccessKey","DisplayName":"Access Key","DataType":2,"InstanceLevel":false},{"Id":18,"Name":"AuthType","DisplayName":"Auth Type","DataType":1,"InstanceLevel":false},{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true},{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true},{"Id":21,"Name":"StaticSecretFieldName","DisplayName":"Static Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"e6ad16a2-3fe0-4bb3-b5d2-d269b0f3d33f","Name":"multi-Delinea-Password","Parameters":[{"Id":32,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false},{"Id":33,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false},{"Id":34,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false},{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true},{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","Parameters":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"16fc28fa-d2e4-4152-9895-ebf261b011b5","Name":"CyberArk","Parameters":[{"Id":1,"Name":"Safe","DisplayName":"PrivateArk Safe","DataType":1,"InstanceLevel":false},{"Id":2,"Name":"Folder","DisplayName":"PrivateArk Folder Name","DataType":1,"InstanceLevel":true},{"Id":3,"Name":"Object","DisplayName":"PrivateArk Protected Password Name","DataType":1,"InstanceLevel":true},{"Id":4,"Name":"AppId","DisplayName":"Application ID","DataType":1,"InstanceLevel":false}]}]'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1488"
+                - "4706"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:28 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "30"
+                - Mon, 14 Dec 2026 23:47:06 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 397c3391-3e8f-4ccc-b178-8eb722c9d9ee
+                - 242a30bf-29de-4882-907a-21e13d9a7352
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 189.638779ms
+        duration: 20.436875ms
     - id: 9
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -429,41 +449,41 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders/17
+        url: https://command.lab.local/KeyfactorAPI/PamProviders/73
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 238
-        body: '{"Id":17,"Name":"tf-unit-pam-ds-20285000","Area":1,"ProviderType":{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
+        content_length: 240
+        body: '{"Id":73,"Name":"tf-unit-pam-ds-167309000","Area":1,"ProviderType":{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "238"
+                - "240"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:28 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "32"
+                - Mon, 14 Dec 2026 23:47:06 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 61b1a324-bb4f-4d2a-8970-e84ce1be89f0
+                - 8fdd9961-a37b-4798-b4a8-bdab18b38c89
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 147.338243ms
+        duration: 18.568583ms
     - id: 10
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -473,41 +493,41 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders/17
+        url: https://command.lab.local/KeyfactorAPI/PamProviders/73
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 238
-        body: '{"Id":17,"Name":"tf-unit-pam-ds-20285000","Area":1,"ProviderType":{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
+        content_length: 240
+        body: '{"Id":73,"Name":"tf-unit-pam-ds-167309000","Area":1,"ProviderType":{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "238"
+                - "240"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:29 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "36"
+                - Mon, 14 Dec 2026 23:47:06 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - e80f5879-dc57-4ab4-93c6-1ce4e79e3ba6
+                - aad8a955-9c0a-4698-91c3-3edf303a1184
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 154.83683ms
+        duration: 16.526125ms
     - id: 11
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -517,41 +537,41 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders/17
+        url: https://command.lab.local/KeyfactorAPI/PamProviders/73
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 238
-        body: '{"Id":17,"Name":"tf-unit-pam-ds-20285000","Area":1,"ProviderType":{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
+        content_length: 240
+        body: '{"Id":73,"Name":"tf-unit-pam-ds-167309000","Area":1,"ProviderType":{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "238"
+                - "240"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:29 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "32"
+                - Mon, 14 Dec 2026 23:47:07 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - da4db383-a61e-4893-b889-66a093388e54
+                - a272ef96-b30b-475e-b1d2-a5a7497affc3
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 205.396675ms
+        duration: 19.398791ms
     - id: 12
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -561,41 +581,41 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders/17
+        url: https://command.lab.local/KeyfactorAPI/PamProviders/73
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 238
-        body: '{"Id":17,"Name":"tf-unit-pam-ds-20285000","Area":1,"ProviderType":{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
+        content_length: 240
+        body: '{"Id":73,"Name":"tf-unit-pam-ds-167309000","Area":1,"ProviderType":{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "238"
+                - "240"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:30 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "31"
+                - Mon, 14 Dec 2026 23:47:07 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - aec0bfc4-1b69-482f-83e7-61621cfa70ae
+                - bbc9ffa6-4890-4852-8c63-adecc972c134
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 212.86825ms
+        duration: 17.837584ms
     - id: 13
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -605,41 +625,41 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders/Types
+        url: https://command.lab.local/KeyfactorAPI/PamProviders/Types
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 1488
-        body: '[{"Id":"54ebf9ac-a1e4-48ae-b16e-1bfb9755465c","Name":"Command Secret Provider","Parameters":[{"Id":9,"Name":"SecretName","DisplayName":"Secret Reference Name","DataType":1,"InstanceLevel":true}]},{"Id":"c09bbfa5-a081-4194-9dd2-31f3cc3fabcc","Name":"Thycotic","Parameters":[{"Id":5,"Name":"SecretServerUrl","DisplayName":"Server URL","DataType":1,"InstanceLevel":false},{"Id":6,"Name":"RuleName","DisplayName":"Rule Name","DataType":1,"InstanceLevel":false},{"Id":7,"Name":"SecretId","DisplayName":"Thycotic Secret ID","DataType":1,"InstanceLevel":true},{"Id":8,"Name":"RuleKey","DisplayName":"Rule Key","DataType":2,"InstanceLevel":false}]},{"Id":"aca89e6b-8dcd-4558-9fad-4c56dfcc69e3","Name":"tf-int-pam-type-953367000.example.com","Parameters":[{"Id":16,"Name":"Host","DisplayName":"PAM Host","DataType":1,"InstanceLevel":false},{"Id":17,"Name":"ApiKey","DisplayName":"PAM API Key","DataType":2,"InstanceLevel":false}]},{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","Parameters":[]},{"Id":"16fc28fa-d2e4-4152-9895-ebf261b011b5","Name":"CyberArk","Parameters":[{"Id":1,"Name":"Safe","DisplayName":"PrivateArk Safe","DataType":1,"InstanceLevel":false},{"Id":2,"Name":"Folder","DisplayName":"PrivateArk Folder Name","DataType":1,"InstanceLevel":true},{"Id":3,"Name":"Object","DisplayName":"PrivateArk Protected Password Name","DataType":1,"InstanceLevel":true},{"Id":4,"Name":"AppId","DisplayName":"Application ID","DataType":1,"InstanceLevel":false}]}]'
+        content_length: 4706
+        body: '[{"Id":"54ebf9ac-a1e4-48ae-b16e-1bfb9755465c","Name":"Command Secret Provider","Parameters":[{"Id":9,"Name":"SecretName","DisplayName":"Secret Reference Name","DataType":1,"InstanceLevel":true}]},{"Id":"ecd2abca-9bcc-44db-b006-23e9ece18e43","Name":"multi-Delinea-ClientCredentials","Parameters":[{"Id":37,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false},{"Id":38,"Name":"ClientId","DisplayName":"OAuth2 Client ID","DataType":1,"InstanceLevel":false},{"Id":39,"Name":"ClientSecret","DisplayName":"OAuth2 Client Secret","DataType":2,"InstanceLevel":false},{"Id":40,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true},{"Id":41,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"c09bbfa5-a081-4194-9dd2-31f3cc3fabcc","Name":"Thycotic","Parameters":[{"Id":5,"Name":"SecretServerUrl","DisplayName":"Server URL","DataType":1,"InstanceLevel":false},{"Id":6,"Name":"RuleName","DisplayName":"Rule Name","DataType":1,"InstanceLevel":false},{"Id":7,"Name":"SecretId","DisplayName":"Thycotic Secret ID","DataType":1,"InstanceLevel":true},{"Id":8,"Name":"RuleKey","DisplayName":"Rule Key","DataType":2,"InstanceLevel":false}]},{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","Parameters":[]},{"Id":"7b2b56c5-4cf8-4967-b4f8-a527cfd77dc7","Name":"Hashicorp-Vault","Parameters":[{"Id":10,"Name":"Host","DisplayName":"Vault Host","DataType":1,"InstanceLevel":false},{"Id":11,"Name":"Token","DisplayName":"Vault Token","DataType":2,"InstanceLevel":false},{"Id":12,"Name":"Path","DisplayName":"Secret Path Prefix","DataType":1,"InstanceLevel":false},{"Id":13,"Name":"Secret","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true},{"Id":14,"Name":"Key","DisplayName":"Secret Key","DataType":1,"InstanceLevel":true}]},{"Id":"2f1553c5-6ad5-4a22-a41c-ae3c130b55cf","Name":"Delinea","Parameters":[{"Id":27,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false},{"Id":28,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false},{"Id":29,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false},{"Id":30,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true},{"Id":31,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"87635751-9ecc-4219-933d-c571d016f166","Name":"Akeyless","Parameters":[{"Id":15,"Name":"Url","DisplayName":"Akeyless URL","DataType":1,"InstanceLevel":false},{"Id":16,"Name":"AccessId","DisplayName":"Access ID","DataType":2,"InstanceLevel":false},{"Id":17,"Name":"AccessKey","DisplayName":"Access Key","DataType":2,"InstanceLevel":false},{"Id":18,"Name":"AuthType","DisplayName":"Auth Type","DataType":1,"InstanceLevel":false},{"Id":19,"Name":"SecretName","DisplayName":"Secret Name","DataType":1,"InstanceLevel":true},{"Id":20,"Name":"SecretType","DisplayName":"Secret Type","DataType":1,"InstanceLevel":true},{"Id":21,"Name":"StaticSecretFieldName","DisplayName":"Static Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"e6ad16a2-3fe0-4bb3-b5d2-d269b0f3d33f","Name":"multi-Delinea-Password","Parameters":[{"Id":32,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false},{"Id":33,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false},{"Id":34,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false},{"Id":35,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true},{"Id":36,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"1b012207-ac1c-4649-9b91-e3c7aa17fabb","Name":"Delinea-SecretServer-Password","Parameters":[{"Id":22,"Name":"Host","DisplayName":"Secret Server URL","DataType":1,"InstanceLevel":false},{"Id":23,"Name":"Username","DisplayName":"Username","DataType":1,"InstanceLevel":false},{"Id":24,"Name":"Password","DisplayName":"Password","DataType":2,"InstanceLevel":false},{"Id":25,"Name":"SecretId","DisplayName":"Secret ID","DataType":1,"InstanceLevel":true},{"Id":26,"Name":"SecretFieldName","DisplayName":"Secret Field Name","DataType":1,"InstanceLevel":true}]},{"Id":"16fc28fa-d2e4-4152-9895-ebf261b011b5","Name":"CyberArk","Parameters":[{"Id":1,"Name":"Safe","DisplayName":"PrivateArk Safe","DataType":1,"InstanceLevel":false},{"Id":2,"Name":"Folder","DisplayName":"PrivateArk Folder Name","DataType":1,"InstanceLevel":true},{"Id":3,"Name":"Object","DisplayName":"PrivateArk Protected Password Name","DataType":1,"InstanceLevel":true},{"Id":4,"Name":"AppId","DisplayName":"Application ID","DataType":1,"InstanceLevel":false}]}]'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "1488"
+                - "4706"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:30 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "31"
+                - Mon, 14 Dec 2026 23:47:07 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 9dd2d3af-d5bf-47b2-8ec5-1d261968c5e1
+                - 608c5114-5fab-4b5d-852d-0aa3d9e07c88
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 201.926916ms
+        duration: 19.170458ms
     - id: 14
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -649,41 +669,41 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders/17
+        url: https://command.lab.local/KeyfactorAPI/PamProviders/73
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 238
-        body: '{"Id":17,"Name":"tf-unit-pam-ds-20285000","Area":1,"ProviderType":{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
+        content_length: 240
+        body: '{"Id":73,"Name":"tf-unit-pam-ds-167309000","Area":1,"ProviderType":{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "238"
+                - "240"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:31 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "32"
+                - Mon, 14 Dec 2026 23:47:07 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 7159e99e-a6eb-45a4-8ed3-71436b93ed6e
+                - 84985da0-b4e8-4869-915c-a934067689cd
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 147.477361ms
+        duration: 17.590417ms
     - id: 15
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -693,41 +713,41 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders/17
+        url: https://command.lab.local/KeyfactorAPI/PamProviders/73
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 238
-        body: '{"Id":17,"Name":"tf-unit-pam-ds-20285000","Area":1,"ProviderType":{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
+        content_length: 240
+        body: '{"Id":73,"Name":"tf-unit-pam-ds-167309000","Area":1,"ProviderType":{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "238"
+                - "240"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:31 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "31"
+                - Mon, 14 Dec 2026 23:47:07 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 5acb7232-e71c-42f7-9948-e0bfde71e749
+                - e1c7b6a4-9499-4530-a739-53949ed739bd
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 144.758079ms
+        duration: 20.69975ms
     - id: 16
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             Accept:
                 - application/json
@@ -737,41 +757,41 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders/17
+        url: https://command.lab.local/KeyfactorAPI/PamProviders/73
         method: GET
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 238
-        body: '{"Id":17,"Name":"tf-unit-pam-ds-20285000","Area":1,"ProviderType":{"Id":"a942c3c3-57ce-446f-913c-b5756ed8bb3a","Name":"tf-unit-pamtype-ds-20285000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
+        content_length: 240
+        body: '{"Id":73,"Name":"tf-unit-pam-ds-167309000","Area":1,"ProviderType":{"Id":"327f1da4-44ad-4be8-b5c5-4b0e5c23d592","Name":"tf-unit-pamtype-ds-167308000","ProviderTypeParams":[]},"ProviderTypeParamValues":[],"SecuredAreaId":null,"Remote":false}'
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Content-Length:
-                - "238"
+                - "240"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Wed, 18 Mar 2026 17:49:32 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "32"
+                - Mon, 14 Dec 2026 23:47:07 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - c6e57e3d-0eac-496b-9dbf-2f598a74fd35
+                - cac7116f-02a8-4fa1-ba8c-f41df25e930a
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 200 OK
         code: 200
-        duration: 143.520241ms
+        duration: 22.870291ms
     - id: 17
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             User-Agent:
                 - OpenAPI-Generator/1.0.0/go
@@ -779,7 +799,7 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders/17
+        url: https://command.lab.local/KeyfactorAPI/PamProviders/73
         method: DELETE
       response:
         proto: HTTP/1.1
@@ -790,26 +810,26 @@ interactions:
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Date:
-                - Wed, 18 Mar 2026 17:49:32 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "63"
+                - Mon, 14 Dec 2026 23:47:07 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 0d679f1f-295a-4bbc-99e2-8c68baa536f1
+                - aceb7150-8099-4fe3-9672-d4f78a60d00c
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 204 No Content
         code: 204
-        duration: 180.516174ms
+        duration: 31.231083ms
     - id: 18
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: int25-4-1.kftestlab.com:443
+        host: command.lab.local
         headers:
             User-Agent:
                 - OpenAPI-Generator/1.0.0/go
@@ -817,7 +837,7 @@ interactions:
                 - "1"
             x-keyfactor-requested-with:
                 - APIClient
-        url: https://int25-4-1.kftestlab.com:443/Keyfactor/API/PamProviders/Types/a942c3c3-57ce-446f-913c-b5756ed8bb3a
+        url: https://command.lab.local/KeyfactorAPI/PamProviders/Types/327f1da4-44ad-4be8-b5c5-4b0e5c23d592
         method: DELETE
       response:
         proto: HTTP/1.1
@@ -828,16 +848,16 @@ interactions:
         headers:
             Api-Supported-Versions:
                 - 1.0, 2
+            Connection:
+                - keep-alive
             Date:
-                - Wed, 18 Mar 2026 17:49:33 GMT
-            Server:
-                - istio-envoy
-            X-Envoy-Upstream-Service-Time:
-                - "40"
+                - Mon, 14 Dec 2026 23:47:07 GMT
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
             X-Keyfactor-Correlation-Id:
-                - 32a754c1-a19e-4f47-a3bb-f20ecb24bbca
+                - 381b32fd-ff5d-485e-af1f-54085f0432af
             X-Keyfactor-Product-Version:
-                - 25.4.1+dc0db2c8af1baf68b4c0043ec0f0f41a77aee11e
+                - 25.5.1
         status: 204 No Content
         code: 204
-        duration: 157.040813ms
+        duration: 20.005959ms

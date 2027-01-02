@@ -1,6 +1,5 @@
 ---
 page_title: "keyfactor Provider"
-subcategory: ""
 description: |-
   Terraform provider for managing Keyfactor Command resources: certificates, certificate stores, templates, security roles and identities, and more.
 ---

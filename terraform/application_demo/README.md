@@ -25,8 +25,8 @@ verify zero drift, and destroy.
 | `_export_ids.py` | Reads `tf_state.json`, writes `_import_pairs.txt` for `terraform import` |
 | `.terraformrc` | Dev override pointing Terraform at the locally built provider binary |
 | `GNUmakefile` | All workflow targets |
-| `tf_state.json` | **Generated** — captured from `terraform show -json` |
-| `_import_pairs.txt` | **Generated** — `tf_name id` pairs used by `import-all` |
+| `tf_state.json` | **Generated**: captured from `terraform show -json` |
+| `_import_pairs.txt` | **Generated**: `tf_name id` pairs used by `import-all` |
 
 ### Environment variables
 
@@ -36,7 +36,7 @@ export KEYFACTOR_AUTH_CLIENT_ID=your-client-id
 export KEYFACTOR_AUTH_CLIENT_SECRET=your-client-secret
 export KEYFACTOR_AUTH_TOKEN_URL=https://auth.example.com/connect/token
 
-# Optional — skip TLS verification for self-signed certs
+# Optional: skip TLS verification for self-signed certs
 export KEYFACTOR_SKIP_VERIFY=true
 ```
 
@@ -52,14 +52,14 @@ make build
 # 2. Initialize Terraform
 make init
 
-# 3a. Full lifecycle using lab credentials from ~/.env_kfclab (recommended)
-make lifecycle
+# 3a. Full lifecycle using a lab env file (recommended; there is no default lab)
+make lifecycle KEYFACTOR_ENV_FILE=~/.env_<lab>
 
 # 3b. Or set env vars manually and run individual steps
 make apply
 make import-all
 make reconcile     # re-apply to settle schedule_immediate / schedule_exactly_once drift
-make drift-check   # should show "No changes"
+make drift-check   # strict: fails on anything but write-only attributes and documented known drift
 make destroy
 
 # 4. Use a custom name suffix to avoid conflicts
@@ -69,28 +69,30 @@ make all SUFFIX=_STAGING
 ## Individual targets
 
 ```
-make build          Compile and install provider to ~/go/bin
+make build          Compile the provider (module mode) and install it to this worktree's terraform/.provider-bin (not ~/go/bin)
 make init           terraform init
 make validate       terraform validate
 make plan           terraform plan
 make apply          terraform apply -auto-approve
 make import-all     Capture state, remove resources, re-import each by numeric ID
 make reconcile      terraform apply -auto-approve (settles immediate/exactly-once drift post-import)
-make drift-check    terraform plan — should show "No changes" after reconcile
+make post-import-check  Report-only plan right after import-all: lists every diff that is not write-only (documented gaps: ../known-drift/); POST_IMPORT_STRICT=1 fails
+make drift-check    Final STRICT check (plan -out + ../drift-check.sh): fails on anything but write-only attributes and documented known drift
 make destroy        terraform destroy -auto-approve
 make clean          Remove generated files (tf_state.json, _import_pairs.txt, etc.)
 ```
 
 ### Lab convenience targets
 
-These targets source `KEYFACTOR_ENV_FILE` (default: `~/.env_kfclab`) automatically.
+These targets source `KEYFACTOR_ENV_FILE` (required: there is no default lab; see [`../lab-env.example`](../lab-env.example)) automatically.
 
 ```
-make lifecycle          Full test: apply → update → import-all → reconcile → drift-check → destroy
+make lifecycle          Full test: apply → update → import-all → post-import-check → reconcile → drift-check → destroy
 make lab-plan           Plan using lab credentials
 make lab-apply          Apply using lab credentials
 make lab-update         Update interval_minutes + daily_time; verify in-place update; revert to defaults
 make lab-import-all     Import all applications using lab credentials
+make lab-post-import-check  Post-import check (report mode) using lab credentials
 make lab-reconcile      Reconcile (re-apply) using lab credentials
 make lab-drift-check    Drift-check using lab credentials
 make lab-destroy        Destroy using lab credentials
@@ -106,10 +108,10 @@ make KEYFACTOR_ENV_FILE=~/.env_prod SUFFIX=_STAGING lifecycle
 
 `make lab-update` runs two steps:
 
-1. **Update**: changes all variable schedule fields — `interval_minutes=30`, `daily_time="...T08:00:00Z"`, `weekly_days=["Wednesday","Friday"]`, `weekly_time="...T06:00:00Z"`, `monthly_day=15`, `monthly_time="...T10:00:00Z"`; applies; plans (expect "No changes").
+1. **Update**: changes all variable schedule fields: `interval_minutes=30`, `daily_time="...T08:00:00Z"`, `weekly_days=["Wednesday","Friday"]`, `weekly_time="...T06:00:00Z"`, `monthly_day=15`, `monthly_time="...T10:00:00Z"`; applies; plans (expect "No changes").
 2. **Revert**: restores all defaults; applies; plans (expect "No changes").
 
-Both steps verify in-place update — no application should be destroyed and re-created. `schedule_immediate` and `schedule_exactly_once_time` are one-shot triggers and are not parameterized.
+Both steps verify in-place update: no application should be destroyed and re-created. `schedule_immediate` and `schedule_exactly_once_time` are one-shot triggers and are not parameterized.
 
 ## How it works
 
@@ -125,7 +127,7 @@ Both steps verify in-place update — no application should be destroyed and re-
    settles any drift from `schedule_immediate` (server may convert to ExactlyOnce
    after the job fires) and `schedule_exactly_once_time` (server clears it once fired).
 
-4. **`make drift-check`** runs `terraform plan` and should report `No changes`,
+4. **`make drift-check`** is the strict final check (`plan -out` + `../drift-check.sh`): it passes only when the plan is empty apart from write-only attributes and documented known drift,
    proving that the imported and reconciled state matches the configuration.
 
 5. **`make destroy`** deletes all seven applications from the Command instance.
@@ -143,7 +145,7 @@ Both steps verify in-place update — no application should be destroyed and re-
 | `keyfactor_application.exactly_once` | `Demo Exactly Once<SUFFIX>` | Once at 2025-06-01T06:00:00Z (one-shot) |
 
 > **One-shot schedules:** `schedule_immediate` and `schedule_exactly_once_time`
-> are one-shot triggers — after the job fires the server clears the schedule.
+> are one-shot triggers: after the job fires the server clears the schedule.
 > Subsequent plans show drift until `make reconcile` re-applies the config.
 
 ## Import identifier
@@ -154,7 +156,7 @@ Applications are imported by their **integer ID** (not name):
 terraform import keyfactor_application.no_schedule 42
 ```
 
-The `_export_ids.py` script automates this — it reads the Terraform state JSON
+The `_export_ids.py` script automates this: it reads the Terraform state JSON
 and writes one `tf_name id` line per application to `_import_pairs.txt`, which
 `import-all` then iterates.
 

@@ -82,7 +82,7 @@ func (d dataSourceCertStoreTypesType) GetSchema(_ context.Context) (tfsdk.Schema
 		"short_name":               {Type: types.StringType, Computed: true, Description: "Short/programmatic name."},
 		"capability":               {Type: types.StringType, Computed: true, Description: "Capability string."},
 		"local_store":              {Type: types.BoolType, Computed: true, Description: "Whether the store is a local store."},
-		"store_path_type":          {Type: types.StringType, Computed: true, Description: "Store path type hint."},
+		"store_path_type":          {Type: types.StringType, Computed: true, Description: "Command does not return a store type's store path type when store types are listed, so this data source reports it as an empty string."},
 		"store_path_value":         {Type: types.StringType, Computed: true, Description: "Store path value or template."},
 		"private_key_allowed":      {Type: types.StringType, Computed: true, Description: "Whether private keys are allowed."},
 		"server_required":          {Type: types.BoolType, Computed: true, Description: "Whether server credentials are required."},
@@ -96,7 +96,7 @@ func (d dataSourceCertStoreTypesType) GetSchema(_ context.Context) (tfsdk.Schema
 		"supports_remove":          {Type: types.BoolType, Computed: true, Description: "Whether the store type supports removing certificates."},
 		"password_entry_supported": {Type: types.BoolType, Computed: true, Description: "Whether per-entry passwords are supported."},
 		"password_store_required":  {Type: types.BoolType, Computed: true, Description: "Whether a store-level password is required."},
-		"password_style":           {Type: types.StringType, Computed: true, Description: "Password style."},
+		"password_style":           {Type: types.StringType, Computed: true, Description: "The store type's password style, as Command returns it in the store type's password options (`PasswordOptions.Style`): `Default` or `Custom`. Empty when Command returns no password options."},
 		"import_type":              {Type: types.Int64Type, Computed: true, Description: "Import type identifier."},
 		"server_registration":      {Type: types.Int64Type, Computed: true, Description: "Server registration type."},
 		"inventory_endpoint":       {Type: types.StringType, Computed: true, Description: "Inventory job endpoint path."},
@@ -105,14 +105,22 @@ func (d dataSourceCertStoreTypesType) GetSchema(_ context.Context) (tfsdk.Schema
 		"discovery_job_type":       {Type: types.StringType, Computed: true, Description: "GUID of the discovery job type."},
 		"enrollment_job_type":      {Type: types.StringType, Computed: true, Description: "GUID of the enrollment job type."},
 		"properties": {
-			Type:        types.ListType{ElemType: types.ObjectType{AttrTypes: certStoreTypePropAttrTypes}},
-			Computed:    true,
-			Description: "Property definitions for stores of this type.",
+			Type:     types.ListType{ElemType: types.ObjectType{AttrTypes: certStoreTypePropAttrTypes}},
+			Computed: true,
+			Description: "Custom property definitions for certificate stores of this type (the store-level settings configured on each store). " +
+				"Fields: `name` (property name, the key used in a store's properties), `display_name` (name shown in the Keyfactor Command UI), " +
+				"`type` (data type, for example `String`, `Bool`, `Secret` or `MultipleChoice`), `depends_on` (name of the property this one depends on), " +
+				"`default_value` (default value; for a `MultipleChoice` property this holds the comma-separated choices) and `required` " +
+				"(whether a value is required). String fields are empty when Command returns no value.",
 		},
 		"entry_parameters": {
-			Type:        types.ListType{ElemType: types.ObjectType{AttrTypes: certStoreTypeEntryParamAttrTypes}},
-			Computed:    true,
-			Description: "Entry parameter definitions for this store type.",
+			Type:     types.ListType{ElemType: types.ObjectType{AttrTypes: certStoreTypeEntryParamAttrTypes}},
+			Computed: true,
+			Description: "Entry parameter definitions for this store type: per-certificate parameters supplied when a certificate is added to, removed from or reenrolled in a store of this type. " +
+				"Fields: `name` (parameter name), `display_name` (name shown in the Keyfactor Command UI), `type` (data type, for example `String`, `Bool` or `MultipleChoice`), " +
+				"`depends_on` (name of the parameter this one depends on), `default_value` (default value), `options` (comma-separated choices for a multiple-choice parameter), " +
+				"and `required_when_has_private_key`, `required_when_on_add`, `required_when_on_remove` and `required_when_on_reenrollment` " +
+				"(whether the parameter is required when the certificate has a private key, on add, on remove and on reenrollment). String fields are empty when Command returns no value.",
 		},
 	}
 
@@ -123,7 +131,7 @@ func (d dataSourceCertStoreTypesType) GetSchema(_ context.Context) (tfsdk.Schema
 			"id": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Placeholder ID for Terraform framework compatibility.",
+				Description: "Identifier of this data source instance, required by the Terraform framework. It carries no information about the store types returned.",
 			},
 			"short_name_filter": {
 				Type:        types.StringType,

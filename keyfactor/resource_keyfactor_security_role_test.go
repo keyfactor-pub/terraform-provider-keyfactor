@@ -245,8 +245,8 @@ resource "keyfactor_role" "unit_test" {
 // modifier, so Terraform Core commits at plan time (step 2) to the prior
 // state's permissions value; if Update() then returns anything else, Core
 // itself rejects the apply. And the resulting state must show permissions
-// genuinely preserved server-side, not silently cleared -- the full-replace
-// PUT fix in buildSecurityRoleUpdateArg (see its doc comment in
+// preserved server-side, not cleared: buildSecurityRoleUpdateArg resends
+// them on Command's full-replace PUT (see its doc comment in
 // resource_keyfactor_security_role.go).
 //
 // Unlike TestUnitKeyfactorSecurityRoleResource above, this test is backed by
@@ -261,16 +261,15 @@ resource "keyfactor_role" "unit_test" {
 // "Permissions" key clears permissions to [] server-side; it is never
 // treated as "leave unchanged".
 //
-// Red/green: reverting resource_keyfactor_security_role.go's
-// buildSecurityRoleUpdateArg to the pre-fix 3-argument form (no
-// statePermissions fallback -- see commit a0cd2f5) makes step 2's PUT body
-// omit "Permissions" entirely. The mock server mimics Command by clearing
-// permissions to [] in that case, which the schema's UseStateForUnknown
-// modifier already committed Core to expect as ["Certificates:Read"] --
-// Terraform Core itself then fails step 2's apply with "Provider produced
-// inconsistent result after apply: .permissions: was ..., but now ...",
-// exactly the class of bug this test guards against. This was confirmed by
-// temporarily stashing the fix and re-running this test.
+// If resource_keyfactor_security_role.go's buildSecurityRoleUpdateArg does
+// not resend its fallback permissions (statePermissions, which Update()
+// fills from the fresh GetSecurityRole read), step 2's PUT body omits
+// "Permissions" entirely. The mock server mimics Command by
+// clearing permissions to [] in that case, while the schema's
+// UseStateForUnknown modifier has already committed Core to expect
+// ["Certificates:Read"], so Terraform Core fails step 2's apply with
+// "Provider produced inconsistent result after apply: .permissions: was ...,
+// but now ...".
 func TestUnitKeyfactorSecurityRoleResource_UpdateOmittingPermissionsPreservesThem(t *testing.T) {
 	const roleID = 4242
 	roleName := "tf-unit-role-preserve-perms"

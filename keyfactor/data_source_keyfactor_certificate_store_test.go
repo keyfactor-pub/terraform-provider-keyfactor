@@ -56,7 +56,7 @@ func testAccDataSourceKeyfactorCertificateStoreBasic(resourceName string) string
 }
 
 // ---------------------------------------------------------------------------
-// Unit tests (VCR cassettes — no lab required)
+// Unit tests (VCR cassettes : no lab required)
 // ---------------------------------------------------------------------------
 
 // TestUnitKeyfactorCertificateStoreDataSource tests the certificate store
@@ -73,7 +73,7 @@ func TestUnitKeyfactorCertificateStoreDataSource(t *testing.T) {
 	if os.Getenv("RECORD_CASSETTES") == "1" {
 		// Recording mode: auto-discover lab resources and save params for replay.
 		client := newTestClient(t)
-		agentID, clientMachine = discoverAgent(t, client)
+		agentID, clientMachine = discoverStoreAgent(t, client)
 		storeType = discoverStoreTypeForAgent(t, client, agentID)
 		// Use a K8S-compatible path format: namespace/name (no leading slash).
 		storePath = "default/tf-unit-test-ds-1000001"
@@ -124,7 +124,7 @@ func TestUnitKeyfactorCertificateStoreDataSourceByGUID(t *testing.T) {
 
 	if os.Getenv("RECORD_CASSETTES") == "1" {
 		client := newTestClient(t)
-		agentID, clientMachine = discoverAgent(t, client)
+		agentID, clientMachine = discoverStoreAgent(t, client)
 		storeType = discoverStoreTypeForAgent(t, client, agentID)
 		storePath = fmt.Sprintf("default/tf-unit-ds-guid-%d", time.Now().UnixNano())
 		writeStoreTestParams(cassettePath, storeTestParams{
@@ -175,7 +175,7 @@ func TestUnitKeyfactorCertificateStoreDataSourceByGUID(t *testing.T) {
 
 func TestIntKeyfactorCertificateStoreDataSource(t *testing.T) {
 	client := testAccIntegrationPreCheck(t)
-	agentID, clientMachine := discoverAgent(t, client)
+	agentID, clientMachine := discoverStoreAgent(t, client)
 	storeType := discoverStoreTypeForAgent(t, client, agentID)
 	storePath := fmt.Sprintf("/tf-int-test-ds-%d", time.Now().UnixNano())
 
@@ -192,7 +192,9 @@ func TestIntKeyfactorCertificateStoreDataSource(t *testing.T) {
 					// Data source checks
 					resource.TestCheckResourceAttrSet("data.keyfactor_certificate_store.test", "store_path"),
 					resource.TestCheckResourceAttrSet("data.keyfactor_certificate_store.test", "store_type"),
-					resource.TestCheckResourceAttrSet("data.keyfactor_certificate_store.test", "agent_id"),
+					// Command 26+ assigns stores to orchestrator pools and returns no agent for them, so agent_id is
+					// empty there; the agent assertion only holds on Command 25 and earlier.
+					checkStoreAgentAttrSet(client, "data.keyfactor_certificate_store.test", "agent_id"),
 					resource.TestCheckResourceAttrSet("data.keyfactor_certificate_store.test", "approved"),
 					resource.TestCheckResourceAttrSet("data.keyfactor_certificate_store.test", "properties.%"),
 					resource.TestCheckResourceAttrSet("data.keyfactor_certificate_store.test", "agent_assigned"),

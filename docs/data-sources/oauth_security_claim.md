@@ -44,13 +44,13 @@ output "existing_claim" {
 
 - `claim_type` (String) A string containing the claim type of the OAuth security claim in Keyfactor. For allowed possible values, please refer to the `Claim Type String` values in ClaimType table in the [Command REST API documentation](https://software.keyfactor.com/Core-OnPrem/Current/Content/WebAPI/KeyfactorAPI/SecurityClaimsPOST.htm).
 - `claim_value` (String) A string containing the claim value of the OAuth security claim in Keyfactor
-- `provider_authentication_scheme` (String) The identity provider associated with the OAuth security claim. Used only for resource creation. Not returned by the API.
+- `provider_authentication_scheme` (String) Authentication scheme of the identity provider associated with the OAuth security claim, used together with `claim_type` and `claim_value` to look up the claim.
 
 ### Read-Only
 
 - `description` (String) A string containing the description of the OAuth security claim in Keyfactor
-- `id` (Number) Internal ID of the role.
-- `provider` (Object) An object containing the provider of the OAuth security claim in Keyfactor (see [below for nested schema](#nestedatt--provider))
+- `id` (Number) Internal ID of the claim.
+- `provider` (Object) The identity provider associated with the OAuth security claim, as Command reports it. Fields: `id` (Keyfactor Command ID of the identity provider, a GUID), `authentication_scheme` (authentication scheme of the identity provider, for example `System`) and `display_name` (display name of the identity provider). (see [below for nested schema](#nestedatt--provider))
 
 <a id="nestedatt--provider"></a>
 ### Nested Schema for `provider`
@@ -60,5 +60,3 @@ Read-Only:
 - `authentication_scheme` (String)
 - `display_name` (String)
 - `id` (String)
-
-

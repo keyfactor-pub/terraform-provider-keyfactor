@@ -1,0 +1,23 @@
+# keyfactor_certificate_store attributes that import cannot recover.
+# See ../drift-check.sh for the format. reconcile (an apply with the configured values) settles them.
+#
+# ImportState sets ServerUsername and ServerUseSsl to null on purpose: Command's GetCertificateStoreByID
+# does not return them (keyfactor/resource_keyfactor_certificate_store.go:1133-1139), so the first plan
+# after import wants server_username null -> "kubeconfig" and server_use_ssl null -> true.
+post-import  keyfactor_certificate_store.server_use_ssl   UNFILED:store-import-server-fields
+post-import  keyfactor_certificate_store.server_username  UNFILED:store-import-server-fields
+#
+# agent_identifier on Command 26+. Command 26 routes certificate stores through Orchestrator Pools and
+# answers every store with "AgentId": null and "AgentAssigned": false next to an "OrchestratorPool" object,
+# so ImportState (which can only learn agent_identifier from AgentId) leaves it null and the first plan
+# after import wants agent_identifier null -> "<agent guid>". Command 25.5.1 returns the agent GUID, so on
+# it import recovers the attribute and this entry never fires. Cause: agentIdentifierFromImport in
+# keyfactor/resource_keyfactor_certificate_store.go; pinned by TestUnitCertificateStoreImportState_AgentIdentifier.
+# Evidence, GET CertificateStores/<id> on a Command 26.2.2 lab (GUIDs and names replaced):
+#   {"Id":"<store guid>","ClientMachine":"<host>","Storepath":"<path>","CertStoreType":104,
+#    "AgentId":null,"AgentAssigned":false,
+#    "OrchestratorPool":{"Id":"<pool guid>","Name":"<pool name>","Version":0},"Approved":true}
+# agent_id reads back "" and agent_assigned false there for the same reason (documented in the schema).
+# reconcile (an apply with the configured agent_identifier) settles it. Exposing OrchestratorPool is
+# deferred (needs a go-client model change).
+post-import  keyfactor_certificate_store.agent_identifier  UNFILED:store-import-v26-agent-identifier

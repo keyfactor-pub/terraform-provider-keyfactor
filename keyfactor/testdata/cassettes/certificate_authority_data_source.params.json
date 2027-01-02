@@ -1,1 +1,1 @@
-{"ca_name":"Sub-CA","ca_id":"1","ca_host":"http://ejbca-ca.int25-4-1.svc.cluster.local:8082/ejbca"}
+{"ca_name":"Lab-EJBCA-Int-CA","ca_id":"1","ca_host":"http://ejbca.keyfactor-lab.svc.cluster.local:8082/ejbca"}

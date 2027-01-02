@@ -3,12 +3,12 @@
 page_title: "keyfactor_certificate_template Resource - terraform-provider-keyfactor"
 subcategory: ""
 description: |-
-  Manages a Keyfactor Command Certificate Template. Templates are created/deleted by importing from the CA — this resource only manages template settings (Update + Import). Setting allowed_enrollment_types=0 effectively disables enrollment for the template.
+  Manages a Keyfactor Command Certificate Template. Templates are created/deleted by importing from the CA; this resource only manages template settings (Update + Import). Setting allowed_enrollment_types=0 effectively disables enrollment for the template.
 ---
 
 # keyfactor_certificate_template (Resource)
 
-Manages a Keyfactor Command Certificate Template. Templates are created/deleted by importing from the CA — this resource only manages template settings (Update + Import). Setting `allowed_enrollment_types=0` effectively disables enrollment for the template.
+Manages a Keyfactor Command Certificate Template. Templates are created/deleted by importing from the CA; this resource only manages template settings (Update + Import). Setting `allowed_enrollment_types=0` effectively disables enrollment for the template.
 
 ## Example Usage
 
@@ -24,28 +24,32 @@ resource "keyfactor_certificate_template" "webserver" {
   use_allowed_requesters = true
   allowed_requesters     = ["CertAdmins", "WebOps"]
 
-  template_policy {
+  template_policy = {
     allow_wildcards = false
     rfc_enforcement = true
 
-    key_info {
-      rsa {
+    key_info = {
+      rsa = {
         bit_lengths = [2048, 4096]
       }
     }
   }
 
-  template_regexes {
-    subject_part   = "CN"
-    regex          = "^[a-z0-9-]+\\.example\\.com$"
-    error          = "CN must be a subdomain of example.com"
-    case_sensitive = false
-  }
+  template_regexes = [
+    {
+      subject_part   = "CN"
+      regex          = "^[a-z0-9-]+\\.example\\.com$"
+      error          = "CN must be a subdomain of example.com"
+      case_sensitive = false
+    }
+  ]
 
-  template_defaults {
-    subject_part = "O"
-    value        = "Example Corp"
-  }
+  template_defaults = [
+    {
+      subject_part = "O"
+      value        = "Example Corp"
+    }
+  ]
 }
 
 # Example showing certificate cleanup settings (Command v25+)
@@ -66,28 +70,28 @@ resource "keyfactor_certificate_template" "webserver_with_cleanup" {
 ### Optional
 
 - `allow_one_click_renewals` (Boolean) Whether one-click renewals are allowed.
-- `allowed_enrollment_types` (Number) Bitmask of allowed enrollment types: 0=none (disabled), 1=PFX, 2=CSR, 3=both. Setting to 0 effectively disables the template. Deprecated in Command v25+ (use enrollment patterns).
-- `allowed_requesters` (List of String) List of security roles allowed to enroll. Deprecated in Command v25+ (use keyfactor_template_role_binding instead). Computed because Update() preserves the server's current value when this attribute is left undeclared (see preserveUndeclaredTemplateFields) -- an undeclared value is not necessarily null.
+- `allowed_enrollment_types` (Number) Bitmask of allowed enrollment types: 1=PFX enrollment, 2=CSR enrollment, 4=CSR generation. Add the values to combine them (0=none, 3=PFX and CSR enrollment, 7=all three). Setting to 0 effectively disables the template. Command deprecates this template field in v25+ in favor of enrollment patterns.
+- `allowed_requesters` (List of String) List of security roles allowed to enroll. Deprecated in Command v25+: only affects the template's default enrollment pattern (for per-pattern roles use keyfactor_enrollment_pattern or keyfactor_enrollment_pattern_role_binding). Computed because Update() preserves the server's current value when this attribute is left undeclared (see preserveUndeclaredTemplateFields) -- an undeclared value is not necessarily null. See PUT /Templates docs: https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm
 - `certificate_cleanup_enabled` (Boolean) Whether expired certificate cleanup is enabled (Command v25+).
 - `delete_with_archived_key` (Boolean) Whether to delete certificates with archived keys during cleanup (Command v25+).
-- `enrollment_fields` (Attributes List) Custom enrollment fields for CSR/PFX enrollment. Deprecated in Command v25+. Computed because Update() preserves the server's current value when this attribute is left undeclared (see preserveUndeclaredTemplateFields) -- an undeclared value is not necessarily null. (see [below for nested schema](#nestedatt--enrollment_fields))
+- `enrollment_fields` (Attributes List) Custom enrollment fields for CSR/PFX enrollment. Deprecated in Command v25+. Computed: leaving this attribute undeclared preserves the template's current server-side value rather than clearing it. (see [below for nested schema](#nestedatt--enrollment_fields))
 - `friendly_name` (String) Friendly name for the template. Deprecated in Command v25+.
-- `key_retention` (Number) Key retention policy: 0=None, 1=SettingDriven, 2=Always, 3=Never.
+- `key_retention` (Number) Key retention policy: 0=None (Command also calls this Disabled), 1=Indefinite, 2=AfterExpiration, 3=FromIssuance.
 - `key_retention_days` (Number) Number of days to retain private keys.
 - `key_usage` (Number) Key usage bitmask.
-- `metadata_fields` (Attributes List) Metadata field associations for this template. Computed because Update() preserves the server's current value when this attribute is left undeclared (see preserveUndeclaredTemplateFields) -- an undeclared value is not necessarily null. (see [below for nested schema](#nestedatt--metadata_fields))
+- `metadata_fields` (Attributes List) Metadata field associations for this template. Computed: leaving this attribute undeclared preserves the template's current server-side value rather than clearing it. (see [below for nested schema](#nestedatt--metadata_fields))
 - `requires_approval` (Boolean) Whether certificate enrollments require approval.
-- `template_defaults` (Attributes List) Default values for subject fields. Deprecated in Command v25+. Computed because Update() preserves the server's current value when this attribute is left undeclared (see preserveUndeclaredTemplateFields) -- an undeclared value is not necessarily null. (see [below for nested schema](#nestedatt--template_defaults))
+- `template_defaults` (Attributes List) Default values for subject fields. Deprecated in Command v25+. Computed: leaving this attribute undeclared preserves the template's current server-side value rather than clearing it. (see [below for nested schema](#nestedatt--template_defaults))
 - `template_policy` (Attributes) Enrollment policy settings for the template. (see [below for nested schema](#nestedatt--template_policy))
-- `template_regexes` (Attributes List) Subject field regex validation rules. Deprecated in Command v25+. Computed because Update() preserves the server's current value when this attribute is left undeclared (see preserveUndeclaredTemplateFields) -- an undeclared value is not necessarily null. (see [below for nested schema](#nestedatt--template_regexes))
+- `template_regexes` (Attributes List) Subject field regex validation rules. Deprecated in Command v25+. Computed: leaving this attribute undeclared preserves the template's current server-side value rather than clearing it. (see [below for nested schema](#nestedatt--template_regexes))
 - `time_after_expiration` (Number) Time after expiration before cleanup eligibility (Command v25+).
 - `time_after_expiration_units` (Number) Units for time_after_expiration: 0=Days, 1=Weeks, 2=Months (Command v25+).
-- `use_allowed_requesters` (Boolean) Whether to restrict enrollment to specific requesters. Deprecated in Command v25+ (use keyfactor_template_role_binding instead).
+- `use_allowed_requesters` (Boolean) Whether to restrict enrollment to specific requesters. Deprecated in Command v25+: only affects the template's default enrollment pattern (for per-pattern roles use keyfactor_enrollment_pattern or keyfactor_enrollment_pattern_role_binding). See PUT /Templates docs: https://software.keyfactor.com/Core-OnPrem/v25.5/Content/WebAPI/KeyfactorAPI/TemplatesPUT.htm
 
 ### Read-Only
 
 - `common_name` (String) Short name (common name) of the template as defined in the CA. Read-only.
-- `configuration_tenant` (String) Configuration tenant. Read-only.
+- `configuration_tenant` (String) Configuration tenant the template belongs to, as reported by Command. Read-only: it cannot be set in configuration.
 - `display_name` (String) Display name field from the server. Read-only. Mirrors friendly_name once one is configured, so it may legitimately change whenever friendly_name changes.
 - `extended_key_usages` (Attributes List) Extended key usages defined on the template (read-only). (see [below for nested schema](#nestedatt--extended_key_usages))
 - `forest_root` (String) Forest root the template belongs to. Read-only.
@@ -107,15 +111,15 @@ resource "keyfactor_certificate_template" "webserver_with_cleanup" {
 Required:
 
 - `data_type` (Number) 1=String, 2=MultiValue.
-- `name` (String)
+- `name` (String) Name of the custom enrollment field.
 
 Optional:
 
-- `options` (List of String)
+- `options` (List of String) Allowed values for the field when `data_type` is multi-value.
 
 Read-Only:
 
-- `id` (Number)
+- `id` (Number) Keyfactor Command ID of the enrollment field.
 
 
 <a id="nestedatt--metadata_fields"></a>
@@ -127,15 +131,15 @@ Required:
 
 Optional:
 
-- `case_sensitive` (Boolean)
-- `default_value` (String)
+- `case_sensitive` (Boolean) Whether the validation regex is case sensitive.
+- `default_value` (String) Default value for the metadata field.
 - `enrollment` (Number) Enrollment requirement: 0=None, 1=Optional, 2=Required.
-- `message` (String)
-- `validation` (String)
+- `message` (String) Message shown when a value fails the validation regex.
+- `validation` (String) Regular expression used to validate values of the metadata field.
 
 Read-Only:
 
-- `id` (Number)
+- `id` (Number) Keyfactor Command ID of the template metadata field association.
 
 
 <a id="nestedatt--template_defaults"></a>
@@ -143,8 +147,8 @@ Read-Only:
 
 Required:
 
-- `subject_part` (String)
-- `value` (String)
+- `subject_part` (String) Subject part the default value applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`).
+- `value` (String) Default value for the subject part.
 
 
 <a id="nestedatt--template_policy"></a>
@@ -216,13 +220,13 @@ Optional:
 
 Required:
 
-- `regex` (String)
-- `subject_part` (String)
+- `regex` (String) Regular expression that the value of the subject part must match.
+- `subject_part` (String) Subject part the regex applies to (for example `CN`, `O`, `OU`, `L`, `ST`, `C` or `E`).
 
 Optional:
 
-- `case_sensitive` (Boolean)
-- `error` (String)
+- `case_sensitive` (Boolean) Whether the regex match is case sensitive.
+- `error` (String) Error message shown when the value does not match the regex.
 
 
 <a id="nestedatt--extended_key_usages"></a>
@@ -230,9 +234,9 @@ Optional:
 
 Read-Only:
 
-- `display_name` (String)
-- `id` (Number)
-- `oid` (String)
+- `display_name` (String) Display name of the extended key usage.
+- `id` (Number) Keyfactor Command ID of the extended key usage.
+- `oid` (String) Object identifier (OID) of the extended key usage.
 
 
 <a id="nestedatt--key_algorithms"></a>
@@ -240,9 +244,9 @@ Read-Only:
 
 Read-Only:
 
-- `algorithm` (String)
-- `bit_lengths` (List of Number)
-- `curves` (List of String)
+- `algorithm` (String) Name of the key algorithm as reported by Command (for example `RSA`, `ECDSA`, `Ed25519` or `Ed448`).
+- `bit_lengths` (List of Number) Key bit lengths supported for the algorithm.
+- `curves` (List of String) Curve OIDs supported for the algorithm, where applicable (for example for `ECDSA`).
 
 ## Import
 

@@ -29,6 +29,27 @@ terraform/**/_import_pairs.txt
 terraform/**/store_types.tf
 terraform/_state_archive_*/
 
+# terraform/ harness: per-worktree provider build, generated dev CLI config, run logs
+# (full terraform output; owner-only), per-run result lines, plan files and key material
+terraform/.provider-bin/
+terraform/.terraformrc.dev
+# PROVIDER_MODE=release: the fetched, verified GitHub releases (zip mirror, CLI config, release.json), the generated
+# exact-version override each demo gets for the length of its lifecycle, and the marker that run leaves behind
+terraform/.provider-release/
+terraform/**/zz_release_provider_override.tf
+terraform/**/.harness-release-provider
+terraform/.harness-logs/
+# the lab each demo's local state was created against (harness/state-lab-guard.sh), and its temp file
+terraform/**/.harness-lab
+terraform/**/.harness-lab.*
+terraform/harness-results*.jsonl
+terraform/**/*.tfplan
+terraform/**/tfplan*
+terraform/**/*.p12
+terraform/**/*.jks
+terraform/**/*.pem
+terraform/**/*.key
+
 ### JetBrains template
 # Covers JetBrains IDEs: IntelliJ, RubyMine, PhpStorm, AppCode, PyCharm, CLion, Android Studio, WebStorm and Rider
 # Reference: https://intellij-support.jetbrains.com/hc/en-us/articles/206544839
@@ -171,3 +192,9 @@ sandbox/
 # `go build ./tools/...` without -o
 /build/
 /docspreview
+mistakes.md
+HANDOFF_*.md
+KICKOFF_*.md
+PLAN_*.md
+RESPONSE_*.md
+CUSTOMER_RESPONSE_*.md

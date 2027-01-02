@@ -15,14 +15,15 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Unit tests — OAuth access_token propagation regression (v2.8.0 fix)
+// Unit tests : OAuth access_token propagation
 // ---------------------------------------------------------------------------
 
 // TestUnitOAuthAccessTokenPropagation verifies that AccessToken, Audience, and
 // Scopes from auth_providers.Server propagate correctly into CommandConfigOauth.
-// This is a compilation + correctness regression test for the v2.8.0 bug where
-// buildHttpClientV2 silently dropped these three fields from the struct literal.
-// If the fields are ever removed from either struct, this test fails to compile.
+// It mirrors the struct literal buildHttpClientV2 builds, so it checks both
+// that the three fields are copied and, at compile time, that they still
+// exist: if they are ever removed from either struct, this test fails to
+// compile.
 func TestUnitOAuthAccessTokenPropagation(t *testing.T) {
 	srv := &auth_providers.Server{
 		Host:        "test.example.com",
@@ -55,7 +56,7 @@ func TestUnitOAuthAccessTokenPropagation(t *testing.T) {
 		Scopes:            srv.Scopes,
 	}
 
-	// Verify the three fields that were missing in the v2.8.0 regression
+	// Verify the three fields are copied
 	if oauthCfg.AccessToken != "tok-abc-provider-level" {
 		t.Errorf("CommandConfigOauth.AccessToken = %q, want %q", oauthCfg.AccessToken, "tok-abc-provider-level")
 	}
@@ -81,7 +82,7 @@ func TestUnitOAuthAccessTokenPropagation(t *testing.T) {
 
 // TestUnitOAuthAccessTokenNoClientCreds verifies the access_token-only path
 // (no client_id/client_secret/token_url) produces an "oauth" auth type and
-// the token propagates correctly — the exact scenario broken in v2.8.0.
+// the token propagates correctly : the exact scenario broken in v2.8.0.
 func TestUnitOAuthAccessTokenNoClientCreds(t *testing.T) {
 	srv := &auth_providers.Server{
 		Host:        "command.example.com",
@@ -112,11 +113,11 @@ func TestUnitOAuthAccessTokenNoClientCreds(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Integration test — OAuth access_token-only auth against a real lab
+// Integration test : OAuth access_token-only auth against a real lab
 // ---------------------------------------------------------------------------
 
 // TestIntOAuthAccessTokenAuth verifies that the provider can authenticate
-// using only hostname + access_token (pre-fetched token mode) — the exact
+// using only hostname + access_token (pre-fetched token mode) : the exact
 // scenario that was broken in v2.8.0. It reads a list of agents as a simple
 // smoke test that the auth is working end-to-end.
 //
@@ -214,7 +215,7 @@ func restoreEnv(key, original string) {
 
 // fetchOAuthToken performs a client credentials grant against the given token
 // URL and returns the access_token from the response. The test is skipped (not
-// failed) if the request fails or the response cannot be parsed — this lets
+// failed) if the request fails or the response cannot be parsed : this lets
 // the test be safely run in environments where the token endpoint is
 // unreachable.
 func fetchOAuthToken(t *testing.T, tokenURL, clientID, clientSecret string) string {

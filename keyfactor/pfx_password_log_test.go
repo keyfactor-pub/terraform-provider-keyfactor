@@ -13,36 +13,31 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflogtest"
 )
 
-// TestUnitPFXEnrollmentPasswordNotLoggedInPlaintext is a regression test for
-// a HIGH-severity security finding: the PFX enrollment path in
-// resource_keyfactor_certificate.go marshals *api.EnrollPFXFctArgsV2 --
-// including its plaintext Password field (the real enrollment password,
-// user-supplied via key_password or auto-generated) -- and logs the result
-// both directly (tflog.Debug(fmt.Sprintf("PFXArgs: %s", ...))) and via a
-// persisted "pfx_args" field set with tflog.SetField. Because SetField
-// persists that field onto the ctx for every subsequent log call, the leak
-// also reaches every downstream log line reusing the same ctx (e.g. the
-// orphan-PFX-recovery logging added alongside this fix). This is reachable
-// via the standard TF_LOG=DEBUG troubleshooting flag.
+// TestUnitPFXEnrollmentPasswordRedactedInLogs checks that the PFX
+// enrollment path in resource_keyfactor_certificate.go, which logs
+// *api.EnrollPFXFctArgsV2 both directly
+// (tflog.Debug(fmt.Sprintf("PFXArgs: %s", ...))) and via a persisted
+// "pfx_args" field set with tflog.SetField (so every later log call on the
+// same ctx repeats it, e.g. the orphan-PFX-recovery logging), logs it without
+// its Password field (the enrollment password, user-supplied via
+// key_password or auto-generated) at TF_LOG=DEBUG.
 //
-// Round 1 fixed this by masking the RAW password value as a literal
-// substring out of the already-rendered/serialized log text
+// Masking the raw password as a literal substring of the rendered log text
 // (tflog.MaskFieldValuesWithFieldKeys / MaskAllFieldValuesStrings /
-// MaskMessageStrings). Round 3 found that approach has a JSON-escaping
-// bypass, confirmed by direct reproduction below: encoding/json escapes '"'
-// and '\\' when serializing the Password field, so a password containing
-// either character no longer survives as a contiguous substring of the raw
-// password in the JSON-rendered text, and the mask misses it.
+// MaskMessageStrings) is not enough, as the first subtest shows:
+// encoding/json escapes '"' and '\\' when serializing the Password field, so
+// a password containing either character is no longer a contiguous substring
+// of the JSON-rendered text.
 //
-// The fix now redacts the Password field on a COPY of *api.EnrollPFXFctArgsV2
-// before marshaling it for logging (enrollPFXV2's jsonData is only ever used
-// for logging -- the real PFXArgs, untouched, is what's actually sent to
-// EnrollPFXV2), closing the bypass class entirely instead of masking
-// rendered text after the fact.
-func TestUnitPFXEnrollmentPasswordNotLoggedInPlaintext(t *testing.T) {
+// The code therefore redacts the Password field on a COPY of
+// *api.EnrollPFXFctArgsV2 before marshaling it for logging (enrollPFXV2's
+// jsonData is only ever used for logging -- the real PFXArgs, untouched, is
+// what's actually sent to EnrollPFXV2), instead of masking rendered text
+// after the fact.
+func TestUnitPFXEnrollmentPasswordRedactedInLogs(t *testing.T) {
 	// secretPassword embeds a literal double quote, which encoding/json
-	// escapes to \" when serializing -- exactly the character class that
-	// defeats a literal substring mask against JSON-rendered text.
+	// escapes to \" when serializing -- exactly the character class that a
+	// literal substring mask against JSON-rendered text misses.
 	const secretPassword = `S3cr3t-Enroll"mentPassw0rd!`
 
 	buildPFXArgs := func() *api.EnrollPFXFctArgsV2 {
@@ -59,7 +54,7 @@ func TestUnitPFXEnrollmentPasswordNotLoggedInPlaintext(t *testing.T) {
 
 	escapedSecret := strings.ReplaceAll(secretPassword, `"`, `\"`)
 
-	t.Run("without any redaction the password leaks, including JSON-escaped (reproduces the finding)", func(t *testing.T) {
+	t.Run("without redaction the log contains the password, JSON-escaped", func(t *testing.T) {
 		var buf bytes.Buffer
 		ctx := tflogtest.RootLogger(context.Background(), &buf)
 
@@ -73,14 +68,13 @@ func TestUnitPFXEnrollmentPasswordNotLoggedInPlaintext(t *testing.T) {
 		messages := strings.Join(decodedLogMessages(t, buf.String()), "\n")
 		if !strings.Contains(messages, escapedSecret) {
 			t.Fatalf(
-				"expected unredacted log output to contain the JSON-escaped plaintext password %q (demonstrating "+
-					"the bug being fixed), but it did not -- the reproduction no longer matches the vulnerable "+
-					"code path: %s", escapedSecret, messages,
+				"expected unredacted log output to contain the JSON-escaped password %q, but it did not -- "+
+					"this subtest no longer shows why the copy is redacted: %s", escapedSecret, messages,
 			)
 		}
 	})
 
-	t.Run("substring masking of the raw password against rendered text is bypassed by JSON escaping (round 3 finding)", func(t *testing.T) {
+	t.Run("substring masking of the raw password misses its JSON-escaped form", func(t *testing.T) {
 		var buf bytes.Buffer
 		ctx := tflogtest.RootLogger(context.Background(), &buf)
 
@@ -89,9 +83,9 @@ func TestUnitPFXEnrollmentPasswordNotLoggedInPlaintext(t *testing.T) {
 			t.Fatalf("json.Marshal() returned unexpected error: %v", err)
 		}
 		ctx = tflog.SetField(ctx, "pfx_args", string(jsonData))
-		// Reproduce round 1's masking approach directly (the function it
-		// used, maskPFXEnrollmentPasswordInLogs, has since been removed from
-		// production code in favor of redact-before-format -- see helpers.go).
+		// Substring masking of the raw password with the tflog mask functions,
+		// the approach the production code does not use (enrollPFXV2 redacts
+		// before formatting instead -- see resource_keyfactor_certificate.go).
 		ctx = tflog.MaskFieldValuesWithFieldKeys(ctx, "pfx_args", secretPassword)
 		ctx = tflog.MaskAllFieldValuesStrings(ctx, secretPassword)
 		ctx = tflog.MaskMessageStrings(ctx, secretPassword)
@@ -102,8 +96,8 @@ func TestUnitPFXEnrollmentPasswordNotLoggedInPlaintext(t *testing.T) {
 		messages := strings.Join(decodedLogMessages(t, buf.String()), "\n")
 		if !strings.Contains(messages, escapedSecret) {
 			t.Fatalf(
-				"expected substring masking to be bypassed by JSON escaping, but the escaped secret %q was not "+
-					"found in output -- the reproduction no longer matches the documented bypass: %s",
+				"expected substring masking to miss the JSON-escaped secret, but the escaped secret %q was not "+
+					"found in output -- this subtest no longer shows why masking isn't used: %s",
 				escapedSecret, messages,
 			)
 		}
@@ -114,7 +108,7 @@ func TestUnitPFXEnrollmentPasswordNotLoggedInPlaintext(t *testing.T) {
 		ctx := tflogtest.RootLogger(context.Background(), &buf)
 
 		pfxArgs := buildPFXArgs()
-		// Mirrors enrollPFXV2's fix: redact on a copy before marshaling for
+		// As in enrollPFXV2: redact on a copy before marshaling for
 		// logging; the original pfxArgs (with the real password) is left
 		// untouched for the actual enrollment call.
 		redactedPFXArgs := *pfxArgs
@@ -134,10 +128,10 @@ func TestUnitPFXEnrollmentPasswordNotLoggedInPlaintext(t *testing.T) {
 
 		messages := strings.Join(decodedLogMessages(t, buf.String()), "\n")
 		if strings.Contains(messages, secretPassword) {
-			t.Fatalf("plaintext password leaked into log output: %s", messages)
+			t.Fatalf("the password appears in the log output: %s", messages)
 		}
 		if strings.Contains(messages, escapedSecret) {
-			t.Fatalf("JSON-escaped plaintext password leaked into log output: %s", messages)
+			t.Fatalf("the JSON-escaped password appears in the log output: %s", messages)
 		}
 		if pfxArgs.Password != secretPassword {
 			t.Fatalf("redaction must not mutate the original pfxArgs.Password, got: %v", pfxArgs.Password)

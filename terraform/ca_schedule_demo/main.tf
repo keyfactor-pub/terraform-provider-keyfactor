@@ -18,20 +18,22 @@ provider "keyfactor" {}
 # Daily/Weekly/Monthly/ExactlyOnce/Immediate-shaped schedule is not modeled by
 # the provider and reads back as null (see scheduleToState in
 # resource_keyfactor_certificate_authority.go), which is indistinguishable
-# from "no schedule configured" -- an Update() that doesn't touch that
-# attribute will therefore omit it from the PUT and Command's full-replace
-# semantics clear it. This demo exercises:
+# from "no schedule configured". Command's PUT replaces the whole CA, so the
+# provider must send such a schedule back unchanged on every update or Command
+# clears it: Update reads the CA again just before the PUT and does exactly that
+# for every schedule whose attribute the configuration does not set (a refresh
+# also warns that Command holds one). This demo exercises:
 #   1. full_scan_interval_minutes declared + changed (in-place update)
 #   2. threshold_check_interval_minutes left UNDECLARED (not just null --
-#      fully absent from the resource body) so it stays "unmanaged" per the
-#      attribute contract, and must survive verbatim across an unrelated
-#      update (monitor_thresholds toggle) if it's ever set out-of-band via
-#      the API with an Interval shape (step3), while an out-of-band
-#      Daily-shaped value (step4) demonstrates the known unmodeled-variant
-#      gap above -- the schedule is expected to be wiped by the very next
-#      unrelated apply, and a Weekly-shaped value (step5) additionally
-#      crashes deserialization (SDK issue #185)
-#   3. import round-trip + drift-check
+#      fully absent from the resource body) so it stays "unmanaged", and must
+#      survive verbatim across an unrelated update (monitor_thresholds toggle)
+#      when it is set out-of-band via the API as an Interval (step3), a Daily
+#      (step4), a Weekly (step5) or a Monthly (step6) schedule
+#   3. a declared interval replacing a schedule of another kind: an
+#      out-of-band Daily FullScan is replaced by full_scan_interval_minutes
+#      (step7), with a warning, while the undeclared ThresholdCheck survives
+#   4. import round-trip + drift-check, then the first apply after the import
+#      (step8), which must not clear the schedules either
 #
 # Creates a brand-new, deliberately unreachable CA record (force_save=true
 # bypasses Command's connectivity test on create/update) instead of touching
@@ -76,10 +78,9 @@ resource "keyfactor_certificate_authority" "demo" {
 
   # threshold_check_interval_minutes is intentionally NEVER declared here
   # (fully absent, not just null) so it stays permanently
-  # "undeclared/unmanaged" -- this is what lets step3/step4 seed an
-  # out-of-band value and prove it survives (Interval shape, step3) or fails
-  # to survive (Daily shape, step4 -- known unmodeled-variant gap, see
-  # header above) an unrelated update (monitor_thresholds toggle) verbatim.
+  # "undeclared/unmanaged" -- this is what lets steps 3-6 seed an
+  # out-of-band value (Interval, Daily, Weekly or Monthly shape) and prove it
+  # survives an unrelated update (monitor_thresholds toggle) verbatim.
 }
 
 output "ca_id" {

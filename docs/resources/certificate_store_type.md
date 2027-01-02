@@ -84,7 +84,7 @@ resource "keyfactor_certificate_store_type" "example" {
 - `local_store` (Boolean) Whether the store is a local store (no orchestrator required).
 - `password_entry_supported` (Boolean) Whether per-entry passwords are supported.
 - `password_store_required` (Boolean) Whether a store-level password is required.
-- `password_style` (String) Password style (e.g. Default).
+- `password_style` (String) The store type's password style, in its password options (`PasswordOptions.Style`): `Default` or `Custom`. Create and Update send `Default` when this is not set or empty.
 - `power_shell` (Boolean) Whether the store type uses PowerShell.
 - `private_key_allowed` (String) Whether private keys are allowed: Forbidden, Optional, or Required.
 - `properties` (Attributes List) Property definitions for stores of this type. (see [below for nested schema](#nestedatt--properties))
@@ -149,7 +149,7 @@ Import is supported using the following syntax:
 
 ```shell
 # Import by short name
-terraform import keyfactor_certificate_store_type.example MyPEM
+terraform import keyfactor_certificate_store_type.minimal MyPEM
 
 # Import by numeric ID
 terraform import keyfactor_certificate_store_type.example 42

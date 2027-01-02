@@ -1,10 +1,17 @@
 package keyfactor
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 
+	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
+	"github.com/Keyfactor/keyfactor-go-client/v3/api"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -116,7 +123,7 @@ func (r dataSourceAgentsType) GetSchema(_ context.Context) (tfsdk.Schema, diag.D
 			"id": {
 				Type:        types.StringType,
 				Computed:    true,
-				Description: "Placeholder ID for Terraform framework compatibility.",
+				Description: "Identifier of this data source instance, required by the Terraform framework. It carries no information about the agents returned.",
 			},
 			"status_filter": {
 				Type:        types.Int64Type,
@@ -176,11 +183,11 @@ func (r dataSourceAgents) Read(
 
 	tflog.Info(ctx, "Read called on agents (plural) data source")
 
-	agents, err := r.p.client.GetAgentList()
+	agents, listResp, err := listAllAgents(ctx, r.p.sdkClient.V1.AgentApi)
 	if err != nil {
 		response.Diagnostics.AddError(
 			ERR_SUMMARY_AGENT_READ,
-			fmt.Sprintf("Error querying Keyfactor Command for agents: %s", err.Error()),
+			fmt.Sprintf("Error querying Keyfactor Command for agents: %s. Details: %s", err.Error(), readHTTPResponseBody(listResp)),
 		)
 		return
 	}
@@ -270,4 +277,50 @@ func (r dataSourceAgents) Read(
 
 	diags = response.State.Set(ctx, &result)
 	response.Diagnostics.Append(diags...)
+}
+
+// listAllAgents returns every agent registered in Command, in the order Command lists them. GET /Agents
+// without paging parameters answers with only Command's default first page of 50, so the list is read
+// page by page (see listAllInPagedList). On failure it returns no agents; errResp is the *http.Response of
+// the failed request, for the caller to put its body in the error it reports.
+func listAllAgents(ctx context.Context, agentAPI *v1.AgentApiService) ([]api.Agent, *http.Response, error) {
+	return listAllInPagedList(ctx, "agents",
+		func(page, pageSize int32) ([]api.Agent, *http.Response, error) {
+			return getAgentsPage(ctx, agentAPI, page, pageSize)
+		},
+		func(a api.Agent) string { return a.AgentId })
+}
+
+// getAgentsPage requests one page of GET /Agents through the SDK, which sends PageReturned and ReturnLimit,
+// and decodes the response body into keyfactor-go-client's api.Agent, the type this data source read
+// before it paged, so every attribute keeps the value it had. The SDK's own model is not used: it parses
+// LastSeen into a time.Time, so writing it back as a string can differ from what Command sent (a trailing
+// zero of the fraction is dropped), and it rejects a Status or AgentPlatform its enums do not list, which
+// api.Agent accepts. When the SDK reports only that its model could not decode a successful response, the
+// body is decoded here as before.
+func getAgentsPage(ctx context.Context, agentAPI *v1.AgentApiService, page, pageSize int32) ([]api.Agent, *http.Response, error) {
+	_, httpResp, err := agentAPI.NewGetAgentsRequest(ctx).PageReturned(page).ReturnLimit(pageSize).Execute()
+	if err != nil {
+		var sdkErr *v1.GenericOpenAPIError
+		if httpResp == nil || httpResp.StatusCode >= 300 || !errors.As(err, &sdkErr) {
+			return nil, httpResp, err
+		}
+		tflog.Debug(ctx, fmt.Sprintf(
+			"The SDK model could not decode page %d of agents (%s); decoding it as keyfactor-go-client's Agent", page, err.Error()))
+	}
+	if httpResp == nil {
+		return nil, nil, fmt.Errorf("no response to the request for page %d of agents", page)
+	}
+
+	body, err := io.ReadAll(httpResp.Body)
+	_ = httpResp.Body.Close()
+	httpResp.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil {
+		return nil, httpResp, fmt.Errorf("reading page %d of agents: %w", page, err)
+	}
+	var agents []api.Agent
+	if err := json.Unmarshal(body, &agents); err != nil {
+		return nil, httpResp, fmt.Errorf("decoding page %d of agents: %w", page, err)
+	}
+	return agents, httpResp, nil
 }

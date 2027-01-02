@@ -1,0 +1,10 @@
+# Documented known drift for certificate_collection_demo. Format and rules: ../drift-check.sh header.
+#
+# Command's GetById, which import uses, returns no query: it is write-only from the server's side
+# (keyfactor/resource_keyfactor_certificate_collection.go:142-149), so after import query is null in
+# state while the config sets it. content, estimated_cert_count and last_estimated go (known after
+# apply) as a consequence of that query change. reconcile re-applies the configured query.
+post-import  keyfactor_certificate_collection.query                 UNFILED:collection-import-query
+post-import  keyfactor_certificate_collection.content               UNFILED:collection-import-query
+post-import  keyfactor_certificate_collection.estimated_cert_count  UNFILED:collection-import-query
+post-import  keyfactor_certificate_collection.last_estimated        UNFILED:collection-import-query

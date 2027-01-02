@@ -52,5 +52,3 @@ Read-Only:
 - `id` (Number) Integer ID of the parameter.
 - `instance_level` (Boolean) Whether this parameter is configured at the instance level.
 - `name` (String) Parameter name.
-
-

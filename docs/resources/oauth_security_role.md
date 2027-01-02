@@ -4,14 +4,14 @@ page_title: "keyfactor_oauth_security_role Resource - terraform-provider-keyfact
 subcategory: ""
 description: |-
   Used to manage Keyfactor Command Security Roles using the V2 /Security/Roles API. This resource is compatible with Keyfactor Command versions 11+. For more information about this construct, please refer to the API documentation for Security Roles https://software.keyfactor.com/Core-OnPrem/Current/Content/WebAPI/KeyfactorAPI/SecurityRolesandIdentities.htm.
-  ~> Note on claim associations: Claim bindings managed by keyfactor_oauth_security_role_claim_association are preserved automatically during role updates. Do not manage claims directly on this resource if you are using separate association resources — doing so will cause conflicts.
+  ~> Note on claim associations: Claim bindings managed by keyfactor_oauth_security_role_claim_association are preserved automatically during role updates. Do not manage claims directly on this resource if you are using separate association resources : doing so will cause conflicts.
 ---
 
 # keyfactor_oauth_security_role (Resource)
 
 Used to manage Keyfactor Command Security Roles using the V2 `/Security/Roles` API. This resource is compatible with Keyfactor Command versions 11+. For more information about this construct, please refer to the [API documentation for Security Roles](https://software.keyfactor.com/Core-OnPrem/Current/Content/WebAPI/KeyfactorAPI/SecurityRolesandIdentities.htm).
 
-~> **Note on claim associations:** Claim bindings managed by `keyfactor_oauth_security_role_claim_association` are preserved automatically during role updates. Do not manage claims directly on this resource if you are using separate association resources — doing so will cause conflicts.
+~> **Note on claim associations:** Claim bindings managed by `keyfactor_oauth_security_role_claim_association` are preserved automatically during role updates. Do not manage claims directly on this resource if you are using separate association resources : doing so will cause conflicts.
 
 ## Example Usage
 
@@ -140,7 +140,7 @@ resource "keyfactor_oauth_security_role" "certificate_admin_role" {
 
 resource "keyfactor_oauth_security_role" "super_admin" {
   name              = "Super Admin"
-  description       = "Full access to all of Keyfactor Coammand"
+  description       = "Full access to all of Keyfactor Command"
   permission_set_id = data.keyfactor_permission_set.global_permission_set.id
   permissions = [
     "/"
@@ -148,7 +148,7 @@ resource "keyfactor_oauth_security_role" "super_admin" {
 }
 
 resource "keyfactor_oauth_security_role" "certificate_admin" {
-  name              = "Certificate Admin"
+  name              = "Certificate Full Access"
   description       = "Full access to all of Keyfactor Command certificates"
   permission_set_id = data.keyfactor_permission_set.global_permission_set.id
   permissions = [
@@ -196,9 +196,11 @@ resource "keyfactor_oauth_security_role" "collection_five_user" {
 ### Required
 
 - `description` (String) A string containing the description of the OAuth security role.
-- `name` (String) Description of the OAuth security role
+- `name` (String) Name of the OAuth security role.
 - `permission_set_id` (String) The ID of the permission set associated with the OAuth security role. This is used to identify the permissions associated with the role.
-- `permissions` (Set of String) A list of permissions associated with the OAuth security role. This will return a list of permissions that are associated with the OAuth security role. This is used to identify the permissions associated with the role. For more information about allowed permission values, please refer to the Keyfactor Command [Version Two Permission Model documentation](https://software.keyfactor.com/Core-OnPrem/Current/Content/ReferenceGuide/SecurityRolePermissions.htm#Version2).
+- `permissions` (Set of String) List of permissions granted by the OAuth security role. For more information about allowed permission values, please refer to the Keyfactor Command [Version Two Permission Model documentation](https://software.keyfactor.com/Core-OnPrem/Current/Content/ReferenceGuide/SecurityRolePermissions.htm#Version2).
+
+~> **Replace semantics, not additive:** every `terraform apply` sends the full declared `permissions` set to Command, and Command's update response fully replaces server-side permissions with it. There is no merge with permissions granted outside this configuration (e.g. via the Command portal) -- whatever isn't declared here is removed on the next apply.
 
 ### Optional
 
@@ -214,5 +216,5 @@ resource "keyfactor_oauth_security_role" "collection_five_user" {
 Import is supported using the following syntax:
 
 ```shell
-terraform import keyfactor_oauth_security_role.my_security_claim "<role_name>"
+terraform import keyfactor_oauth_security_role.certificate_admin_role "<role_name>"
 ```

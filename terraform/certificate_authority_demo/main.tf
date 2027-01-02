@@ -24,9 +24,9 @@ provider "keyfactor" {}
 # CA connection (host/token/client credentials), and fabricating a second
 # connection to the lab's shared PKI backend risks confusing its setup for no
 # real benefit, since the refactor only touches how Read() converts
-# already-fetched enum values. Targets the kfclab lab's "OpenBao PKI" CA
-# (id 2, CAType=1/AnyCA REST Gateway over OpenBao) -- see
-# `make api-get-ca CA_ID=2`.
+# already-fetched enum values. Targets the lab's "OpenBao PKI" CA
+# (CAType=1/AnyCA REST Gateway over OpenBao), which the Makefile looks up BY NAME and whose
+# logical name, host name and type it passes in as TF_VAR_* -- see `make api-list-cas-short`.
 #
 # Instead this demo IMPORTS the lab's existing CA and confirms the import +
 # subsequent Read/refresh round-trips its enrollment_type/key_retention/

@@ -7,7 +7,6 @@ import (
 	"sort"
 
 	"github.com/Keyfactor/keyfactor-go-client/v3/api"
-	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -20,13 +19,14 @@ func (r resourceSecurityRoleType) GetSchema(_ context.Context) (tfsdk.Schema, di
 	return tfsdk.Schema{
 		Attributes: map[string]tfsdk.Attribute{
 			"id": {
-				Type:     types.Int64Type,
-				Computed: true,
+				Type:        types.Int64Type,
+				Computed:    true,
+				Description: "Keyfactor Command ID of the security role.",
 			},
 			"name": {
 				Type:        types.StringType,
 				Required:    true,
-				Description: "An string associated with a Keyfactor security role.",
+				Description: "A string associated with a Keyfactor security role.",
 			},
 			"description": {
 				Type:        types.StringType,
@@ -91,14 +91,11 @@ func (r resourceSecurityRole) Read(
 		// of erroring, so Terraform plans a re-create. Any other error (5xx,
 		// auth, network) still fails Read.
 		if isNotFoundError(err) {
-			// roleName is logged %q-quoted (escaping embedded control
-			// characters like \r\n) rather than with %s, so a role name
-			// crafted to contain a CRLF sequence can't forge fake log lines
-			// under TF_LOG=INFO (CWE-117 log injection); see the identical
-			// rationale on roleLookupLogMessage in
+			// roleName is logged %q-quoted, which escapes control characters
+			// such as \r\n, rather than with %s, so the value stays on one
+			// log line; see roleLookupLogMessage in
 			// resource_keyfactor_security_identity.go. roleId is a numeric
-			// types.Int64 value, not attacker-controlled text, so it is left
-			// as %v.
+			// types.Int64 value, so it is left as %v.
 			tflog.Info(ctx, fmt.Sprintf("Security role %q (id %v) not found on Keyfactor, removing from state", roleName, roleId))
 			response.State.RemoveResource(ctx)
 			return
@@ -213,7 +210,7 @@ func securityIdentitiesToRoleConfig(identities []api.SecurityIdentity) *[]api.Se
 	return &result
 }
 
-// permissionSetsEqual compares two permission slices as sets — order-
+// permissionSetsEqual compares two permission slices as sets : order-
 // insensitive, but case-SENSITIVE (Command permission strings are
 // case-sensitive, e.g. "Certificates:Read").
 func permissionSetsEqual(a, b []string) bool {
@@ -225,17 +222,6 @@ func permissionSetsEqual(a, b []string) bool {
 	slices.Sort(aSorted)
 	slices.Sort(bSorted)
 	return slices.Equal(aSorted, bSorted)
-}
-
-// permissionsToTfList builds a types.List of permission strings, for writing
-// server-reported permissions into state when they genuinely differ from the
-// plan.
-func permissionsToTfList(permissions []string) types.List {
-	result := types.List{ElemType: types.StringType, Elems: []attr.Value{}}
-	for _, p := range permissions {
-		result.Elems = append(result.Elems, types.String{Value: p})
-	}
-	return result
 }
 
 // permissionsResultForUpdate decides what to write into state's Permissions
@@ -270,14 +256,14 @@ func permissionsResultForUpdate(ctx context.Context, planPermissions types.List,
 	}
 
 	if planPermissions.Null || planPermissions.Unknown {
-		return permissionsToTfList(remote)
+		return stringSliceToTfList(remote)
 	}
 
 	var planValues []string
 	planPermissions.ElementsAs(ctx, &planValues, false)
 
 	if !permissionSetsEqual(planValues, remote) {
-		return permissionsToTfList(remote)
+		return stringSliceToTfList(remote)
 	}
 
 	return planPermissions
@@ -338,7 +324,7 @@ func (r resourceSecurityRole) Update(
 	// every identity/group bound to the role, with no diagnostic.
 	remoteRole, err := r.p.client.GetSecurityRole(int(roleId))
 	if err != nil {
-		// %q-quoted for the same CWE-117 reason as Read() above.
+		// %q-quoted, which escapes control characters, as in Read() above.
 		response.Diagnostics.AddError(
 			"Error reading role from Keyfactor.",
 			fmt.Sprintf("Unable to read role %q (id %v) from Keyfactor before update: ", state.Name.Value, roleId)+err.Error(),
@@ -346,7 +332,7 @@ func (r resourceSecurityRole) Update(
 		return
 	}
 	if remoteRole == nil {
-		// %q-quoted for the same CWE-117 reason as Read() above.
+		// %q-quoted, which escapes control characters, as in Read() above.
 		response.Diagnostics.AddError(
 			"Error reading role from Keyfactor.",
 			fmt.Sprintf("Role %q (id %v) not found on Keyfactor while preparing update.", state.Name.Value, roleId),
@@ -368,7 +354,7 @@ func (r resourceSecurityRole) Update(
 	// that only touches an unrelated field (e.g. description) -- the same
 	// staleness trap the fresh GetSecurityRole call above was added to avoid
 	// for Identities.
-	updateArg, diags2 := buildSecurityRoleUpdateArg(ctx, plan, config.Permissions, permissionsToTfList(remoteRole.Permissions), int(roleId))
+	updateArg, diags2 := buildSecurityRoleUpdateArg(ctx, plan, config.Permissions, stringSliceToTfList(remoteRole.Permissions), int(roleId))
 	response.Diagnostics.Append(diags2...)
 	if response.Diagnostics.HasError() {
 		return
@@ -377,7 +363,7 @@ func (r resourceSecurityRole) Update(
 
 	remoteState, err := r.p.client.UpdateSecurityRole(updateArg)
 	if err != nil {
-		// %q-quoted for the same CWE-117 reason as Read() above.
+		// %q-quoted, which escapes control characters, as in Read() above.
 		response.Diagnostics.AddError(
 			"Identity role update error.",
 			fmt.Sprintf("Error updating identity role %q: ", plan.Name.Value)+err.Error(),
@@ -429,7 +415,10 @@ func (r resourceSecurityRole) Delete(
 	identityId := state.ID.Value
 
 	// Delete order by calling API
-	err := kfClient.DeleteSecurityRole(int(identityId))
+	// A 5xx or SQL deadlock from Command is retried a bounded number of times; see retryOnTransientServerError.
+	err := retryOnTransientServerError(ctx, fmt.Sprintf("security role %d", identityId), func() error {
+		return kfClient.DeleteSecurityRole(int(identityId))
+	})
 	if err != nil {
 		response.Diagnostics.AddError(
 			ERR_SUMMARY_IDENTITY_DELETE,
@@ -517,7 +506,7 @@ func (r resourceSecurityRole) Create(
 	// value into state, which Terraform Core would reject.
 	resultPermissions := plan.Permissions
 	if resultPermissions.Unknown {
-		resultPermissions = permissionsToTfList(nil)
+		resultPermissions = stringSliceToTfList(nil)
 	}
 
 	var result = SecurityRole{
@@ -573,7 +562,7 @@ func (r resourceSecurityRole) ImportState(
 		ID:          types.Int64{Value: int64(remoteState.Id)},
 		Name:        types.String{Value: remoteState.Name},
 		Description: types.String{Value: remoteState.Description},
-		Permissions: permissionsToTfList(remoteState.Permissions),
+		Permissions: stringSliceToTfList(remoteState.Permissions),
 	}
 
 	diags := response.State.Set(ctx, result)

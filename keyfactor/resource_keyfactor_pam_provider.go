@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
-	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v24/api/keyfactor/v1"
+	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -20,7 +20,7 @@ func (r resourcePAMProviderResourceType) GetSchema(_ context.Context) (tfsdk.Sch
 			"id": {
 				Type:          types.StringType,
 				Computed:      true,
-				Description:   "Integer ID of the PAM provider in Keyfactor Command.",
+				Description:   "ID of the PAM provider in Keyfactor Command (the integer ID, held as a string).",
 				PlanModifiers: []tfsdk.AttributePlanModifier{tfsdk.UseStateForUnknown()},
 			},
 			"name": {
@@ -71,7 +71,7 @@ func (r resourcePAMProviderResourceType) GetSchema(_ context.Context) (tfsdk.Sch
 				}),
 			},
 		},
-		Description: "Manages a Keyfactor Command PAM Provider. Secret parameter values are write-only — the server stores them as GUID references and never returns the plaintext, so provider reads preserve the configured values from state.",
+		Description: "Manages a Keyfactor Command PAM Provider. Secret parameter values are write-only : the server stores them as GUID references and never returns the plaintext, so provider reads preserve the configured values from state.",
 	}, nil
 }
 
@@ -106,7 +106,7 @@ type KeyfactorPAMParamValue struct {
 // param_values must be set separately from plan/state to preserve secret values.
 //
 // Remote and Area are nullable on the server (Remote *bool, Area *int32). When the server omits
-// them, the SDK getters return Go zero values (false / 0) — which would cause "inconsistent result
+// them, the SDK getters return Go zero values (false / 0) : which would cause "inconsistent result
 // after apply" diagnostics for Optional+Computed schema fields. Convert nil pointers to types.Null
 // instead so plan and state agree.
 func pamProviderResponseToMetadata(resp *v1.PAMProviderResponseLegacy) KeyfactorPAMProvider {
@@ -132,7 +132,15 @@ func int32PtrToTfInt64(i *int32) types.Int64 {
 }
 
 func buildPAMParamValues(params []KeyfactorPAMParamValue) []v1.PAMProviderCreateRequestTypeParamValue {
-	var result []v1.PAMProviderCreateRequestTypeParamValue
+	// Preserve the nil-vs-empty distinction of the input. The SDK's ToMap omits a nil
+	// ProviderTypeParamValues slice but serializes a non-nil empty slice as [] (a clear signal). A nil
+	// input (attribute never declared) must therefore stay nil/omitted, while an explicit empty input
+	// (the user cleared param_values, going from a real list to []) must produce a non-nil empty slice
+	// so the clear actually reaches the request instead of silently no-op'ing.
+	if params == nil {
+		return nil
+	}
+	result := make([]v1.PAMProviderCreateRequestTypeParamValue, 0, len(params))
 	for _, p := range params {
 		paramID := int32(p.ParamID.Value)
 		pv := v1.PAMProviderCreateRequestTypeParamValue{}

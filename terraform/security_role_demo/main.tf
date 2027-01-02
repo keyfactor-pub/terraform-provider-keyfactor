@@ -12,17 +12,14 @@ provider "keyfactor" {}
 # ---------------------------------------------------------------------------
 # Legacy (Active Directory / Version 1 permission model) security role.
 #
-# This demo exists to prove PR #178: resourceSecurityRole.Read previously
-# never called the Keyfactor Command API -- it just re-echoed whatever was
-# already in Terraform state, so out-of-band changes made directly against
-# Command (not through Terraform) were invisible to `terraform plan`. The
-# fix makes Read call GetSecurityRole and rebuild state from the live
-# server response.
+# resourceSecurityRole.Read calls GetSecurityRole and rebuilds state from the
+# live Command response, so changes made directly in Command (not through
+# Terraform) show up in `terraform plan`.
 #
 # `make lab-oob-drift` (see GNUmakefile) applies this resource, then mutates
 # its permissions directly via a raw Command REST API call (bypassing
 # Terraform entirely), then asserts `terraform plan` reports drift instead
-# of "No changes" -- which is exactly the false negative this PR fixes.
+# of "No changes".
 # ---------------------------------------------------------------------------
 resource "keyfactor_role" "demo" {
   name        = "SecurityRoleDemo${var.suffix}"

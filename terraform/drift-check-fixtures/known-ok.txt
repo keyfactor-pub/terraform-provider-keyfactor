@@ -1,0 +1,5 @@
+# Valid known-drift list used by drift-check-selftest.sh
+post-import keyfactor_certificate_store.server_use_ssl   UNFILED:store-import-server-fields   # import returns null
+post-import keyfactor_certificate_store.server_username  UNFILED:store-import-server-fields
+final       keyfactor_certificate_authority.key_retention GH-191                              # scope: final only
+both        keyfactor_certificate.dns_sans               UNFILED:cert-import-sans-unknown

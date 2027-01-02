@@ -8,24 +8,24 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v24/api/keyfactor/v1"
+	v1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 // ---------------------------------------------------------------------------
-// Regression test — full-review round 5 [HIGH]: Update() silently re-granting
-// a role that keyfactor_template_role_binding's Delete already revoked
-// earlier in the same apply.
+// Regression test: when keyfactor_template_role_binding's Delete removes a
+// role from the template earlier in the same apply, Update() sends the
+// template's requesters as Command has them.
 //
-// Setup, mirroring the exact interleaving the finding describes:
+// Setup, mirroring that interleaving:
 //
 //  1. allowed_requesters is managed ONLY via keyfactor_template_role_binding
 //     -- the template config never declares allowed_requesters or
 //     use_allowed_requesters at all.
 //  2. This resource's prior Terraform state still holds a role
 //     ("RevokedRole") that a keyfactor_template_role_binding resource had
-//     previously granted (absorbed into state by a prior Read -- see
+//     previously added (absorbed into state by a prior Read -- see
 //     templateResponseToState).
 //  3. The apply also changes an unrelated attribute (friendly_name), which
 //     is what makes the framework mark the Computed, config-null
@@ -41,18 +41,13 @@ import (
 //     returns an ALREADY-EMPTY AllowedRequesters, proving the role is gone
 //     server-side by the time Update()'s preservation fetch runs.
 //
-// Before the fix, preserveUndeclaredTemplateFields keyed the "does the fresh
-// GET win over plan" decision on plan null-ness. Here plan is NON-null (it
-// was pinned to the stale state value by step 3), so the fresh GET was
-// skipped and buildTemplateUpdateRequest re-PUT the stale ["RevokedRole"]
-// list with UseAllowedRequesters=true -- silently re-granting the role the
-// binding resource had just revoked, with no diff and no error.
-//
-// The fix keys that decision on CONFIG declaredness instead: config never
-// declared allowed_requesters/use_allowed_requesters here, so the fresh GET
-// (empty) must always win over the stale pinned plan value, regardless of
-// plan's null-ness.
-func TestUnitCertificateTemplateUpdateDoesNotResurrectBindingRevokedRole(t *testing.T) {
+// preserveUndeclaredTemplateFields keys the "does the fresh GET win over
+// plan" decision on CONFIG declaredness: config never declared
+// allowed_requesters/use_allowed_requesters here, so the fresh GET (empty)
+// wins over the pinned plan value. The plan is NON-null here (pinned to the
+// state value by step 3), so the test also checks that the decision does not
+// depend on the plan's null-ness.
+func TestUnitCertificateTemplateUpdateUsesCommandRequestersWhenUndeclared(t *testing.T) {
 	ctx := context.Background()
 
 	var putBody []byte
@@ -118,7 +113,7 @@ func TestUnitCertificateTemplateUpdateDoesNotResurrectBindingRevokedRole(t *test
 	schema := templateSchema(t, ctx)
 
 	// Prior local state: absorbed RevokedRole from a previous Read (the
-	// binding resource granted it out-of-band; this resource's own config
+	// binding resource added it out-of-band; this resource's own config
 	// never declared it).
 	state := blankTemplateState()
 	state.ID = types.Int64{Value: 11}
@@ -184,16 +179,15 @@ func TestUnitCertificateTemplateUpdateDoesNotResurrectBindingRevokedRole(t *test
 		t.Fatalf("failed to decode PUT request body: %v", err)
 	}
 
-	// The core assertion: RevokedRole must NOT be re-sent on the wire. Before
-	// the fix, plan's non-null pinned ["RevokedRole"] value skipped the fresh
-	// GET and this would fail.
+	// The core assertion: the PUT carries the requesters the fresh GET
+	// returned (none), not the pinned plan value ["RevokedRole"].
 	if ar, ok := onWire["AllowedRequesters"].([]interface{}); ok {
 		for _, v := range ar {
 			if v == "RevokedRole" {
 				t.Fatalf(
-					"AllowedRequesters on the wire = %v, contains RevokedRole -- this reproduces full-review "+
-						"round 5's [HIGH] finding: Update() re-PUT a stale, binding-revoked role because it "+
-						"keyed the preservation decision on plan null-ness instead of config declaredness. "+
+					"AllowedRequesters on the wire = %v, contains RevokedRole -- Update() sent the "+
+						"pinned plan value instead of the requesters Command has, so the preservation "+
+						"decision followed plan null-ness instead of config declaredness. "+
 						"Full payload: %s", ar, putBody,
 				)
 			}
@@ -201,8 +195,8 @@ func TestUnitCertificateTemplateUpdateDoesNotResurrectBindingRevokedRole(t *test
 	}
 	if v, ok := onWire["UseAllowedRequesters"]; ok && v == true {
 		t.Fatalf(
-			"UseAllowedRequesters on the wire = true, want false/omitted -- re-enabling requester restriction "+
-				"alongside a resurrected role is the same silent re-grant. Full payload: %s", putBody,
+			"UseAllowedRequesters on the wire = true, want false/omitted -- Command's template has "+
+				"no requesters and config does not declare use_allowed_requesters. Full payload: %s", putBody,
 		)
 	}
 
@@ -217,8 +211,8 @@ func TestUnitCertificateTemplateUpdateDoesNotResurrectBindingRevokedRole(t *test
 		for _, role := range roles {
 			if role == "RevokedRole" {
 				t.Fatalf(
-					"final state allowed_requesters = %v, contains RevokedRole -- the next Read would re-absorb "+
-						"the silently re-granted role right back into state", roles,
+					"final state allowed_requesters = %v, contains RevokedRole -- want the requesters "+
+						"Command has (none)", roles,
 				)
 			}
 		}

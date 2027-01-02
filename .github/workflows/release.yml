@@ -13,20 +13,40 @@ on:
 permissions:
   contents: write
 
+# actions/setup-go installs the version on go.mod's `go` line and ignores its
+# `toolchain` line. With GOTOOLCHAIN=auto, the go command then switches to the
+# toolchain go.mod names. It is set here so that a runner or environment
+# setting cannot make the build use the `go` line version instead.
+env:
+  GOTOOLCHAIN: auto
+
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
+    environment: release
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3.7.0
         with:
           # Allow goreleaser to access older tag information.
           fetch-depth: 0
-      - uses: actions/setup-go@v4
+      - uses: actions/setup-go@7b8cf10d4e4a01d4992d18a89f4d7dc5a3e6d6f4 # v4.3.0
         with:
           go-version-file: 'go.mod'
           cache: true
+      - name: Verify the Go toolchain matches go.mod
+        run: |
+          want="$(awk '$1 == "toolchain" { print $2; exit }' go.mod)"
+          if [ -z "$want" ]; then
+            want="go$(awk '$1 == "go" { print $2; exit }' go.mod)"
+          fi
+          got="$(go env GOVERSION)"
+          echo "go.mod names ${want}; the go command runs ${got}"
+          if [ "$got" != "$want" ]; then
+            echo "::error file=go.mod::the go command runs ${got}, but go.mod names ${want}"
+            exit 1
+          fi
       - name: Import GPG key
-        uses: crazy-max/ghaction-import-gpg@v5
+        uses: crazy-max/ghaction-import-gpg@d6f3f49f3345e29369fe57596a3ca8f94c4d2ca7 # v5.4.0
         id: import_gpg
         with:
           gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
@@ -36,15 +56,12 @@ jobs:
         run: |
           echo "TAG_NAME=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
           echo "Version extracted: ${GITHUB_REF#refs/tags/}"
-      # TEMPORARILY DISABLED for v2.9.2 only: this release intentionally ships
-      # with a pre-release keyfactor-go-client-sdk dependency pinned in
-      # go.mod, by explicit decision rather than oversight. Restore this step
-      # immediately after the v2.9.2 release completes.
-      # - name: Guard against GA release with pre-release dependencies
-      #   run: ./scripts/check_ga_release_deps.sh "${{ env.TAG_NAME }}"
+      - name: Guard against GA release with pre-release dependencies
+        run: ./scripts/check_ga_release_deps.sh "${{ env.TAG_NAME }}"
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v4
+        uses: goreleaser/goreleaser-action@5fdedb94abba051217030cc86d4523cf3f02243d # v4.6.0
         with:
+          version: v2.20.7
           args: release --clean
         env:
           # GitHub sets the GITHUB_TOKEN secret automatically.

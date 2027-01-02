@@ -1,6 +1,7 @@
 package keyfactor
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Keyfactor/keyfactor-go-client/v3/api"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 )
 
 type roleBindingTestCase struct {
@@ -130,7 +133,7 @@ resource "keyfactor_template_role_binding" "terraform_test" {
 }
 
 // testAccKeyfactorTemplateRoleBindingImportConfig returns HCL that declares
-// the binding with no templates — used as the Config for import-only test steps
+// the binding with no templates : used as the Config for import-only test steps
 // where the actual template list is discovered by ImportState at runtime.
 func testAccKeyfactorTemplateRoleBindingImportConfig(roleName string) string {
 	return fmt.Sprintf(`
@@ -146,13 +149,13 @@ resource "keyfactor_template_role_binding" "import_test" {
 // ---------------------------------------------------------------------------
 
 // TestUnitKeyfactorTemplateRoleBindingResource exercises the template role
-// binding resource against a cassette recorded before issue #190 was fixed:
+// binding resource against a cassette recorded before the TemplatePolicy bug was fixed:
 // the vendored keyfactor-go-client's UpdateTemplateArg had no TemplatePolicy
 // field, so Command v25+ rejected the update with "'Policies' cannot be
 // empty", and this cassette captures that exact recorded server response.
 // VCR here matches on method/path/query only (never request body), so this
 // cassette keeps replaying the same recorded error regardless of what the
-// provider actually sends on the wire -- it cannot demonstrate that #190 is
+// provider actually sends on the wire -- it cannot demonstrate that the bug is
 // fixed, only preserve historical evidence of the original bug.
 //
 // The actual fix (UpdateTemplateArg.TemplatePolicy now exists upstream, see
@@ -278,20 +281,23 @@ func TestIntKeyfactorTemplateRoleBindingResource(t *testing.T) {
 		t.Skip("Template role binding requires templates with enrollment patterns (Command v25+)")
 	}
 
-	// Use the template from the enrollment pattern — it's guaranteed to be linked
+	// Use the template from the enrollment pattern : it's guaranteed to be linked
 	templateName := discoverEnrollmentPatternTemplate(t, client, enrollmentPattern)
 	if templateName == "" {
 		templateName = discoverTemplate(t, client)
 	}
 	roleName := fmt.Sprintf("tf-int-test-binding-%d", time.Now().UnixNano())
+	bindingPath := "keyfactor_template_role_binding.int_test"
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				// Known limitation: the keyfactor-go-client v3 UpdateTemplateArg struct
-				// doesn't include a Policies field required by Command v25+.
-				// This test validates the expected error until the client library is updated.
+				// This step used to expect an error ("'Policies' cannot be empty"): the
+				// binding's PUT /Templates did not carry the template's TemplatePolicy
+				// through, so Command v25+ rejected it for a template linked to an
+				// enrollment pattern (#190). 4f1efa7 fixed that, so the apply now
+				// succeeds and the step asserts the binding instead.
 				Config: fmt.Sprintf(`
 resource "keyfactor_role" "int_binding_test" {
 	name        = "%s"
@@ -304,17 +310,63 @@ resource "keyfactor_template_role_binding" "int_test" {
 	template_short_names = ["%s"]
 }
 `, roleName, templateName),
-				ExpectError: regexp.MustCompile(`(?i)Policies.*cannot be empty|Error updating template`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet(bindingPath, "id"),
+					resource.TestCheckResourceAttr(bindingPath, "role_name", roleName),
+					resource.TestCheckResourceAttr(bindingPath, "template_short_names.#", "1"),
+					resource.TestCheckResourceAttr(bindingPath, "template_short_names.0", templateName),
+					// The role is really in the template's allowed requesters in Command, and
+					// is enforced there (UseAllowedRequesters).
+					testAccCheckTemplateAllowedRequesterHasRole(client, templateName, roleName),
+				),
 			},
 		},
 	})
+}
+
+// testAccCheckTemplateAllowedRequesterHasRole reads the template back from Command, with the same
+// client calls and role-name comparison the provider uses (GetTemplate, allowedRequestersContainRole,
+// findTemplateRoleAttachments, which ImportState relies on), and fails unless roleName is one of the
+// template's allowed requesters, the list is enforced, and the role is discoverable as attached to
+// that template.
+func testAccCheckTemplateAllowedRequesterHasRole(client *api.Client, templateName, roleName string) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		templates, err := client.GetTemplates()
+		if err != nil {
+			return fmt.Errorf("listing templates: %w", err)
+		}
+		listed := findTemplateByName(templates, templateName)
+		if listed == nil {
+			return fmt.Errorf("template %q not found in Command", templateName)
+		}
+		template, err := client.GetTemplate(listed.Id)
+		if err != nil {
+			return fmt.Errorf("reading template %q (ID %d): %w", templateName, listed.Id, err)
+		}
+		if !allowedRequestersContainRole(template.AllowedRequesters, roleName) {
+			return fmt.Errorf("role %q is not in template %q's allowed requesters %v", roleName, templateName, template.AllowedRequesters)
+		}
+		if !template.UseAllowedRequesters {
+			return fmt.Errorf("role %q is listed in template %q's allowed requesters but UseAllowedRequesters is false, so it grants nothing", roleName, templateName)
+		}
+		diags, attachedIDs := findTemplateRoleAttachments(context.Background(), client, roleName)
+		if diags.HasError() {
+			return fmt.Errorf("finding the templates role %q is attached to: %v", roleName, diags)
+		}
+		for _, id := range attachedIDs {
+			if id == template.Id {
+				return nil
+			}
+		}
+		return fmt.Errorf("role %q is not discoverable as attached to template %q (ID %d); attached template IDs: %v", roleName, templateName, template.Id, attachedIDs)
+	}
 }
 
 // TestIntKeyfactorTemplateRoleBindingResource_Import discovers an existing
 // template role binding in the lab and imports it by role name. Verifies that
 // ImportState correctly discovers and populates template_short_names.
 //
-// This test is read-only and does not require Create to work — it uses
+// This test is read-only and does not require Create to work : it uses
 // pre-existing role bindings already in the lab.
 func TestIntKeyfactorTemplateRoleBindingResource_Import(t *testing.T) {
 	client := testAccIntegrationPreCheck(t)

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"testing"
 
-	kfv1 "github.com/Keyfactor/keyfactor-go-client-sdk/v24/api/keyfactor/v1"
-	kfv2 "github.com/Keyfactor/keyfactor-go-client-sdk/v24/api/keyfactor/v2"
+	kfv1 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v1"
+	kfv2 "github.com/Keyfactor/keyfactor-go-client-sdk/v25/api/keyfactor/v2"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -337,9 +337,9 @@ func TestNormalizePEMLineEndings(t *testing.T) {
 	}
 }
 
-// TestUnitIsNotFoundError guards against a regression found during the
-// full-review adjudication of PR #203: isNotFoundError previously matched
-// the raw substring "404" anywhere in an error message. The legacy
+// TestUnitIsNotFoundError guards against a regression: isNotFoundError
+// previously matched the raw substring "404" anywhere in an error message.
+// The legacy
 // api.Client's sendRequest embeds the full request path -- including any
 // numeric resource ID -- into its "Unknown error connecting to Keyfactor
 // ..." fallback message for EVERY non-2xx status code when the response
@@ -432,10 +432,10 @@ func TestUnitIsNotFoundError(t *testing.T) {
 		// The following cases use the ACTUAL error message text captured
 		// against a live Command 25.5.x instance (kfclab) on 2026-08-26 by
 		// requesting nonexistent resource IDs against real endpoints. None
-		// of these contain "404" or "not found" -- round 1 of this helper
-		// (commit 7f4639f) would false-negative on every one of them,
-		// meaning a genuinely deleted resource would surface as a hard
-		// error instead of being dropped from Terraform state.
+		// of these contain "404" or "not found" -- an earlier version of
+		// this helper would false-negative on every one of them, meaning a
+		// genuinely deleted resource would surface as a hard error instead
+		// of being dropped from Terraform state.
 		{
 			name:     "real Command 404: Security/Roles/999999 (Unable to find ... with Id)",
 			err:      errors.New("Unable to find 'Security Role' with Id '999999'"),
@@ -470,8 +470,8 @@ func TestUnitIsNotFoundError(t *testing.T) {
 	}
 }
 
-// TestUnitIsAgentMissingNotFoundError is a regression test for a MEDIUM
-// full-review finding: resource_keyfactor_certificate_deploy.go's Delete()
+// TestUnitIsAgentMissingNotFoundError is a regression test:
+// resource_keyfactor_certificate_deploy.go's Delete()
 // called isNotFoundError(err) on errors from removeCertificateAliasFromStore
 // and treated ANY match as safe to drop the resource from Terraform state.
 // That call can fail because the STORE'S BACKING ORCHESTRATOR AGENT has been
@@ -538,48 +538,43 @@ func TestUnitIsAgentMissingNotFoundError(t *testing.T) {
 	}
 }
 
-// TestUnitCertificateDeployAgentMissingNotTreatedAsSafeNotFound is a
-// regression test for the actual bug: resource_keyfactor_certificate_deploy.go's
-// Delete() drops the resource from Terraform state whenever
-// isNotFoundError(err) is true. Before this fix, that was the ONLY
-// condition checked, so an agent-missing error -- which isNotFoundError
-// correctly classifies as "not found"-shaped, since that classification is
-// right for its other two call sites -- would ALSO be treated as safe to
-// drop, even though the certificate/store/alias may still exist and the
-// certificate may still be deployed. The fix adds
-// isAgentMissingNotFoundError as an additional guard so this specific error
-// shape falls through to the generic error path instead.
+// TestUnitCertificateDeployAgentMissingNotTreatedAsSafeNotFound checks the
+// condition resource_keyfactor_certificate_deploy.go's Delete() uses to drop
+// the resource from Terraform state: isNotFoundError(err) &&
+// !isAgentMissingNotFoundError(err). isNotFoundError classifies an
+// agent-missing error as "not found"-shaped, which is right for its other two
+// call sites, but here the certificate/store/alias may still exist and the
+// certificate may still be deployed. isAgentMissingNotFoundError is the
+// extra guard that sends this error shape to the generic error path instead.
 //
-// This test reproduces the exact boolean condition from that Delete()
-// call site (isNotFoundError(err) && !isAgentMissingNotFoundError(err)) so
-// it fails red against the pre-fix condition (isNotFoundError(err) alone)
-// and passes green against the actual fixed condition.
+// This test reproduces the exact boolean condition from that Delete() call
+// site, and also checks that isNotFoundError alone treats the agent-missing
+// error as not found, which is why the extra guard is needed.
 func TestUnitCertificateDeployAgentMissingNotTreatedAsSafeNotFound(t *testing.T) {
 	agentMissingErr := errors.New("Agent with id of 'a1b2c3d4-0000-0000-0000-000000000000' does not exist")
 	genuinelyGoneErr := errors.New("Certificate store with id 'a1b2c3d4-0000-0000-0000-000000000000' does not exist.")
 
-	t.Run("pre-fix condition (isNotFoundError alone) incorrectly treats agent-missing as safe to drop (reproduces the finding)", func(t *testing.T) {
+	t.Run("isNotFoundError alone treats agent-missing as not found, so Delete needs the extra guard", func(t *testing.T) {
 		safeToDropPreFix := isNotFoundError(agentMissingErr)
 		if !safeToDropPreFix {
 			t.Fatalf(
-				"expected the pre-fix condition to (incorrectly) treat the agent-missing error as safe to drop, " +
-					"demonstrating the bug being fixed, but it did not -- the reproduction no longer matches the " +
-					"vulnerable code path",
+				"expected isNotFoundError alone to treat the agent-missing error as not found, but it did not -- " +
+					"this test no longer reproduces the case isAgentMissingNotFoundError guards in Delete()",
 			)
 		}
 	})
 
-	t.Run("fixed condition correctly refuses to drop the resource when only the agent is missing", func(t *testing.T) {
+	t.Run("guarded condition refuses to drop the resource when only the agent is missing", func(t *testing.T) {
 		safeToDropFixed := isNotFoundError(agentMissingErr) && !isAgentMissingNotFoundError(agentMissingErr)
 		if safeToDropFixed {
-			t.Fatalf("fixed condition must not treat an agent-missing error as safe to drop from state")
+			t.Fatalf("guarded condition must not treat an agent-missing error as safe to drop from state")
 		}
 	})
 
-	t.Run("fixed condition still treats a genuinely-gone store as safe to drop", func(t *testing.T) {
+	t.Run("guarded condition still treats a genuinely-gone store as safe to drop", func(t *testing.T) {
 		safeToDropFixed := isNotFoundError(genuinelyGoneErr) && !isAgentMissingNotFoundError(genuinelyGoneErr)
 		if !safeToDropFixed {
-			t.Fatalf("fixed condition must still treat a genuinely-gone certificate store as safe to drop from state")
+			t.Fatalf("guarded condition must still treat a genuinely-gone certificate store as safe to drop from state")
 		}
 	})
 }

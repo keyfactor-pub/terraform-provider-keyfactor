@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/Keyfactor/keyfactor-auth-client-go/auth_providers"
-	kfsdk "github.com/Keyfactor/keyfactor-go-client-sdk/v24"
+	kfsdk "github.com/Keyfactor/keyfactor-go-client-sdk/v25"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -40,10 +40,32 @@ func nullFieldsRoleResponseBody(roleId int32) string {
 	}`, roleId)
 }
 
+// nullFieldsRoleResponseBodyWithClaim is nullFieldsRoleResponseBody with a
+// single claim entry present in Claims, used to simulate the role state
+// after a PUT has associated claimId with the role.
+func nullFieldsRoleResponseBodyWithClaim(roleId int32, claimId int32) string {
+	return fmt.Sprintf(`{
+		"Id": %d,
+		"Name": null,
+		"Description": null,
+		"EmailAddress": null,
+		"Immutable": false,
+		"PermissionSetId": null,
+		"Permissions": [],
+		"Claims": [{
+			"Id": %d,
+			"Description": "a test claim",
+			"ClaimType": "OAuthSubject",
+			"ClaimValue": "test-subject",
+			"Provider": {"Id": "1", "AuthenticationScheme": "System", "DisplayName": "System"}
+		}]
+	}`, roleId, claimId)
+}
+
 // validClaimResponseBody builds a /Security/Claims/{id} GET response body with
 // all fields the Create() path dereferences (ClaimType, ClaimValue, Provider,
 // Description) populated, so the claim-side code (a separate, out-of-scope
-// nil-deref risk) never panics in this test — isolating the assertion to the
+// nil-deref risk) never panics in this test : isolating the assertion to the
 // role Name/Description/PermissionSetId dereference under test.
 func validClaimResponseBody(claimId int32) string {
 	return fmt.Sprintf(`{
@@ -70,10 +92,21 @@ func TestUnitOAuthSecurityRoleClaimAssociation_CreateNullRoleFieldsDoesNotPanic(
 		claimId int32 = 7
 	)
 
+	// claimAssociated tracks whether the PUT has landed yet, so the mock GET
+	// handler reflects it -- Create's GET-modify-PUT-verify retry loop
+	// (added for the Tier 0 concurrent-write fix) issues a second GET after
+	// the PUT to verify the claim actually stuck, and a static/stateless
+	// mock would make that verification always look like it failed.
+	var claimAssociated bool
+
 	mux := http.NewServeMux()
 	mux.HandleFunc(fmt.Sprintf("/KeyfactorAPI/Security/Roles/%d", roleId), func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
+		if claimAssociated {
+			_, _ = w.Write([]byte(nullFieldsRoleResponseBodyWithClaim(roleId, claimId)))
+			return
+		}
 		_, _ = w.Write([]byte(nullFieldsRoleResponseBody(roleId)))
 	})
 	mux.HandleFunc(fmt.Sprintf("/KeyfactorAPI/Security/Claims/%d", claimId), func(w http.ResponseWriter, r *http.Request) {
@@ -84,9 +117,10 @@ func TestUnitOAuthSecurityRoleClaimAssociation_CreateNullRoleFieldsDoesNotPanic(
 	mux.HandleFunc("/KeyfactorAPI/Security/Roles", func(w http.ResponseWriter, r *http.Request) {
 		// PUT to update the role. Only reached once the nil-deref is fixed;
 		// return a well-formed response so the fixed Create() completes cleanly.
+		claimAssociated = true
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(nullFieldsRoleResponseBody(roleId)))
+		_, _ = w.Write([]byte(nullFieldsRoleResponseBodyWithClaim(roleId, claimId)))
 	})
 	server := httptest.NewTLSServer(mux)
 	defer server.Close()
@@ -134,7 +168,7 @@ func TestUnitOAuthSecurityRoleClaimAssociation_CreateNullRoleFieldsDoesNotPanic(
 // nothing is listening on, so the HTTP client fails at the transport layer
 // (connection refused) before any *http.Response is read. This reproduces
 // the shape the generated SDK's callAPI/Execute methods return on a
-// transport-level failure: (nil, err) — a nil *http.Response alongside a
+// transport-level failure: (nil, err) : a nil *http.Response alongside a
 // non-nil error.
 type oauthRoleClaimAssocUnreachableAuthConfig struct{}
 
@@ -160,7 +194,7 @@ func newOAuthRoleClaimAssocUnreachableClient() *kfsdk.APIClient {
 // httpResp.StatusCode via tflog.Debug before checking `err != nil`. On a
 // transport-level failure (DNS/connection-refused/TLS failure), the
 // generated SDK's callAPI returns a nil *http.Response alongside the error,
-// and Execute() passes that nil response straight through — dereferencing
+// and Execute() passes that nil response straight through : dereferencing
 // .StatusCode on it panics.
 func TestUnitOAuthSecurityRoleClaimAssociation_CreateTransportErrorDoesNotPanic(t *testing.T) {
 	ctx := context.Background()
@@ -262,7 +296,7 @@ func TestUnitOAuthSecurityRoleClaimAssociation_DeleteTransportErrorDoesNotPanic(
 // and the `== 404` check) before checking `err != nil`. On a transport-level
 // failure (DNS/connection-refused/TLS failure) the generated SDK's callAPI
 // returns a nil *http.Response alongside the error, and Execute() passes that
-// nil response straight through — dereferencing .StatusCode on it crashed the
+// nil response straight through : dereferencing .StatusCode on it crashed the
 // entire provider process instead of surfacing a Terraform diagnostic.
 func TestUnitOAuthSecurityRoleClaimAssociation_ReadTransportErrorDoesNotPanic(t *testing.T) {
 	ctx := context.Background()
@@ -318,7 +352,7 @@ func TestUnitOAuthSecurityRoleClaimAssociation_ReadTransportErrorDoesNotPanic(t 
 // GET (`/Security/Claims/{claimId}`) fails, the generated SDK Execute()
 // returns a nil `*SecurityRoleClaimDefinitionsRoleClaimDefinitionResponse`
 // alongside the error, but Create only called response.Diagnostics.AddError
-// without returning — execution fell through and dereferenced
+// without returning : execution fell through and dereferenced
 // `remoteClaimState.Provider`, panicking on the nil claim response. This
 // mirrors the identical (already-fixed) pattern for the role GET a few lines
 // above.

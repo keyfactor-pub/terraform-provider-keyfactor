@@ -122,7 +122,7 @@ resource "keyfactor_oauth_security_role" "certificate_admin_role" {
 
 resource "keyfactor_oauth_security_role" "super_admin" {
   name              = "Super Admin"
-  description       = "Full access to all of Keyfactor Coammand"
+  description       = "Full access to all of Keyfactor Command"
   permission_set_id = data.keyfactor_permission_set.global_permission_set.id
   permissions = [
     "/"
@@ -130,7 +130,7 @@ resource "keyfactor_oauth_security_role" "super_admin" {
 }
 
 resource "keyfactor_oauth_security_role" "certificate_admin" {
-  name              = "Certificate Admin"
+  name              = "Certificate Full Access"
   description       = "Full access to all of Keyfactor Command certificates"
   permission_set_id = data.keyfactor_permission_set.global_permission_set.id
   permissions = [
